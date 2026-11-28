@@ -60,6 +60,11 @@ namespace Dist
 		int RootRank() const { return rootRank_; }
 		int ThreadSupport() const { return threadSupport_; }
 		bool IsRoot() const { return rank_ == rootRank_; }
+		const std::string& ProcessorName() const { return processorName_; }
+
+		// rank and rank count among the ranks sharing this node
+		int LocalRank() const { return localRank_; }
+		int LocalSize() const { return N_localRanks_; }
 
 		// collectives for MPI communication
 		void Barrier() const;
@@ -144,6 +149,8 @@ namespace Dist
 
 		int rank_ = 0;
 		int N_ranks_ = 1;
+		int localRank_ = 0;
+		int N_localRanks_ = 1;
 		int rootRank_ = 0;
 		int threadSupport_ = MPI_THREAD_SINGLE;
 		std::string processorName_ = "unknown";

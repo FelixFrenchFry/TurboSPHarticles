@@ -188,6 +188,15 @@ MpiContext::MpiContext(
 			static_cast<std::string::size_type>(processorNameLength));
 	}
 	processId_ = CurrentProcessId();
+
+	// node-local rank, e.g. for assigning one GPU per rank on multi-GPU nodes
+	MPI_Comm nodeComm = MPI_COMM_NULL;
+	CheckMpiResult(
+		MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, rank_, MPI_INFO_NULL, &nodeComm),
+		"MPI_Comm_split_type");
+	CheckMpiResult(MPI_Comm_rank(nodeComm, &localRank_), "MPI_Comm_rank");
+	CheckMpiResult(MPI_Comm_size(nodeComm, &N_localRanks_), "MPI_Comm_size");
+	CheckMpiResult(MPI_Comm_free(&nodeComm), "MPI_Comm_free");
 }
 
 MpiContext::~MpiContext()

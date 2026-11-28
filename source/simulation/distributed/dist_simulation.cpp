@@ -25,6 +25,7 @@
 #include "source/base/helpers.h"
 #include "source/eval/memory/memory.h"
 #include "source/simulation/scene/scenario_sim.h"
+#include "dist_device.h"
 #include "dist_diagnostics.h"
 #include "dist_simulation.h"
 #include "dist_helpers.h"
@@ -418,6 +419,11 @@ void DistSimulationMgr::CreateSimBackend(const Base::BackendType backendType)
 	memoryTracker_.reset();
 	benchmarksTracker_.reset();
 	curBenchOps_.clear();
+
+	#if defined(TURBOSPHARTICLES_WITH_CUDA)
+	// one CUDA device per node-local rank, selected before any CUDA allocation
+	if (backendType == Base::BackendType::GPU && !SelectNodeLocalCudaDevice(mpiContext_)) { return; }
+	#endif
 
 	// create metric trackers and backend, particle state is loaded separately
 	benchmarksTracker_ = std::make_unique<Bench::BenchmarksTracker>(simParams_);
