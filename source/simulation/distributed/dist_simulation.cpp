@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <span>
@@ -1514,28 +1515,8 @@ bool DistSimulationMgr::WriteExportSnapshot(const Sim::SimParams& params)
 {
 	benchmarksTracker_->StartBench(Bench::BenchOp::Serialization);
 
-	const Sync::FluidConstView particlesF =
-		distParticleBackend_->GetFluidParticleView();
-	const Sync::BoundaryConstView particlesB =
-		distParticleBackend_->GetBoundaryParticleView();
-	const Sync::RigidConstView particlesR =
-		distParticleBackend_->GetRigidParticleView();
-
-	auto& exportFluidParticleLocalIdxs = exportFluidParticleLocalIdxsScratch_;
-	bool exportSelectionOk = true;
-	try
-	{
-		exportSelectionOk =
-			BuildExportFluidParticleLocalIdxs(particlesF, exportFluidParticleLocalIdxs);
-	}
-	catch (const std::exception& ex)
-	{
-		SPDLOG_ERROR(
-			"[rank {}/{}] Failed to select particles for distributed export: {}",
-			mpiContext_.Rank(), mpiContext_.Size(), ex.what());
-		exportSelectionOk = false;
-	}
-	if (!mpiContext_.AllTrue(exportSelectionOk))
+	// validate the local layout on each rank before the backend enters the owner-to-halo exchange
+	if (!ValidateExportFluidParticles(distParticleBackend_->GetFluidParticleView()))
 	{
 		benchmarksTracker_->StopBench(Bench::BenchOp::Serialization);
 		return false;
@@ -1570,34 +1551,40 @@ bool DistSimulationMgr::WriteExportSnapshot(const Sim::SimParams& params)
 	}
 
 	// pack owned particles on each rank
+	// (failures inside the neighbor exchange abort every rank)
 	auto& expSnap = exportSnapScratch_;
 	try
 	{
 		MarkTrace(Trace::TraceStage::Dist_ExportSnapshotPack);
-		writeOk = PackOwnedExportSnapshot(
+		distParticleBackend_->PackOwnedExportSnapshot(
 			expSnap,
-			particlesF,
-			particlesB,
-			particlesR,
-			localSimState_.rigidBodies,
-			particleStateF_,
-			particleStateB_,
-			particleStateR_,
-			exportFluidParticleLocalIdxs,
-			mpiContext_.Rank(),
-			mpiContext_.Size(),
+			params,
 			!exportBoundaryWritten_,
 			meshIdBeginB_,
-			simStep_,
-			simTime_);
-		if (!writeOk) { throw std::runtime_error("Invalid local snapshot particle selection."); }
+			fluidSolverSyncMgr_);
 	}
 	catch (const std::exception& ex)
 	{
+		mpiContext_.Abort(
+			"Failed to pack distributed snapshot: " + std::string(ex.what()));
+	}
+	catch (...)
+	{
+		mpiContext_.Abort(
+			"Failed to pack distributed snapshot: unknown error.");
+	}
+
+	// tag every exported fluid particle with its owning rank
+	if (mpiContext_.Rank() > std::numeric_limits<uint16_t>::max())
+	{
 		SPDLOG_ERROR(
-			"[rank {}/{}] Failed to pack distributed snapshot: {}",
-			mpiContext_.Rank(), mpiContext_.Size(), ex.what());
+			"[rank {}/{}] Rank exceeds the uint16_t range of distributed snapshots.",
+			mpiContext_.Rank(), mpiContext_.Size());
 		writeOk = false;
+	}
+	else
+	{
+		expSnap.rankF.assign(expSnap.N_F, static_cast<uint16_t>(mpiContext_.Rank()));
 	}
 	if (!mpiContext_.AllTrue(writeOk))
 	{
@@ -1665,9 +1652,8 @@ bool DistSimulationMgr::WriteFinalState(
 	return writeOk;
 }
 
-bool DistSimulationMgr::BuildExportFluidParticleLocalIdxs(
-	const Sync::FluidConstView& particlesF,
-	std::vector<uint32_t>& localIdxs)
+bool DistSimulationMgr::ValidateExportFluidParticles(
+	const Sync::FluidConstView& particlesF) const
 {
 	bool localOk = true;
 
@@ -1695,34 +1681,6 @@ bool DistSimulationMgr::BuildExportFluidParticleLocalIdxs(
 				break;
 			}
 		}
-	}
-
-	// validate the local layout on each rank before the backend enters the owner-to-halo exchange
-	if (!mpiContext_.AllTrue(localOk)) { return false; }
-
-	// failures inside the neighbor exchange abort every rank
-	try
-	{
-		if (!distParticleBackend_->BuildExportFluidParticleLocalIdxs(
-			simParams_,
-			fluidSolverSyncMgr_,
-			localIdxs))
-		{
-			SPDLOG_ERROR(
-				"[rank {}/{}] Failed to select distributed fluid surface particles.",
-				mpiContext_.Rank(), mpiContext_.Size());
-			localOk = false;
-		}
-	}
-	catch (const std::exception& ex)
-	{
-		mpiContext_.Abort(
-			"Failed to select distributed fluid surface particles: " + std::string(ex.what()));
-	}
-	catch (...)
-	{
-		mpiContext_.Abort(
-			"Failed to select distributed fluid surface particles: unknown error.");
 	}
 
 	return mpiContext_.AllTrue(localOk);
@@ -1825,7 +1783,6 @@ void DistSimulationMgr::FillDistributedMemoryRecord(
 	Mem::Add(miscUsage, MemoryUsageOfRigidBodyForceTorque(rigidBodyForceTorque_));
 	Mem::Add(miscUsage, MemoryUsageOfRigidBodySyncBuffers(rigidBodySyncBuffers_));
 	Mem::Add(miscUsage, MemoryUsageOfStatisticsPartial(statisticsPartialScratch_));
-	Mem::Add(miscUsage, Mem::MemUsageOf_Vector(exportFluidParticleLocalIdxsScratch_));
 	Mem::Add(miscUsage, MemoryUsageOfExportSnapshot(exportSnapScratch_));
 	Mem::Set(record, Mem::MemSpace::RAM, Mem::MemBucket::Dist_Misc, miscUsage);
 }

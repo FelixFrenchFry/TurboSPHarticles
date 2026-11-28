@@ -428,11 +428,9 @@ namespace
 		{
 			return false;
 		}
-		bool BuildExportFluidParticleLocalIdxs(
-			const Sim::SimParams&, Sim::I_DistributedFluidSolverSync&, std::vector<uint32_t>&) const override
-		{
-			return false;
-		}
+		void PackOwnedExportSnapshot(
+			Sync::ExportSnapshot&, const Sim::SimParams&, bool, std::optional<uint64_t>,
+			Sim::I_DistributedFluidSolverSync&) const override {}
 		bool GetRigidBodyForceTorque(Sim::RigidBodyForceTorque&) const override { return false; }
 		bool ApplyRigidBodyForceTorque(const Sim::RigidBodyForceTorque&, float) override { return false; }
 		bool FillStatisticsPartial(Stats::StatisticsPartial&, const Sim::SimParams&) const override { return false; }

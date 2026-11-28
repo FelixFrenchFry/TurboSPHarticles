@@ -827,14 +827,48 @@ bool SimBackend_CPU::ApplyRigidBodyStateFrom(
 }
 
 void SimBackend_CPU::PackExportSnapshot(
-	Sync::ExportSnapshot& snap, const SimParams& simParams,
-	const bool includeB, const std::optional<uint64_t> meshIdBeginB) const
+	Sync::ExportSnapshot& snap,
+	const SimParams& simParams,
+	const bool includeB,
+	const std::optional<uint64_t> meshIdBeginB) const
 {
+	PackLocalExportSnapshot(snap, simParams, includeB, meshIdBeginB, nullptr);
+}
+
+void SimBackend_CPU::PackOwnedExportSnapshot(
+	Sync::ExportSnapshot& snap,
+	const SimParams& simParams,
+	const bool includeB,
+	const std::optional<uint64_t> meshIdBeginB,
+	I_DistributedFluidSolverSync& distributedFluidSolverSync) const
+{
+	if (!useDistributedParticleLayout_)
+	{
+		throw std::runtime_error(
+			"Distributed export snapshot packing requires a configured particle layout.");
+	}
+
+	PackLocalExportSnapshot(snap, simParams, includeB, meshIdBeginB, &distributedFluidSolverSync);
+}
+
+void SimBackend_CPU::PackLocalExportSnapshot(
+	Sync::ExportSnapshot& snap,
+	const SimParams& simParams,
+	const bool includeB,
+	const std::optional<uint64_t> meshIdBeginB,
+	I_DistributedFluidSolverSync* const distributedFluidSolverSync) const
+{
+	// distributed snapshots hold only the owned particles, which occupy the compact local prefix
+	const bool ownedOnly = distributedFluidSolverSync != nullptr;
+	const uint32_t N_packF = ownedOnly ? N_ownedF_ : N_F_;
+	const uint32_t N_packB = ownedOnly ? N_ownedB_ : N_B_;
+	const uint32_t N_packR = ownedOnly ? N_ownedR_ : N_R_;
+
 	snap.simStep = simStep_;
 	snap.simTime = simTime_;
 
 	// copy boundary particles
-	snap.N_B = includeB ? N_B_ : 0;
+	snap.N_B = includeB ? N_packB : 0;
 	snap.xPosB.assign(xPosB_.begin(), xPosB_.begin() + snap.N_B);
 	snap.yPosB.assign(yPosB_.begin(), yPosB_.begin() + snap.N_B);
 	snap.zPosB.assign(zPosB_.begin(), zPosB_.begin() + snap.N_B);
@@ -846,27 +880,29 @@ void SimBackend_CPU::PackExportSnapshot(
 	}
 
 	// copy rigid particles
-	snap.N_R = N_R_;
-	snap.bodyIdR = bodyIdR_;
-	snap.xPosR = xPosR_; snap.yPosR = yPosR_; snap.zPosR = zPosR_;
-	snap.volR = volR_;
-
-	if (N_F_ == 0)
-	{
-		snap.N_F = 0;
-		snap.xPosF.clear();
-		snap.yPosF.clear();
-		snap.zPosF.clear();
-		snap.velMagF.clear();
-
-		return;
-	}
+	snap.N_R = N_packR;
+	snap.bodyIdR.assign(bodyIdR_.begin(), bodyIdR_.begin() + snap.N_R);
+	snap.xPosR.assign(xPosR_.begin(), xPosR_.begin() + snap.N_R);
+	snap.yPosR.assign(yPosR_.begin(), yPosR_.begin() + snap.N_R);
+	snap.zPosR.assign(zPosR_.begin(), zPosR_.begin() + snap.N_R);
+	snap.volR.assign(volR_.begin(), volR_.begin() + snap.N_R);
 
 	// classify fluid particles wanted for export
-	FillFluidParticleNearSurfaceFlags(simParams, expNearSurfaceFlagsScratch_);
+	// (distributed halos take their near-surface flags from their owners, so every rank joins the exchange)
+	const bool nearSurfaceFlagsValid = FillFluidParticleNearSurfaceFlags(simParams, expNearSurfaceFlagsScratch_);
+	if (ownedOnly)
+	{
+		if (!nearSurfaceFlagsValid)
+		{
+			throw std::runtime_error(
+				"Failed to classify CPU fluid particles before the near-surface flag exchange.");
+		}
+		SynchronizeFluidParticleFlagsToHalos(
+			expNearSurfaceFlagsScratch_, simParams.distHaloMode, *distributedFluidSolverSync);
+	}
 	ClassifyExportSurfaceParticles(expNearSurfaceFlagsScratch_);
-	const uint32_t N_surface = static_cast<uint32_t>(
-		std::ranges::count(expSurfaceFlagsScratch_, uint8_t{ 1 }));
+	const uint32_t N_surface = expSurfaceFlagsScratch_.empty() ? 0 : static_cast<uint32_t>(
+		std::count(expSurfaceFlagsScratch_.begin(), expSurfaceFlagsScratch_.begin() + N_packF, uint8_t{ 1 }));
 
 	if (N_surface == 0) // no particles to export
 	{
@@ -889,7 +925,7 @@ void SimBackend_CPU::PackExportSnapshot(
 	// copy only surface particles
 	uint32_t dst = 0;
 	// TODO: parallelize with TBB?
-	for (uint32_t i = 0; i < N_F_; i++)
+	for (uint32_t i = 0; i < N_packF; i++)
 	{
 		if (!expSurfaceFlagsScratch_[i]) { continue; }
 
@@ -977,37 +1013,6 @@ void SimBackend_CPU::ClassifyExportSurfaceParticles(
 			}
 		},
 		tbb::auto_partitioner{});
-}
-
-bool SimBackend_CPU::BuildExportFluidParticleLocalIdxs(
-	const SimParams& simParams,
-	I_DistributedFluidSolverSync& distributedFluidSolverSync,
-	std::vector<uint32_t>& localIdxs) const
-{
-	if (!FillFluidParticleNearSurfaceFlags(simParams, expNearSurfaceFlagsScratch_))
-	{
-		throw std::runtime_error(
-			"Failed to classify CPU fluid particles before the near-surface flag exchange.");
-	}
-	SynchronizeFluidParticleFlagsToHalos(
-		expNearSurfaceFlagsScratch_, simParams.distHaloMode, distributedFluidSolverSync);
-
-	ClassifyExportSurfaceParticles(expNearSurfaceFlagsScratch_);
-	const uint32_t N_surface = static_cast<uint32_t>(
-		std::ranges::count(expSurfaceFlagsScratch_, uint8_t{ 1 }));
-
-	localIdxs.clear();
-	localIdxs.reserve(N_surface);
-	// TODO: parallelize with TBB?
-	for (uint32_t i = 0; i < N_F_; i++)
-	{
-		if (expSurfaceFlagsScratch_[i] != 0)
-		{
-			localIdxs.push_back(i);
-		}
-	}
-
-	return true;
 }
 
 void SimBackend_CPU::PackVisualSnapshot(

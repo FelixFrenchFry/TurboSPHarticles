@@ -133,10 +133,8 @@ namespace Dist
 		// [ rank-reduced ] loads particles owned by the currently selected domain decomposition
 		bool LoadCheckpoint(const std::string& manifestPath);
 
-		// [ rank-reduced ] rebuilds the regular CPU fluid surface selection from authoritative rank data
-		bool BuildExportFluidParticleLocalIdxs(
-			const Sync::FluidConstView& particlesF,
-			std::vector<uint32_t>& localIdxs);
+		// [ rank-reduced ] validates the local fluid layout and particle IDs before the collective export packing
+		bool ValidateExportFluidParticles(const Sync::FluidConstView& particlesF) const;
 
 		// builds rank-local startup diagnostics gathered by the root rank
 		DistStartupRankReport BuildStartupRankReport() const;
@@ -236,7 +234,6 @@ namespace Dist
 		std::unique_ptr<Sim::I_SimBackend> simBackend_{ nullptr };
 		Sim::I_DistributedParticleBackend* distParticleBackend_ = nullptr;
 		mutable Stats::StatisticsPartial statisticsPartialScratch_{};
-		mutable std::vector<uint32_t> exportFluidParticleLocalIdxsScratch_{};
 
 		// serialization management
 		Export::SerializationMgr serializationMgr_{};

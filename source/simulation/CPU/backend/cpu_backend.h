@@ -105,11 +105,13 @@ namespace Sim
 			const SimParams& simParams,
 			std::vector<uint8_t>& nearSurfaceFlags) const;
 
-		// selects local export surface particles, with halo near-surface flags taken from their owners
-		bool BuildExportFluidParticleLocalIdxs(
+		// packs the owned particles into an export snapshot, with halo near-surface flags taken from their owners
+		void PackOwnedExportSnapshot(
+			Sync::ExportSnapshot& snap,
 			const SimParams& simParams,
-			I_DistributedFluidSolverSync& distributedFluidSolverSync,
-			std::vector<uint32_t>& localIdxs) const override;
+			bool includeB,
+			std::optional<uint64_t> meshIdBeginB,
+			I_DistributedFluidSolverSync& distributedFluidSolverSync) const override;
 
 		// reads body-level force and torque accumulated during the latest backend step
 		bool GetRigidBodyForceTorque(RigidBodyForceTorque& dst) const override;
@@ -171,6 +173,14 @@ namespace Sim
 			I_DistributedFluidSolverSync& distributedFluidSolverSync) const;
 
 		void ClassifyExportSurfaceParticles(const std::vector<uint8_t>& nearSurfaceFlags) const;
+
+		// packs local particles into an export snapshot, restricted to the owned particles if a solver sync is given
+		void PackLocalExportSnapshot(
+			Sync::ExportSnapshot& snap,
+			const SimParams& simParams,
+			bool includeB,
+			std::optional<uint64_t> meshIdBeginB,
+			I_DistributedFluidSolverSync* distributedFluidSolverSync) const;
 
 		enum class RigidForceSource : uint8_t
 		{

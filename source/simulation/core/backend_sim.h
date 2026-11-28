@@ -168,12 +168,14 @@ namespace Sim
 			const std::vector<uint32_t>& outerLocalIdxsF,
 			I_DistributedFluidSolverSync& distributedFluidSolverSync) = 0;
 
-		// selects regular export surface particles, with near-surface flags of halos taken from their owners
+		// packs the owned particles into an export snapshot, with near-surface flags of halos taken from their owners
 		// (collective with the neighboring ranks, failures before or during the exchange throw)
-		virtual bool BuildExportFluidParticleLocalIdxs(
+		virtual void PackOwnedExportSnapshot(
+			Sync::ExportSnapshot& snap,
 			const SimParams& simParams,
-			I_DistributedFluidSolverSync& distributedFluidSolverSync,
-			std::vector<uint32_t>& localIdxs) const = 0;
+			bool includeB,
+			std::optional<uint64_t> meshIdBeginB,
+			I_DistributedFluidSolverSync& distributedFluidSolverSync) const = 0;
 
 		// reads body-level force and torque accumulated during the latest backend step
 		virtual bool GetRigidBodyForceTorque(RigidBodyForceTorque& dst) const = 0;
