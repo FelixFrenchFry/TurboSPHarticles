@@ -140,7 +140,7 @@ namespace Sim
 		virtual Sync::ParticlePositionConstView GetRigidParticleWorldPositionView() const = 0;
 
 		// compacts retained particles in place through the compaction moves and appends migration + halo particles
-		// (appended fluid particles carry only id, positions, and velocities, boundary particles stay put without mutationB)
+		// (appended fluid particles carry only id, positions, velocities, and pressure, boundary particles stay put without mutationB)
 		virtual void ApplyParticleRedistribution(
 			const ParticleRedistributionMutation<Sync::FluidParticles>& mutationF,
 			const ParticleRedistributionMutation<Sync::BoundaryParticles>* mutationB,

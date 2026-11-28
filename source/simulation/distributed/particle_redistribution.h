@@ -167,7 +167,7 @@ namespace Dist
 		static constexpr float scratchBufferExtraAllocCapacityPct_ = 5.0f; // TODO: fine-tune
 
 		// payload float fields of migrated or halo F particles, in packed order
-		// (the fields velPred, accPress, sourceTerm, diagElem, pressure, and density are omitted,
+		// (the fields velPred, accPress, sourceTerm, diagElem, and density are omitted,
 		// because the following solver step re-writes them before reading them)
 		// TODO: keep it like this or copy them too, if solver step behavior changes?
 		struct FluidPayload
@@ -175,7 +175,7 @@ namespace Dist
 			using ConstView = Sync::FluidConstView;
 			using Particles = Sync::FluidParticles;
 			static constexpr const char* particleTypeName = "fluid";
-			static constexpr uint32_t N_fields = 6;
+			static constexpr uint32_t N_fields = 7;
 			static constexpr bool hasBodyIds = false;
 
 			static std::array<std::span<const float>, N_fields> Fields(const ConstView& particlesF)
@@ -183,7 +183,8 @@ namespace Dist
 				return
 				{
 					particlesF.xPos, particlesF.yPos, particlesF.zPos,
-					particlesF.xVel, particlesF.yVel, particlesF.zVel
+					particlesF.xVel, particlesF.yVel, particlesF.zVel,
+					particlesF.pressure
 				};
 			}
 			static std::array<std::vector<float>*, N_fields> Fields(Particles& particlesF)
@@ -191,7 +192,8 @@ namespace Dist
 				return
 				{
 					&particlesF.xPos, &particlesF.yPos, &particlesF.zPos,
-					&particlesF.xVel, &particlesF.yVel, &particlesF.zVel
+					&particlesF.xVel, &particlesF.yVel, &particlesF.zVel,
+					&particlesF.pressure
 				};
 			}
 		};

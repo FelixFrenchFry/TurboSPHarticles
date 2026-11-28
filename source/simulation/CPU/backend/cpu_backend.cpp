@@ -696,9 +696,7 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 			AppendParticleField(xVelF_, src.xVel, fluidAppendBegin, blockRange);
 			AppendParticleField(yVelF_, src.yVel, fluidAppendBegin, blockRange);
 			AppendParticleField(zVelF_, src.zVel, fluidAppendBegin, blockRange);
-
-			// (appended particles start without a previous pressure)
-			std::fill_n(pressureF_.begin() + fluidAppendBegin + blockRange.begin(), blockRange.size(), 0.0f);
+			AppendParticleField(pressureF_, src.pressure, fluidAppendBegin, blockRange);
 
 			// the fields velPred, accPress, sourceTerm, diagElem, and density are omitted,
 			// because the following solver step re-writes them before reading them
