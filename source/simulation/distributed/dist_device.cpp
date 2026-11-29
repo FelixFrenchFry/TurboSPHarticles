@@ -5,6 +5,10 @@
 // external
 #include <array>
 #include <cuda_runtime.h>
+#include <mpi.h>
+#if defined(OPEN_MPI) && OPEN_MPI
+	#include <mpi-ext.h>
+#endif
 #include <spdlog/spdlog.h>
 #include <string>
 #if defined(__linux__)
@@ -85,6 +89,15 @@ bool Dist::SelectNodeLocalCudaDevice(const MpiContext& mpiContext)
 		cpus.empty() ? "unknown" : cpus);
 
 	return true;
+}
+
+bool Dist::MpiAcceptsCudaDeviceMemory()
+{
+	#if defined(MPIX_CUDA_AWARE_SUPPORT) && MPIX_CUDA_AWARE_SUPPORT
+	return MPIX_Query_cuda_support() == 1;
+	#else
+	return false;
+	#endif
 }
 
 #endif

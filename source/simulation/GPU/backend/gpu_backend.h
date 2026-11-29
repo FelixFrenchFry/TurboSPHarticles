@@ -367,7 +367,7 @@ namespace Sim
 		std::array<DeviceBuffer<uint32_t>, 2> d_solverSyncSendLocalIdxsF_;
 		std::array<DeviceBuffer<uint32_t>, 2> d_solverSyncRecvLocalIdxsF_;
 		// packed payloads and target fields of the pending solver sync exchange
-		// (staged through host memory until the exchange takes device memory)
+		// (host payloads stage the device ones where MPI does not accept device memory)
 		DeviceBuffer<float> d_solverSyncSendPayloadF_;
 		DeviceBuffer<float> d_solverSyncRecvPayloadF_;
 		std::vector<float> h_solverSyncSendPayloadF_;

@@ -2407,20 +2407,29 @@ void SimBackend_GPU::BeginFluidFieldSync(
 	benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
 	ReserveParticleFieldWithExtra(d_solverSyncSendPayloadF_, N_sendValues, 0, particleFieldExtraAllocCapacityPct_, stream_);
 	ReserveParticleFieldWithExtra(d_solverSyncRecvPayloadF_, N_recvValues, 0, particleFieldExtraAllocCapacityPct_, stream_);
-	Base::ResizeGrowScratchVector(h_solverSyncSendPayloadF_, N_sendValues);
-	Base::ResizeGrowScratchVector(h_solverSyncRecvPayloadF_, N_recvValues);
 
 	// fields are interleaved per particle, so every peer slice stays one contiguous range
 	GPU::Launch_PackFluidSyncPayload(
 		d_solverSyncSendLocalIdxsF_[haloExtentIdx].Data(), N_sendLocalIdxs,
 		fields[0], fields[1], fields[2], N_fields, stream_,
 		d_solverSyncSendPayloadF_.Data());
-	GPU::Copy_DeviceToHost(h_solverSyncSendPayloadF_.data(), d_solverSyncSendPayloadF_.Data(), N_sendValues, stream_);
+
+	// CUDA-aware MPI reads and writes the device payloads, other MPI builds go through host copies
+	float* sendPayload = d_solverSyncSendPayloadF_.Data();
+	float* recvPayload = d_solverSyncRecvPayloadF_.Data();
+	if (!distributedFluidSolverSync_->AcceptsDevicePayloads())
+	{
+		Base::ResizeGrowScratchVector(h_solverSyncSendPayloadF_, N_sendValues);
+		Base::ResizeGrowScratchVector(h_solverSyncRecvPayloadF_, N_recvValues);
+		GPU::Copy_DeviceToHost(h_solverSyncSendPayloadF_.data(), sendPayload, N_sendValues, stream_);
+		sendPayload = h_solverSyncSendPayloadF_.data();
+		recvPayload = h_solverSyncRecvPayloadF_.data();
+	}
 	GPU::StreamSync(stream_);
 
 	distributedFluidSolverSync_->BeginFluidHaloExchange(
-		std::as_bytes(std::span<const float>(h_solverSyncSendPayloadF_.data(), N_sendValues)),
-		std::as_writable_bytes(std::span<float>(h_solverSyncRecvPayloadF_.data(), N_recvValues)),
+		std::as_bytes(std::span<const float>(sendPayload, N_sendValues)),
+		std::as_writable_bytes(std::span<float>(recvPayload, N_recvValues)),
 		haloExtent,
 		phase);
 	solverSyncPendingFieldsF_ = fields;
@@ -2439,7 +2448,10 @@ void SimBackend_GPU::EndFluidFieldSync()
 	const uint32_t N_recvLocalIdxs = static_cast<uint32_t>(solverSyncRecvLocalIdxsF_[haloExtentIdx].size());
 	const uint32_t N_fields = N_solverSyncPendingFields_;
 	const uint64_t N_recvValues = static_cast<uint64_t>(N_fields) * N_recvLocalIdxs;
-	GPU::Copy_HostToDevice(d_solverSyncRecvPayloadF_.Data(), h_solverSyncRecvPayloadF_.data(), N_recvValues, stream_);
+	if (!distributedFluidSolverSync_->AcceptsDevicePayloads())
+	{
+		GPU::Copy_HostToDevice(d_solverSyncRecvPayloadF_.Data(), h_solverSyncRecvPayloadF_.data(), N_recvValues, stream_);
+	}
 	GPU::Launch_UnpackFluidSyncPayload(
 		d_solverSyncRecvLocalIdxsF_[haloExtentIdx].Data(), N_recvLocalIdxs,
 		d_solverSyncRecvPayloadF_.Data(), N_fields, stream_,

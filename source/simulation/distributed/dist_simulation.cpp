@@ -421,8 +421,21 @@ void DistSimulationMgr::CreateSimBackend(const Base::BackendType backendType)
 	curBenchOps_.clear();
 
 	#if defined(TURBOSPHARTICLES_WITH_CUDA)
-	// one CUDA device per node-local rank, selected before any CUDA allocation
-	if (backendType == Base::BackendType::GPU && !SelectNodeLocalCudaDevice(mpiContext_)) { return; }
+	if (backendType == Base::BackendType::GPU)
+	{
+		// one CUDA device per node-local rank, selected before any CUDA allocation
+		if (!SelectNodeLocalCudaDevice(mpiContext_)) { return; }
+
+		// solver sync payloads stay in device memory where MPI accepts it
+		const bool acceptsDevicePayloads = MpiAcceptsCudaDeviceMemory();
+		fluidSolverSyncMgr_.SetAcceptsDevicePayloads(acceptsDevicePayloads);
+		if (mpiContext_.IsRoot())
+		{
+			SPDLOG_INFO("GPU solver sync payloads are exchanged from {} memory{}.",
+				acceptsDevicePayloads ? "device" : "host",
+				acceptsDevicePayloads ? " (CUDA-aware MPI)" : "");
+		}
+	}
 	#endif
 
 	// create metric trackers and backend, particle state is loaded separately
@@ -436,8 +449,7 @@ void DistSimulationMgr::CreateSimBackend(const Base::BackendType backendType)
 	catch (const std::exception& ex)
 	{
 		SPDLOG_ERROR(
-			"[rank {}/{}] Failed to create distributed sim backend ({}): {} "
-			"CPU is currently the only distributed backend.",
+			"[rank {}/{}] Failed to create distributed sim backend ({}): {}",
 			mpiContext_.Rank(), mpiContext_.Size(),
 			static_cast<int>(backendType), ex.what());
 		return;
@@ -445,8 +457,7 @@ void DistSimulationMgr::CreateSimBackend(const Base::BackendType backendType)
 	if (!simBackend_)
 	{
 		SPDLOG_ERROR(
-			"[rank {}/{}] Failed to create distributed sim backend ({}). "
-			"CPU is currently the only distributed backend.",
+			"[rank {}/{}] Failed to create distributed sim backend ({}).",
 			mpiContext_.Rank(), mpiContext_.Size(), static_cast<int>(backendType));
 		return;
 	}
@@ -455,8 +466,7 @@ void DistSimulationMgr::CreateSimBackend(const Base::BackendType backendType)
 	if (!distParticleBackend_)
 	{
 		SPDLOG_ERROR(
-			"[rank {}/{}] Sim backend ({}) does not support distributed simulation. "
-			"CPU is currently the only distributed backend.",
+			"[rank {}/{}] Sim backend ({}) does not support distributed simulation.",
 			mpiContext_.Rank(), mpiContext_.Size(), static_cast<int>(backendType));
 		simBackend_.reset();
 		return;
