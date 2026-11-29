@@ -898,7 +898,7 @@ namespace GPU
 			nbrChunkMaxCountFR, nbrChunkBaseIdxFR, nbrChunkFormatFR);
 	}
 
-	__global__
+	__global__ __launch_bounds__(N_DEFAULT_BLOCK_SIZE, 4)
 	void K_CellLinkedList_Compact_Query_Fill(
 		const float* __restrict__ xPosF,
 		const float* __restrict__ yPosF,
