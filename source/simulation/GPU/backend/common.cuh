@@ -35,4 +35,11 @@ namespace GPU
 	static_assert(sizeof(CellRangeByAny) == 16u,
 		"Merged cell ranges must stay one vectorized load wide.");
 
+	// half-open rigid particle index range of one merged non-empty cell, in the rigid cell order
+	// (kept apart from the fluid/boundary ranges, which fill one vectorized load)
+	struct alignas(8) RigidCellRange
+	{
+		uint32_t begin, end;
+	};
+
 } // namespace GPU

@@ -247,6 +247,46 @@ namespace
 		return reinterpret_cast<const T*>(arena.Data() + offsetBytes);
 	}
 
+	// union of two sorted unique cell ID lists, returns the merged cell count
+	inline uint64_t UnionUniqueCellIds(
+		const uint64_t* const d_uniqueCellIdFirst,
+		const uint32_t N_cellsFirst,
+		const uint64_t* const d_uniqueCellIdSecond,
+		const uint32_t N_cellsSecond,
+		cudaStream_t stream,
+		uint64_t* const d_uniqueCellIdOut)
+	{
+		const auto beginFirst = thrust::device_pointer_cast(d_uniqueCellIdFirst);
+		const auto beginSecond = thrust::device_pointer_cast(d_uniqueCellIdSecond);
+		const auto beginOut = thrust::device_pointer_cast(d_uniqueCellIdOut);
+		auto endOut = beginOut;
+
+		if (N_cellsFirst == 0)
+		{
+			endOut = thrust::copy(
+				thrust::cuda::par.on(stream),
+				beginSecond, beginSecond + N_cellsSecond,
+				beginOut);
+		}
+		else if (N_cellsSecond == 0)
+		{
+			endOut = thrust::copy(
+				thrust::cuda::par.on(stream),
+				beginFirst, beginFirst + N_cellsFirst,
+				beginOut);
+		}
+		else
+		{
+			endOut = thrust::set_union(
+				thrust::cuda::par.on(stream),
+				beginFirst, beginFirst + N_cellsFirst,
+				beginSecond, beginSecond + N_cellsSecond,
+				beginOut);
+		}
+
+		return static_cast<uint64_t>(endOut - beginOut);
+	}
+
 	#if defined(_DEBUG)
 	inline void CheckNbrListErrorFlag(
 		const DeviceBuffer<uint32_t>& d_errorFlag,
@@ -519,6 +559,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Init()
 	d_sortedParticleIdxR_.Release();
 	d_uniqueCellIdAny_.Release();
 	d_cellRangeByAny_.Release();
+	d_cellRangeRByAny_.Release();
 }
 
 void NeighborSearch_CellLinkedList_Compact_GPU::UpdateCellFrame()
@@ -599,6 +640,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 		d_sortedParticleIdxR_.Release();
 		d_uniqueCellIdAny_.Release();
 		d_cellRangeByAny_.Release();
+		d_cellRangeRByAny_.Release();
 
 		return;
 	}
@@ -761,8 +803,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Count(const SimParams& par
 			d_cellRangeByAny_.Data(),
 			d_sortedParticleIdxF_.Data(),
 			ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellF),
-			d_uniqueCellIdR_.Data(), d_cellStartIdxR_.Data(), d_sortedParticleIdxR_.Data(),
-			N_nonEmptyCellsR_,
+			d_cellRangeRByAny_.Data(), d_sortedParticleIdxR_.Data(),
 			N_queryCellSlots_, be_.N_F_, be_.N_B_, be_.N_R_, be_.stream_,
 			be_.d_nbrCountFF_.Data(), be_.d_nbrCountFB_.Data(), be_.d_nbrCountFR_.Data(),
 			be_.d_nbrChunkMaxCountFF_.Data(),
@@ -817,8 +858,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Fill(const SimParams& para
 			d_cellRangeByAny_.Data(),
 			d_sortedParticleIdxF_.Data(),
 			ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellF),
-			d_uniqueCellIdR_.Data(), d_cellStartIdxR_.Data(), d_sortedParticleIdxR_.Data(),
-			N_nonEmptyCellsR_,
+			d_cellRangeRByAny_.Data(), d_sortedParticleIdxR_.Data(),
 			N_queryCellSlots_, be_.N_F_, be_.N_B_, be_.N_R_, be_.stream_,
 			be_.d_nbrChunkMaxCountFF_.Data(), be_.d_nbrChunkMaxCountFB_.Data(),
 			be_.d_nbrChunkMaxCountFR_.Data(),
@@ -1046,6 +1086,7 @@ Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_GPU::GetMemUsag
 	// shared merged lookup metadata is accounted in the fluid bucket to avoid double-counting
 	Mem::Add(usageF, MemUsageOf_DeviceBuffer(d_uniqueCellIdAny_));
 	Mem::Add(usageF, MemUsageOf_DeviceBuffer(d_cellRangeByAny_));
+	Mem::Add(usageF, MemUsageOf_DeviceBuffer(d_cellRangeRByAny_));
 	Mem::Add(usageF, MemUsageOf_DeviceBuffer(be_.d_nsSharedScratch_));
 
 	return { usageF, usageB, usageR };
@@ -1143,16 +1184,19 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildMergedCompactCellRanges()
 {
 	N_nonEmptyCellsAny_ = 0;
 
-	if (N_nonEmptyCellsF_ == 0 && N_nonEmptyCellsB_ == 0) { return; }
+	if (N_nonEmptyCellsF_ == 0 && N_nonEmptyCellsB_ == 0 && N_nonEmptyCellsR_ == 0) { return; }
 
-	// the union has at most the sum of the two occupied-cell counts
-	const uint64_t N_cellsMax = Sim::CheckedParticleAdd(
+	// the union has at most the sum of the three occupied-cell counts
+	const uint64_t N_cellsFB = Sim::CheckedParticleAdd(
 		N_nonEmptyCellsF_, N_nonEmptyCellsB_, "GPU merged cell directory count");
+	const uint64_t N_cellsMax = Sim::CheckedParticleAdd(
+		N_cellsFB, N_nonEmptyCellsR_, "GPU merged cell directory count");
 	(void)Sim::CheckedLocalIndexCount(N_cellsMax, "GPU merged cell directory count");
 	if (d_uniqueCellIdAny_.Size() < N_cellsMax)
 	{
 		const uint64_t N_particlesMax = Sim::CheckedParticleAdd(
-			be_.N_F_, be_.N_B_, "GPU merged particle directory count");
+			Sim::CheckedParticleAdd(be_.N_F_, be_.N_B_, "GPU merged particle directory count"),
+			be_.N_R_, "GPU merged particle directory count");
 		(void)Sim::CheckedLocalIndexCount(
 			N_particlesMax, "GPU merged particle directory count");
 		const uint64_t capTarget = Sim::CheckedCapacityWithSlack(
@@ -1163,39 +1207,34 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildMergedCompactCellRanges()
 		d_uniqueCellIdAny_.Resize(capTarget);
 	}
 
-	const auto beginAny = thrust::device_pointer_cast(d_uniqueCellIdAny_.Data());
-	auto endAny = beginAny;
-
-	if (N_nonEmptyCellsF_ == 0)
+	uint64_t N_cellsAny = 0;
+	if (N_nonEmptyCellsR_ == 0)
 	{
-		endAny = thrust::copy(
-			thrust::cuda::par.on(be_.stream_),
-			thrust::device_pointer_cast(d_uniqueCellIdB_.Data()),
-			thrust::device_pointer_cast(d_uniqueCellIdB_.Data() + N_nonEmptyCellsB_),
-			beginAny);
-	}
-	else if (N_nonEmptyCellsB_ == 0)
-	{
-		endAny = thrust::copy(
-			thrust::cuda::par.on(be_.stream_),
-			thrust::device_pointer_cast(d_uniqueCellIdF_.Data()),
-			thrust::device_pointer_cast(d_uniqueCellIdF_.Data() + N_nonEmptyCellsF_),
-			beginAny);
+		N_cellsAny = UnionUniqueCellIds(
+			d_uniqueCellIdF_.Data(), N_nonEmptyCellsF_,
+			d_uniqueCellIdB_.Data(), N_nonEmptyCellsB_,
+			be_.stream_, d_uniqueCellIdAny_.Data());
 	}
 	else
 	{
-		endAny = thrust::set_union(
-			thrust::cuda::par.on(be_.stream_),
-			thrust::device_pointer_cast(d_uniqueCellIdF_.Data()),
-			thrust::device_pointer_cast(d_uniqueCellIdF_.Data() + N_nonEmptyCellsF_),
-			thrust::device_pointer_cast(d_uniqueCellIdB_.Data()),
-			thrust::device_pointer_cast(d_uniqueCellIdB_.Data() + N_nonEmptyCellsB_),
-			beginAny);
+		// fluid/boundary union first, into the build scratch that is dead after the rigid cell list
+		be_.EnsureNsSharedScratchCapacity(N_cellsFB * sizeof(uint64_t));
+		uint64_t* const d_uniqueCellIdFB = ScratchPtr<uint64_t>(be_.d_nsSharedScratch_, 0u);
+
+		const uint32_t N_cellsUnionFB = Sim::CheckedLocalIndexCount(
+			UnionUniqueCellIds(
+				d_uniqueCellIdF_.Data(), N_nonEmptyCellsF_,
+				d_uniqueCellIdB_.Data(), N_nonEmptyCellsB_,
+				be_.stream_, d_uniqueCellIdFB),
+			"GPU merged cell directory count");
+		N_cellsAny = UnionUniqueCellIds(
+			d_uniqueCellIdFB, N_cellsUnionFB,
+			d_uniqueCellIdR_.Data(), N_nonEmptyCellsR_,
+			be_.stream_, d_uniqueCellIdAny_.Data());
 	}
 
 	N_nonEmptyCellsAny_ = Sim::CheckedLocalIndexCount(
-		static_cast<uint64_t>(endAny - beginAny),
-		"GPU merged cell directory count");
+		N_cellsAny, "GPU merged cell directory count");
 
 	if (N_nonEmptyCellsAny_ == 0) { return; }
 
@@ -1212,12 +1251,24 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildMergedCompactCellRanges()
 		d_cellRangeByAny_.Resize(capTarget);
 	}
 
+	// (rigid ranges are only stored when rigid cells exist)
+	if (N_nonEmptyCellsR_ > 0 && d_cellRangeRByAny_.Size() < N_nonEmptyCellsAny_)
+	{
+		const uint64_t capTarget = Sim::CheckedCapacityWithSlack(
+			N_nonEmptyCellsAny_,
+			Base::ExtraPercent(N_nonEmptyCellsAny_, be_.extraAllocCapacityPct_),
+			Sim::MaxLocalIndexCount,
+			"GPU merged rigid cell range reserve");
+
+		d_cellRangeRByAny_.Resize(capTarget);
+	}
+
 	GPU::Launch_FillMergedCompactCellRanges(
 		d_uniqueCellIdAny_.Data(), N_nonEmptyCellsAny_,
-		d_uniqueCellIdF_.Data(), d_uniqueCellIdB_.Data(),
-		d_cellStartIdxF_.Data(), d_cellStartIdxB_.Data(),
-		N_nonEmptyCellsF_, N_nonEmptyCellsB_, be_.stream_,
-		d_cellRangeByAny_.Data());
+		d_uniqueCellIdF_.Data(), d_uniqueCellIdB_.Data(), d_uniqueCellIdR_.Data(),
+		d_cellStartIdxF_.Data(), d_cellStartIdxB_.Data(), d_cellStartIdxR_.Data(),
+		N_nonEmptyCellsF_, N_nonEmptyCellsB_, N_nonEmptyCellsR_, be_.stream_,
+		d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data());
 }
 
 void NeighborSearch_CellLinkedList_Compact_GPU::BuildQueryLookupBounds()

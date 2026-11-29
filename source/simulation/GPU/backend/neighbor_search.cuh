@@ -71,8 +71,9 @@ namespace Sim
 		DeviceBuffer<uint32_t> d_cellStartIdxR_;
 		DeviceBuffer<uint32_t> d_sortedParticleIdxR_;
 
-		DeviceBuffer<uint64_t> d_uniqueCellIdAny_; // unique cell IDs of all non-empty fluid/boundary cells
+		DeviceBuffer<uint64_t> d_uniqueCellIdAny_; // unique cell IDs of all non-empty fluid/boundary/rigid cells
 		DeviceBuffer<GPU::CellRangeByAny> d_cellRangeByAny_; // merged-cell to fluid/boundary particle ranges
+		DeviceBuffer<GPU::RigidCellRange> d_cellRangeRByAny_; // merged-cell to rigid particle ranges
 
 		// helpers
 		void EnsureStorageAllocation();

@@ -44,13 +44,17 @@ namespace GPU
 		const uint32_t N_nonEmptyCellsAny,
 		const uint64_t* uniqueCellIdF,
 		const uint64_t* uniqueCellIdB,
+		const uint64_t* uniqueCellIdR,
 		const uint32_t* cellStartIdxF,
 		const uint32_t* cellStartIdxB,
+		const uint32_t* cellStartIdxR,
 		const uint32_t N_nonEmptyCellsF,
 		const uint32_t N_nonEmptyCellsB,
+		const uint32_t N_nonEmptyCellsR,
 		cudaStream_t stream,
 		// destinations
-		CellRangeByAny* cellRangeByAny);
+		CellRangeByAny* cellRangeByAny,
+		RigidCellRange* cellRangeRByAny);
 
 	void Launch_FillQueryLookupBoundsF(
 		const float* xPosF, const float* yPosF, const float* zPosF,
@@ -93,10 +97,8 @@ namespace GPU
 		const CellRangeByAny* cellRangeByAny,
 		const uint32_t* compactCellIdxByParticleF,
 		const uint32_t* queryCellRefAnyByCellF,
-		const uint64_t* uniqueCellIdR,
-		const uint32_t* cellStartIdxR,
+		const RigidCellRange* cellRangeRByAny,
 		const uint32_t* sortedParticleIdxR,
-		const uint32_t N_nonEmptyCellsR,
 		const uint32_t N_queryCellSlots,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		cudaStream_t stream,
@@ -122,10 +124,8 @@ namespace GPU
 		const CellRangeByAny* cellRangeByAny,
 		const uint32_t* compactCellIdxByParticleF,
 		const uint32_t* queryCellRefAnyByCellF,
-		const uint64_t* uniqueCellIdR,
-		const uint32_t* cellStartIdxR,
+		const RigidCellRange* cellRangeRByAny,
 		const uint32_t* sortedParticleIdxR,
-		const uint32_t N_nonEmptyCellsR,
 		const uint32_t N_queryCellSlots,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		cudaStream_t stream,
