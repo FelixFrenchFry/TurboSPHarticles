@@ -105,7 +105,7 @@ namespace Sim
 		uint64_t size_ = 0;
 	};
 
-	class SimBackend_GPU final : public I_SimBackend
+	class SimBackend_GPU final : public I_SimBackend, public I_DistributedParticleBackend
 	{
 	public:
 
@@ -144,8 +144,56 @@ namespace Sim
 		// (backend-specific so that the stats can be computed from the custom data structures efficiently)
 		void FillStatisticsRecord(Stats::StatRecordStep& record, const SimParams& params) const override;
 
+		// computes & fills in rank-local partial stat data for distributed execution
+		bool FillStatisticsPartial(Stats::StatisticsPartial& partial, const SimParams& simParams) const override;
+
+		I_DistributedParticleBackend* GetDistributedParticleBackend() override { return this; }
+
+		// host copies of the device particle data, refreshed on every call
+		Sync::FluidConstView GetFluidParticleView() const override;
+		Sync::BoundaryConstView GetBoundaryParticleView() const override;
+		Sync::RigidConstView GetRigidParticleView() const override;
+		Sync::ParticlePositionConstView GetRigidParticleWorldPositionView() const override;
+
+		void ApplyParticleRedistribution(
+			const ParticleRedistributionMutation<Sync::FluidParticles>& mutationF,
+			const ParticleRedistributionMutation<Sync::BoundaryParticles>* mutationB,
+			const ParticleRedistributionMutation<Sync::RigidParticles>& mutationR,
+			const SimParams& params) override;
+
+		void CopyRigidBodyStateTo(Sync::RigidBodies& rigidBodies) const override;
+		bool ApplyRigidBodyStateFrom(const Sync::RigidBodies& rigidBodies) override;
+
 		// executes only the neighbor search (construction and query of the data NS structure)
 		void ExecuteNeighborSearch(const SimParams& params, bool bench = false) override;
+
+		bool ConfigureDistributedParticleLayout(
+			uint32_t N_ownedF,
+			uint32_t N_ownedB,
+			uint32_t N_ownedR) override;
+
+		// takes over the peer-major send and receive local index lists of the rebuilt solver sync plan
+		void TakeFluidSolverSyncLocalIdxs(
+			I_DistributedFluidSolverSync& distributedFluidSolverSync) override;
+
+		// configures rank-authoritative particle work for one distributed step
+		bool ConfigureDistributedStep(
+			const std::vector<uint32_t>& outerLocalIdxsF,
+			I_DistributedFluidSolverSync& distributedFluidSolverSync) override;
+
+		// packs the owned particles into an export snapshot, with halo near-surface flags taken from their owners
+		void PackOwnedExportSnapshot(
+			Sync::ExportSnapshot& snap,
+			const SimParams& simParams,
+			bool includeB,
+			std::optional<uint64_t> meshIdBeginB,
+			I_DistributedFluidSolverSync& distributedFluidSolverSync) const override;
+
+		// reads body-level force and torque accumulated during the latest backend step
+		bool GetRigidBodyForceTorque(RigidBodyForceTorque& dst) const override;
+
+		// applies synchronized body force and torque through the rigid-body integrator
+		bool ApplyRigidBodyForceTorque(const RigidBodyForceTorque& forceTorque, float timeStep) override;
 
 		// advances the simulation by N_steps
 		void ExecuteFullSimStep(const SimParams& params, uint32_t N_steps) override;
@@ -183,7 +231,9 @@ namespace Sim
 		uint32_t N_RB_ = 0; // number of rigid bodies
 		uint32_t N_ownedF_ = 0;
 		uint32_t N_ownedB_ = 0;
+		uint32_t N_ownedR_ = 0;
 		bool useDistributedParticleLayout_ = false;
+		bool useDistributedStepWork_ = false;
 		uint32_t N_solverIters_ = 0;
 		// average relative density errors of the latest pressure solver iteration that computed them
 		float avgRelDensityErrorF_raw_ = 0.0f;
@@ -302,11 +352,40 @@ namespace Sim
 		const float extraAllocCapacityPct_ = 2.0f; // TODO: fine-tune
 		DeviceBuffer<uint8_t> d_nsSharedScratch_; // shared scratch arena for neighbor search/query/finalize
 
+		// distributed particle redistribution
+		static constexpr float particleFieldExtraAllocCapacityPct_ = 5.0f; // TODO: fine-tune
+		DeviceBuffer<Sync::ParticleCompactionMove> d_compactionMoves_; // compaction moves of one species at a time
+
+		// distributed solver synchronization
+		I_DistributedFluidSolverSync* distributedFluidSolverSync_ = nullptr;
+		// inverted particle re-order, written by the neighbor search for the solver sync lists
+		DeviceBuffer<uint32_t> d_newFluidLocalIdx_FromOldLocalIdx_;
+		// peer-major send and receive local index lists of the solver sync plan per halo extent (single, double)
+		// (host lists are swapped with the plan, device copies follow every re-order)
+		std::array<std::vector<uint32_t>, 2> solverSyncSendLocalIdxsF_;
+		std::array<std::vector<uint32_t>, 2> solverSyncRecvLocalIdxsF_;
+		std::array<DeviceBuffer<uint32_t>, 2> d_solverSyncSendLocalIdxsF_;
+		std::array<DeviceBuffer<uint32_t>, 2> d_solverSyncRecvLocalIdxsF_;
+		// packed payloads and target fields of the pending solver sync exchange
+		// (staged through host memory until the exchange takes device memory)
+		DeviceBuffer<float> d_solverSyncSendPayloadF_;
+		DeviceBuffer<float> d_solverSyncRecvPayloadF_;
+		std::vector<float> h_solverSyncSendPayloadF_;
+		std::vector<float> h_solverSyncRecvPayloadF_;
+		mutable std::vector<uint32_t> h_solverSyncLocalIdxsScratch_;
+		mutable std::vector<uint8_t> solverSyncSendFlagsF_;
+		mutable std::vector<uint8_t> solverSyncRecvFlagsF_;
+		std::array<float*, 3> solverSyncPendingFieldsF_{};
+		uint32_t N_solverSyncPendingFields_ = 0;
+		Base::DistHaloMode solverSyncPendingHaloExtent_ = Base::DistHaloMode::SingleHalo;
+
 		// reusable device scratch for particle statistics
 		mutable DeviceBuffer<uint32_t> d_nbrCountHist_;
 		mutable DeviceBuffer<uint32_t> d_nbrCountHistChunk_;
 		mutable DeviceBuffer<GPU::NeighborCountStats> d_nbrCountStats_;
-		mutable std::array<GPU::NeighborCountStats, 6> h_nbrCountStats_{};
+		mutable GPU::NeighborCountStats h_nbrCountStats_{};
+		mutable std::vector<uint32_t> h_nbrCountHist_;
+		mutable Stats::StatisticsPartial statisticsPartialScratch_;
 
 		// scratch for density stats reduction, ceil(N_F / 256) entries -> one result
 		mutable DeviceBuffer<GPU::DensityStats> d_densityStatsPartials_;
@@ -339,6 +418,13 @@ namespace Sim
 		mutable std::vector<float> h_expYVelF_;
 		mutable std::vector<float> h_expZVelF_;
 		mutable std::vector<uint8_t> h_expSurfaceFlagsScratch_;
+		mutable std::vector<uint8_t> h_expNearSurfaceFlagsScratch_;
+
+		// host copies behind the distributed particle views
+		mutable Sync::FluidParticles h_viewParticlesF_;
+		mutable Sync::BoundaryParticles h_viewParticlesB_;
+		mutable Sync::RigidParticles h_viewParticlesR_;
+		mutable std::vector<float> h_viewXPosR_, h_viewYPosR_, h_viewZPosR_;
 
 		// operation benchmarking order
 		Bench::BenchOpList benchOps_ = Bench::MakeDefaultSimBenchOps();
@@ -347,6 +433,45 @@ namespace Sim
 		void PackVisualRigidBodyState(Sync::VisualSnapshot& snap) const;
 
 		void UpdateRigidParticles();
+		void IntegrateRigidBodies(float timeStep);
+
+		void ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs();
+
+		// packs the send slots of up to three fields, interleaved per particle, and starts their halo exchange
+		void BeginFluidFieldSync(
+			const std::array<float*, 3>& fields,
+			uint32_t N_fields,
+			Base::DistHaloMode haloExtent,
+			FluidSolverSyncPhase phase);
+
+		// waits for the pending halo exchange and writes the received values into the halo slots
+		void EndFluidFieldSync();
+
+		// overwrites halo flags with the values held by their owning ranks
+		void SynchronizeFluidParticleFlagsToHalos(
+			std::vector<uint8_t>& flags,
+			Base::DistHaloMode haloExtent,
+			I_DistributedFluidSolverSync& distributedFluidSolverSync) const;
+
+		// packs local particles into an export snapshot, restricted to the owned particles if a solver sync is given
+		void PackLocalExportSnapshot(
+			Sync::ExportSnapshot& snap,
+			const SimParams& simParams,
+			bool includeB,
+			std::optional<uint64_t> meshIdBeginB,
+			I_DistributedFluidSolverSync* distributedFluidSolverSync) const;
+
+		// copies the device particle data into host particle containers sized for it (without stream sync)
+		void CopyFluidParticlesToHost(Sync::FluidParticles& F) const;
+		void CopyBoundaryParticlesToHost(Sync::BoundaryParticles& B) const;
+		void CopyRigidParticlesToHost(Sync::RigidParticles& R) const;
+
+		// computes rank-local statistics for all particles or active distributed particles,
+		// so records can be finalized locally OR aggregated across ranks before finalization
+		void ComputeStatisticsPartial(
+			Stats::StatisticsPartial& partial,
+			const SimParams& simParams,
+			bool ownedOnly) const;
 
 		// resizes all device buffers when particle counts change
 		// (does not preserve data)

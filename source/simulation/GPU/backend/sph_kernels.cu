@@ -1145,6 +1145,8 @@ namespace GPU
 		// destinations
 		float* densityF)
 	{
+		if (N_F == 0) { return; }
+
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
@@ -1192,6 +1194,8 @@ namespace GPU
 		// destinations
 		float* xVelPredF, float* yVelPredF, float* zVelPredF)
 	{
+		if (N_F == 0) { return; }
+
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
@@ -1243,6 +1247,8 @@ namespace GPU
 		float* diagElemF,
 		float* pressureF)
 	{
+		if (N_F == 0) { return; }
+
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
@@ -1292,6 +1298,8 @@ namespace GPU
 		float* yAccPressF,
 		float* zAccPressF)
 	{
+		if (N_F == 0) { return; }
+
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
@@ -1343,6 +1351,13 @@ namespace GPU
 		Sim::PressureSolveErrorSums* errorSums,
 		const bool computeErrors)
 	{
+		// (ranks without owned fluid particles still contribute zero error sums)
+		if (N_F == 0)
+		{
+			if (computeErrors) { GPU::MemsetZero(errorSums, 1, stream); }
+			return;
+		}
+
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = PressureSolveErrorPartialCount(N_F);
 
@@ -1375,6 +1390,8 @@ namespace GPU
 		float* xPosF, float* yPosF, float* zPosF,
 		float* xVelF, float* yVelF, float* zVelF)
 	{
+		if (N_F == 0) { return; }
+
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 

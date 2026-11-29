@@ -21,7 +21,6 @@ namespace GPU
 	{
 		uint32_t min = 0;
 		uint32_t max = 0;
-		uint32_t p99 = 0;
 	};
 
 	struct DensityStats

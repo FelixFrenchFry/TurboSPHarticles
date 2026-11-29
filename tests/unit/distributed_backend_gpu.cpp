@@ -1,0 +1,398 @@
+// distributed_backend_gpu.cpp
+
+// external
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <glm/vec3.hpp>
+#include <gtest/gtest.h>
+#include <memory>
+#include <span>
+#include <vector>
+
+// internal
+#include "source/eval/stats/statistics.h"
+#include "source/simulation/CPU/backend/cpu_backend.h"
+#ifdef TURBOSPHARTICLES_WITH_CUDA
+#include "source/simulation/GPU/backend/gpu_backend.h"
+#endif
+
+
+
+#ifdef TURBOSPHARTICLES_WITH_CUDA
+namespace
+{
+	// small fluid block with boundary particles and two rigid bodies of two particles each
+	// (identity orientation and zero centers of mass make relative and world positions equal)
+	Sync::UniversalSimState MakeScene()
+	{
+		Sync::UniversalSimState state;
+		state.ResizeFluid(12);
+		for (uint32_t i = 0; i < 12; i++)
+		{
+			state.particlesF.id[i] = 100 + 7 * i;
+			state.particlesF.xPos[i] = 0.5f * static_cast<float>(i % 3);
+			state.particlesF.yPos[i] = 0.5f * static_cast<float>((i / 3) % 2);
+			state.particlesF.zPos[i] = 0.5f * static_cast<float>(i / 6);
+			state.particlesF.xVel[i] = 0.25f * static_cast<float>(i % 4);
+			state.particlesF.yVel[i] = -0.125f * static_cast<float>(i % 3);
+			state.particlesF.density[i] = 1000.0f + 4.0f * static_cast<float>(i % 5) - 8.0f;
+			state.particlesF.pressure[i] = 2.0f * static_cast<float>(i);
+		}
+
+		state.ResizeBoundary(3);
+		for (uint32_t i = 0; i < 3; i++)
+		{
+			state.particlesB.id[i] = 900 + i;
+			state.particlesB.xPos[i] = 0.5f * static_cast<float>(i);
+			state.particlesB.yPos[i] = -0.5f;
+			state.particlesB.volB[i] = 1.0f;
+			state.particlesB.psiB[i] = 1000.0f;
+		}
+
+		state.ResizeRigidBodies(2);
+		state.ResizeRigid(4);
+		const std::vector<float> xPosRelR{ -0.5f, -0.25f, 1.25f, 1.5f };
+		for (uint32_t i = 0; i < 4; i++)
+		{
+			const uint32_t bodyIdx = i / 2;
+			state.particlesR.id[i] = 500 + i;
+			state.particlesR.bodyId[i] = bodyIdx;
+			state.particlesR.xPosRel[i] = xPosRelR[i];
+			state.particlesR.yPosRel[i] = 0.25f;
+			state.particlesR.volR[i] = 1.0f;
+			state.particlesR.psiR[i] = 1000.0f;
+			state.rigidBodies.rigidParticleCount[bodyIdx]++;
+		}
+		for (uint32_t bodyIdx = 0; bodyIdx < 2; bodyIdx++)
+		{
+			state.rigidBodies.id[bodyIdx] = bodyIdx;
+			state.rigidBodies.mass[bodyIdx] = 2.0f;
+			state.rigidBodies.massInv[bodyIdx] = 0.5f;
+			state.rigidBodies.iBodyInv00[bodyIdx] = 1.0f;
+			state.rigidBodies.iBodyInv11[bodyIdx] = 2.0f;
+			state.rigidBodies.iBodyInv22[bodyIdx] = 4.0f;
+		}
+		return state;
+	}
+
+	template<typename T>
+	void ExpectSameValues(const std::span<const T> actual, const std::vector<T>& expected)
+	{
+		ASSERT_EQ(actual.size(), expected.size());
+		EXPECT_TRUE(std::equal(actual.begin(), actual.end(), expected.begin()));
+	}
+
+	class DistributedBackendGpuTests : public testing::Test
+	{
+	protected:
+		void SetUp() override
+		{
+			int N_devices = 0;
+			const cudaError_t countError = cudaGetDeviceCount(&N_devices);
+			if (countError != cudaSuccess || N_devices == 0)
+			{
+				GTEST_SKIP() << "No CUDA device available";
+			}
+
+			params_.particleSizeF = 0.5f;
+			params_.particleSizeB = 0.5f;
+			params_.particleSizeInvF = 2.0f;
+			params_.particleSizeInvB = 2.0f;
+			params_.kernelRadius = 1.0f;
+			params_.kernelRadiusSqu = 1.0f;
+			params_.massF = 125.0f;
+			params_.massB = 125.0f;
+			params_.expctdAvgNbrCountHardMax_FF = 0;
+			params_.expctdAvgNbrCountHardMax_FB = 0;
+			params_.statGroupsEnabled.fill(true);
+			benchmarks_ = std::make_unique<Bench::BenchmarksTracker>(params_);
+		}
+
+		// pulls the scene into a backend and runs one neighbor search, which re-orders the particles
+		template<typename Backend>
+		std::unique_ptr<Backend> MakeSearchedBackend()
+		{
+			auto backend = std::make_unique<Backend>(*benchmarks_);
+			auto state = MakeScene();
+			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
+			backend->PullFromUniversalSimState(state, params_);
+			backend->ExecuteNeighborSearch(params_);
+			return backend;
+		}
+
+		Sim::SimParams params_;
+		std::unique_ptr<Bench::BenchmarksTracker> benchmarks_;
+	};
+
+	// views are host copies of the current device data, in the re-ordered local particle order
+	TEST_F(DistributedBackendGpuTests, ViewsMatchPushedState)
+	{
+		const auto backend = MakeSearchedBackend<Sim::SimBackend_GPU>();
+		Sync::UniversalSimState pushed;
+		backend->PushToUniversalSimState(pushed, false);
+
+		const auto& F = pushed.particlesF;
+		const auto viewF = backend->GetFluidParticleView();
+		EXPECT_EQ(viewF.N_, F.N_);
+		ExpectSameValues(viewF.id, F.id);
+		ExpectSameValues(viewF.xPos, F.xPos);
+		ExpectSameValues(viewF.yPos, F.yPos);
+		ExpectSameValues(viewF.zPos, F.zPos);
+		ExpectSameValues(viewF.xVel, F.xVel);
+		ExpectSameValues(viewF.yVel, F.yVel);
+		ExpectSameValues(viewF.zVel, F.zVel);
+		ExpectSameValues(viewF.xVelPred, F.xVelPred);
+		ExpectSameValues(viewF.yVelPred, F.yVelPred);
+		ExpectSameValues(viewF.zVelPred, F.zVelPred);
+		ExpectSameValues(viewF.xAccPress, F.xAccPress);
+		ExpectSameValues(viewF.yAccPress, F.yAccPress);
+		ExpectSameValues(viewF.zAccPress, F.zAccPress);
+		ExpectSameValues(viewF.sourceTerm, F.sourceTerm);
+		ExpectSameValues(viewF.diagElem, F.diagElem);
+		ExpectSameValues(viewF.pressure, F.pressure);
+		ExpectSameValues(viewF.density, F.density);
+
+		const auto& B = pushed.particlesB;
+		const auto viewB = backend->GetBoundaryParticleView();
+		EXPECT_EQ(viewB.N_, B.N_);
+		ExpectSameValues(viewB.id, B.id);
+		ExpectSameValues(viewB.xPos, B.xPos);
+		ExpectSameValues(viewB.yPos, B.yPos);
+		ExpectSameValues(viewB.zPos, B.zPos);
+		ExpectSameValues(viewB.volB, B.volB);
+		ExpectSameValues(viewB.psiB, B.psiB);
+
+		const auto& R = pushed.particlesR;
+		const auto viewR = backend->GetRigidParticleView();
+		EXPECT_EQ(viewR.N_, R.N_);
+		ExpectSameValues(viewR.id, R.id);
+		ExpectSameValues(viewR.bodyId, R.bodyId);
+		ExpectSameValues(viewR.xPosRel, R.xPosRel);
+		ExpectSameValues(viewR.yPosRel, R.yPosRel);
+		ExpectSameValues(viewR.zPosRel, R.zPosRel);
+		ExpectSameValues(viewR.volR, R.volR);
+		ExpectSameValues(viewR.psiR, R.psiR);
+
+		// world positions equal relative positions for identity orientation and zero centers of mass
+		const auto worldR = backend->GetRigidParticleWorldPositionView();
+		ExpectSameValues(worldR.xPos, R.xPosRel);
+		ExpectSameValues(worldR.yPos, R.yPosRel);
+		ExpectSameValues(worldR.zPos, R.zPosRel);
+	}
+
+	// applied body state round-trips exactly and moves the rigid particles of the body
+	TEST_F(DistributedBackendGpuTests, RoundTripsRigidBodyState)
+	{
+		const auto backend = MakeSearchedBackend<Sim::SimBackend_GPU>();
+		Sync::RigidBodies bodies;
+		backend->CopyRigidBodyStateTo(bodies);
+		ASSERT_EQ(bodies.N_, 2u);
+		bodies.xCM[0] = 2.0f;
+		bodies.yVel[1] = 0.5f;
+		bodies.zAngMom[1] = 0.25f;
+		ASSERT_TRUE(backend->ApplyRigidBodyStateFrom(bodies));
+
+		Sync::RigidBodies copied;
+		backend->CopyRigidBodyStateTo(copied);
+		EXPECT_EQ(copied.xCM, bodies.xCM);
+		EXPECT_EQ(copied.yVel, bodies.yVel);
+		EXPECT_EQ(copied.zAngMom, bodies.zAngMom);
+		EXPECT_EQ(copied.a00, bodies.a00);
+		EXPECT_EQ(copied.a22, bodies.a22);
+
+		const auto viewR = backend->GetRigidParticleView();
+		const auto worldR = backend->GetRigidParticleWorldPositionView();
+		for (uint32_t i = 0; i < viewR.N_; i++)
+		{
+			SCOPED_TRACE(i);
+			EXPECT_EQ(worldR.xPos[i], viewR.xPosRel[i] + bodies.xCM[viewR.bodyId[i]]);
+		}
+
+		bodies.a12.pop_back();
+		EXPECT_FALSE(backend->ApplyRigidBodyStateFrom(bodies));
+	}
+
+	// externally reduced body force and torque integrate like the CPU rigid-body integrator
+	TEST_F(DistributedBackendGpuTests, AppliesRigidBodyForceTorqueLikeCpu)
+	{
+		const auto backendCPU = MakeSearchedBackend<Sim::SimBackend_CPU>();
+		const auto backendGPU = MakeSearchedBackend<Sim::SimBackend_GPU>();
+		Sim::RigidBodyForceTorque forceTorque;
+		forceTorque.Resize(2);
+		forceTorque.xForce = { 4.0f, -2.0f };
+		forceTorque.yForce = { 1.0f, 3.0f };
+		forceTorque.zTorque = { 0.5f, -1.0f };
+		forceTorque.xTorque = { -0.25f, 0.75f };
+		constexpr float timeStep = 0.01f;
+		ASSERT_TRUE(backendCPU->ApplyRigidBodyForceTorque(forceTorque, timeStep));
+		ASSERT_TRUE(backendGPU->ApplyRigidBodyForceTorque(forceTorque, timeStep));
+
+		Sync::RigidBodies bodiesCPU;
+		Sync::RigidBodies bodiesGPU;
+		backendCPU->CopyRigidBodyStateTo(bodiesCPU);
+		backendGPU->CopyRigidBodyStateTo(bodiesGPU);
+		const auto expectNear = [](const std::vector<float>& actual, const std::vector<float>& expected)
+		{
+			ASSERT_EQ(actual.size(), expected.size());
+			for (uint32_t bodyIdx = 0; bodyIdx < actual.size(); bodyIdx++)
+			{
+				EXPECT_NEAR(actual[bodyIdx], expected[bodyIdx], 1e-6f) << bodyIdx;
+			}
+		};
+		expectNear(bodiesGPU.xCM, bodiesCPU.xCM);
+		expectNear(bodiesGPU.yCM, bodiesCPU.yCM);
+		expectNear(bodiesGPU.xVel, bodiesCPU.xVel);
+		expectNear(bodiesGPU.yVel, bodiesCPU.yVel);
+		expectNear(bodiesGPU.xOmega, bodiesCPU.xOmega);
+		expectNear(bodiesGPU.zOmega, bodiesCPU.zOmega);
+		expectNear(bodiesGPU.xAngMom, bodiesCPU.xAngMom);
+		expectNear(bodiesGPU.zAngMom, bodiesCPU.zAngMom);
+		expectNear(bodiesGPU.a00, bodiesCPU.a00);
+		expectNear(bodiesGPU.a01, bodiesCPU.a01);
+		expectNear(bodiesGPU.a12, bodiesCPU.a12);
+
+		forceTorque.zForce.pop_back();
+		EXPECT_FALSE(backendGPU->ApplyRigidBodyForceTorque(forceTorque, timeStep));
+	}
+
+	// with every particle owned, the finalized partial reproduces the record, which matches the CPU backend
+	TEST_F(DistributedBackendGpuTests, FinalizesStatisticsPartialLikeRecordAndCpu)
+	{
+		const auto backendCPU = MakeSearchedBackend<Sim::SimBackend_CPU>();
+		const auto backendGPU = MakeSearchedBackend<Sim::SimBackend_GPU>();
+		Stats::StatRecordStep recordCPU;
+		Stats::StatRecordStep recordGPU;
+		backendCPU->FillStatisticsRecord(recordCPU, params_);
+		backendGPU->FillStatisticsRecord(recordGPU, params_);
+
+		ASSERT_TRUE(backendGPU->ConfigureDistributedParticleLayout(
+			backendGPU->GetNumFluidParticles(), backendGPU->GetNumBoundaryParticles(),
+			backendGPU->GetNumRigidParticles()));
+		Stats::StatisticsPartial partial;
+		ASSERT_TRUE(backendGPU->FillStatisticsPartial(partial, params_));
+		Stats::StatRecordStep recordPartial;
+		Stats::StatisticsTracker::FinalizeStatisticsRecord(recordPartial, partial, params_);
+
+		for (uint32_t metric = 0; metric < Stats::GetIdx(Stats::StatMetric::Count); metric++)
+		{
+			SCOPED_TRACE(metric);
+			// owned partials leave boundary particles to the global counts
+			if (metric != Stats::GetIdx(Stats::StatMetric::NumB))
+			{
+				EXPECT_EQ(recordPartial.stats[metric], recordGPU.stats[metric]);
+			}
+			// device reductions sum in single precision
+			const double expected = recordCPU.stats[metric];
+			EXPECT_NEAR(recordGPU.stats[metric], expected, 1e-5 * std::max(1.0, std::abs(expected)));
+		}
+		EXPECT_GT(recordGPU.stats[Stats::GetIdx(Stats::StatMetric::NumNbrFF_Avg)], 1.0);
+		EXPECT_GT(recordGPU.stats[Stats::GetIdx(Stats::StatMetric::VelMag_Max)], 0.0);
+	}
+
+	// compaction, growth past the old count, and appends match the CPU backend for the same mutation
+	TEST_F(DistributedBackendGpuTests, AppliesParticleRedistributionLikeCpu)
+	{
+		const auto makeBackend = [&]<typename Backend>()
+		{
+			auto backend = std::make_unique<Backend>(*benchmarks_);
+			auto state = MakeScene();
+			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
+			backend->PullFromUniversalSimState(state, params_);
+			return backend;
+		};
+		const auto backendCPU = makeBackend.template operator()<Sim::SimBackend_CPU>();
+		const auto backendGPU = makeBackend.template operator()<Sim::SimBackend_GPU>();
+
+		// fluid: 8 of 12 retained, holes 2 and 5 filled from the old tail, 6 appended (14 > 12 grows the fields)
+		const std::vector<Sync::ParticleCompactionMove> movesF{ { 2, 9 }, { 5, 11 } };
+		Sync::FluidParticles appendedF;
+		appendedF.resizeAll(6);
+		for (uint32_t i = 0; i < 6; i++)
+		{
+			appendedF.id[i] = 2000 + i;
+			appendedF.xPos[i] = -1.0f - 0.25f * static_cast<float>(i);
+			appendedF.yPos[i] = 0.75f;
+			appendedF.zPos[i] = 0.125f * static_cast<float>(i);
+			appendedF.xVel[i] = 0.5f;
+			appendedF.zVel[i] = -0.25f * static_cast<float>(i);
+			appendedF.pressure[i] = 10.0f + static_cast<float>(i);
+		}
+		const Sim::ParticleRedistributionMutation<Sync::FluidParticles> mutationF{ 8, 9, movesF, appendedF };
+
+		// boundary: 2 of 3 retained, hole 0 filled from the old tail, 1 appended
+		const std::vector<Sync::ParticleCompactionMove> movesB{ { 0, 2 } };
+		Sync::BoundaryParticles appendedB;
+		appendedB.resizeAll(1);
+		appendedB.id[0] = 3000;
+		appendedB.xPos[0] = 2.0f;
+		appendedB.volB[0] = 0.5f;
+		appendedB.psiB[0] = 500.0f;
+		const Sim::ParticleRedistributionMutation<Sync::BoundaryParticles> mutationB{ 2, 2, movesB, appendedB };
+
+		// rigid: 3 of 4 retained, hole 1 filled from the old tail, 1 appended to the second body
+		const std::vector<Sync::ParticleCompactionMove> movesR{ { 1, 3 } };
+		Sync::RigidParticles appendedR;
+		appendedR.resizeAll(1);
+		appendedR.id[0] = 4000;
+		appendedR.bodyId[0] = 1;
+		appendedR.xPosRel[0] = 1.75f;
+		appendedR.volR[0] = 1.0f;
+		appendedR.psiR[0] = 1000.0f;
+		const Sim::ParticleRedistributionMutation<Sync::RigidParticles> mutationR{ 3, 3, movesR, appendedR };
+
+		backendCPU->ApplyParticleRedistribution(mutationF, &mutationB, mutationR, params_);
+		backendGPU->ApplyParticleRedistribution(mutationF, &mutationB, mutationR, params_);
+
+		// appended rows only define the transferred fields, the solver fields are compared on the retained prefix
+		const auto F_CPU = backendCPU->GetFluidParticleView();
+		const auto F_GPU = backendGPU->GetFluidParticleView();
+		ASSERT_EQ(F_GPU.N_, 14u);
+		ASSERT_EQ(F_CPU.N_, F_GPU.N_);
+		const auto expectSameF = [](const std::span<const float> actual, const std::span<const float> expected,
+			const uint32_t N)
+		{
+			for (uint32_t i = 0; i < N; i++) { EXPECT_EQ(actual[i], expected[i]) << i; }
+		};
+		ExpectSameValues(F_GPU.id, std::vector<uint64_t>(F_CPU.id.begin(), F_CPU.id.end()));
+		expectSameF(F_GPU.xPos, F_CPU.xPos, F_GPU.N_);
+		expectSameF(F_GPU.yPos, F_CPU.yPos, F_GPU.N_);
+		expectSameF(F_GPU.zPos, F_CPU.zPos, F_GPU.N_);
+		expectSameF(F_GPU.xVel, F_CPU.xVel, F_GPU.N_);
+		expectSameF(F_GPU.yVel, F_CPU.yVel, F_GPU.N_);
+		expectSameF(F_GPU.zVel, F_CPU.zVel, F_GPU.N_);
+		expectSameF(F_GPU.pressure, F_CPU.pressure, F_GPU.N_);
+		expectSameF(F_GPU.density, F_CPU.density, mutationF.N_retained);
+		expectSameF(F_GPU.xVelPred, F_CPU.xVelPred, mutationF.N_retained);
+		expectSameF(F_GPU.sourceTerm, F_CPU.sourceTerm, mutationF.N_retained);
+
+		const auto B_CPU = backendCPU->GetBoundaryParticleView();
+		const auto B_GPU = backendGPU->GetBoundaryParticleView();
+		ASSERT_EQ(B_GPU.N_, 3u);
+		ExpectSameValues(B_GPU.id, std::vector<uint64_t>(B_CPU.id.begin(), B_CPU.id.end()));
+		ExpectSameValues(B_GPU.xPos, std::vector<float>(B_CPU.xPos.begin(), B_CPU.xPos.end()));
+		ExpectSameValues(B_GPU.volB, std::vector<float>(B_CPU.volB.begin(), B_CPU.volB.end()));
+		ExpectSameValues(B_GPU.psiB, std::vector<float>(B_CPU.psiB.begin(), B_CPU.psiB.end()));
+
+		const auto R_CPU = backendCPU->GetRigidParticleView();
+		const auto R_GPU = backendGPU->GetRigidParticleView();
+		ASSERT_EQ(R_GPU.N_, 4u);
+		ExpectSameValues(R_GPU.id, std::vector<uint64_t>(R_CPU.id.begin(), R_CPU.id.end()));
+		ExpectSameValues(R_GPU.bodyId, std::vector<uint32_t>(R_CPU.bodyId.begin(), R_CPU.bodyId.end()));
+		ExpectSameValues(R_GPU.xPosRel, std::vector<float>(R_CPU.xPosRel.begin(), R_CPU.xPosRel.end()));
+		const auto worldR_CPU = backendCPU->GetRigidParticleWorldPositionView();
+		const auto worldR_GPU = backendGPU->GetRigidParticleWorldPositionView();
+		ExpectSameValues(worldR_GPU.xPos, std::vector<float>(worldR_CPU.xPos.begin(), worldR_CPU.xPos.end()));
+
+		// the redistributed layout searches like any other, without losing or duplicating particles
+		// (a new view call refreshes the same host copies, so the old IDs are copied first)
+		std::vector<uint64_t> idsBefore(F_GPU.id.begin(), F_GPU.id.end());
+		backendGPU->ExecuteNeighborSearch(params_);
+		const auto F_searched = backendGPU->GetFluidParticleView();
+		std::vector<uint64_t> idsAfter(F_searched.id.begin(), F_searched.id.end());
+		std::sort(idsBefore.begin(), idsBefore.end());
+		std::sort(idsAfter.begin(), idsAfter.end());
+		EXPECT_EQ(idsAfter, idsBefore);
+	}
+}
+#endif

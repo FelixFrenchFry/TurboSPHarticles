@@ -5,13 +5,16 @@
 #include <atomic>
 #include <glm/vec3.hpp>
 #include <cmath>
+#include <spdlog/spdlog.h>
 #include <tbb/parallel_for.h>
 
 // internal
 #include "source/base/helpers.h"
+#include "source/base/parallel_checks.h"
 #include "source/simulation/core/solver_constants.h"
 #include "source/simulation/GPU/gpu_utils.h"
 #include "source/simulation/sync/mailboxes_cuda.h"
+#include "distributed_kernels.cuh"
 #include "gpu_backend.h"
 #include "neighbor_search.cuh"
 #include "rigid_kernels.cuh"
@@ -64,6 +67,36 @@ namespace
 		return nbrListAbs32[base + linearIdx];
 	}
 
+	// grows a particle field with extra capacity, keeping its first N_kept values
+	// (device buffers lose their data when reallocated, unlike reserved vectors)
+	template <typename T>
+	void ReserveParticleFieldWithExtra(
+		DeviceBuffer<T>& values,
+		const uint64_t N_particles,
+		const uint64_t N_kept,
+		const float extraAllocCapacityPct,
+		cudaStream_t stream)
+	{
+		if (values.Size() >= N_particles) { return; }
+
+		DeviceBuffer<T> reserved;
+		reserved.Resize(Sim::CheckedCapacityWithSlack(
+			N_particles,
+			Base::ExtraPercent(N_particles, extraAllocCapacityPct),
+			std::numeric_limits<uint64_t>::max(),
+			"GPU particle reserve"));
+		if (N_kept > 0)
+		{
+			GPU::Check(cudaMemcpyAsync(
+				reserved.Data(), values.Data(), N_kept * sizeof(T),
+				cudaMemcpyDeviceToDevice, stream), "cudaMemcpyAsync() D to D");
+		}
+		values.Swap(reserved);
+
+		// the replaced buffer is freed when leaving this scope, after the copy finished
+		GPU::StreamSync(stream);
+	}
+
 } // namespace anonymous
 
 SimBackend_GPU::SimBackend_GPU(
@@ -96,6 +129,17 @@ SimBackend_GPU::~SimBackend_GPU()
 void SimBackend_GPU::PullFromUniversalSimState(
 	Sync::UniversalSimState& src, const SimParams& params)
 {
+	distributedFluidSolverSync_ = nullptr;
+	useDistributedParticleLayout_ = false;
+	N_ownedF_ = 0;
+	N_ownedB_ = 0;
+	N_ownedR_ = 0;
+	solverSyncSendLocalIdxsF_[0].clear();
+	solverSyncSendLocalIdxsF_[1].clear();
+	solverSyncRecvLocalIdxsF_[0].clear();
+	solverSyncRecvLocalIdxsF_[1].clear();
+	useDistributedStepWork_ = false;
+
 	auto& F = src.particlesF;
 	auto& B = src.particlesB;
 	auto& R = src.particlesR;
@@ -256,50 +300,9 @@ void SimBackend_GPU::PushToUniversalSimState(
 	dst.step = simStep_;
 	dst.time = simTime_;
 
-	// copy fluid particle data to host
-	if (N_F_ > 0)
-	{
-		GPU::Copy_DeviceToHost(F.id.data(), d_idF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.xPos.data(), d_xPosF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.yPos.data(), d_yPosF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.zPos.data(), d_zPosF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.xVel.data(), d_xVelF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.yVel.data(), d_yVelF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.zVel.data(), d_zVelF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.xVelPred.data(), d_xVelPredF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.yVelPred.data(), d_yVelPredF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.zVelPred.data(), d_zVelPredF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.xAccPress.data(), d_xAccPressF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.yAccPress.data(), d_yAccPressF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.zAccPress.data(), d_zAccPressF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.sourceTerm.data(), d_sourceTermF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.diagElem.data(), d_diagElemF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.pressure.data(), d_pressureF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(F.density.data(), d_densityF_.Data(), N_F_, stream_);
-	}
-
-	// copy boundary particle data to host
-	if (N_B_ > 0)
-	{
-		GPU::Copy_DeviceToHost(B.id.data(), d_idB_.Data(), N_B_, stream_);
-		GPU::Copy_DeviceToHost(B.xPos.data(), d_xPosB_.Data(), N_B_, stream_);
-		GPU::Copy_DeviceToHost(B.yPos.data(), d_yPosB_.Data(), N_B_, stream_);
-		GPU::Copy_DeviceToHost(B.zPos.data(), d_zPosB_.Data(), N_B_, stream_);
-		GPU::Copy_DeviceToHost(B.volB.data(), d_volB_.Data(), N_B_, stream_);
-		GPU::Copy_DeviceToHost(B.psiB.data(), d_psiB_.Data(), N_B_, stream_);
-	}
-
-	// copy rigid particle data to host
-	if (N_R_ > 0)
-	{
-		GPU::Copy_DeviceToHost(R.id.data(), d_idR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(R.bodyId.data(), d_bodyIdR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(R.xPosRel.data(), d_xPosRelR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(R.yPosRel.data(), d_yPosRelR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(R.zPosRel.data(), d_zPosRelR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(R.volR.data(), d_volR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(R.psiR.data(), d_psiR_.Data(), N_R_, stream_);
-	}
+	CopyFluidParticlesToHost(F);
+	CopyBoundaryParticlesToHost(B);
+	CopyRigidParticlesToHost(R);
 
 	// copy rigid body data to host
 	if (N_RB_ > 0)
@@ -343,15 +346,486 @@ void SimBackend_GPU::PushToUniversalSimState(
 	GPU::StreamSync(stream_);
 }
 
+void SimBackend_GPU::CopyFluidParticlesToHost(Sync::FluidParticles& F) const
+{
+	if (N_F_ == 0) { return; }
+
+	GPU::Copy_DeviceToHost(F.id.data(), d_idF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.xPos.data(), d_xPosF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.yPos.data(), d_yPosF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.zPos.data(), d_zPosF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.xVel.data(), d_xVelF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.yVel.data(), d_yVelF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.zVel.data(), d_zVelF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.xVelPred.data(), d_xVelPredF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.yVelPred.data(), d_yVelPredF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.zVelPred.data(), d_zVelPredF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.xAccPress.data(), d_xAccPressF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.yAccPress.data(), d_yAccPressF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.zAccPress.data(), d_zAccPressF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.sourceTerm.data(), d_sourceTermF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.diagElem.data(), d_diagElemF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.pressure.data(), d_pressureF_.Data(), N_F_, stream_);
+	GPU::Copy_DeviceToHost(F.density.data(), d_densityF_.Data(), N_F_, stream_);
+}
+
+void SimBackend_GPU::CopyBoundaryParticlesToHost(Sync::BoundaryParticles& B) const
+{
+	if (N_B_ == 0) { return; }
+
+	GPU::Copy_DeviceToHost(B.id.data(), d_idB_.Data(), N_B_, stream_);
+	GPU::Copy_DeviceToHost(B.xPos.data(), d_xPosB_.Data(), N_B_, stream_);
+	GPU::Copy_DeviceToHost(B.yPos.data(), d_yPosB_.Data(), N_B_, stream_);
+	GPU::Copy_DeviceToHost(B.zPos.data(), d_zPosB_.Data(), N_B_, stream_);
+	GPU::Copy_DeviceToHost(B.volB.data(), d_volB_.Data(), N_B_, stream_);
+	GPU::Copy_DeviceToHost(B.psiB.data(), d_psiB_.Data(), N_B_, stream_);
+}
+
+void SimBackend_GPU::CopyRigidParticlesToHost(Sync::RigidParticles& R) const
+{
+	if (N_R_ == 0) { return; }
+
+	GPU::Copy_DeviceToHost(R.id.data(), d_idR_.Data(), N_R_, stream_);
+	GPU::Copy_DeviceToHost(R.bodyId.data(), d_bodyIdR_.Data(), N_R_, stream_);
+	GPU::Copy_DeviceToHost(R.xPosRel.data(), d_xPosRelR_.Data(), N_R_, stream_);
+	GPU::Copy_DeviceToHost(R.yPosRel.data(), d_yPosRelR_.Data(), N_R_, stream_);
+	GPU::Copy_DeviceToHost(R.zPosRel.data(), d_zPosRelR_.Data(), N_R_, stream_);
+	GPU::Copy_DeviceToHost(R.volR.data(), d_volR_.Data(), N_R_, stream_);
+	GPU::Copy_DeviceToHost(R.psiR.data(), d_psiR_.Data(), N_R_, stream_);
+}
+
+Sync::FluidConstView SimBackend_GPU::GetFluidParticleView() const
+{
+	auto& F = h_viewParticlesF_;
+	F.resizeAll(N_F_);
+	CopyFluidParticlesToHost(F);
+	GPU::StreamSync(stream_);
+
+	return
+	{
+		.N_ = N_F_,
+		.id = F.id,
+		.xPos = F.xPos, .yPos = F.yPos, .zPos = F.zPos,
+		.xVel = F.xVel, .yVel = F.yVel, .zVel = F.zVel,
+		.xVelPred = F.xVelPred, .yVelPred = F.yVelPred, .zVelPred = F.zVelPred,
+		.xAccPress = F.xAccPress, .yAccPress = F.yAccPress, .zAccPress = F.zAccPress,
+		.sourceTerm = F.sourceTerm,
+		.diagElem = F.diagElem,
+		.pressure = F.pressure,
+		.density = F.density
+	};
+}
+
+Sync::BoundaryConstView SimBackend_GPU::GetBoundaryParticleView() const
+{
+	auto& B = h_viewParticlesB_;
+	B.resizeAll(N_B_);
+	CopyBoundaryParticlesToHost(B);
+	GPU::StreamSync(stream_);
+
+	return
+	{
+		.N_ = N_B_,
+		.id = B.id,
+		.xPos = B.xPos, .yPos = B.yPos, .zPos = B.zPos,
+		.volB = B.volB,
+		.psiB = B.psiB
+	};
+}
+
+Sync::RigidConstView SimBackend_GPU::GetRigidParticleView() const
+{
+	auto& R = h_viewParticlesR_;
+	R.resizeAll(N_R_);
+	CopyRigidParticlesToHost(R);
+	GPU::StreamSync(stream_);
+
+	return
+	{
+		.N_ = N_R_,
+		.id = R.id,
+		.bodyId = R.bodyId,
+		.xPosRel = R.xPosRel, .yPosRel = R.yPosRel, .zPosRel = R.zPosRel,
+		.volR = R.volR,
+		.psiR = R.psiR
+	};
+}
+
+Sync::ParticlePositionConstView SimBackend_GPU::GetRigidParticleWorldPositionView() const
+{
+	h_viewXPosR_.resize(N_R_);
+	h_viewYPosR_.resize(N_R_);
+	h_viewZPosR_.resize(N_R_);
+	if (N_R_ > 0)
+	{
+		GPU::Copy_DeviceToHost(h_viewXPosR_.data(), d_xPosR_.Data(), N_R_, stream_);
+		GPU::Copy_DeviceToHost(h_viewYPosR_.data(), d_yPosR_.Data(), N_R_, stream_);
+		GPU::Copy_DeviceToHost(h_viewZPosR_.data(), d_zPosR_.Data(), N_R_, stream_);
+		GPU::StreamSync(stream_);
+	}
+
+	return { h_viewXPosR_, h_viewYPosR_, h_viewZPosR_ };
+}
+
+void SimBackend_GPU::ApplyParticleRedistribution(
+	const ParticleRedistributionMutation<Sync::FluidParticles>& mutationF,
+	const ParticleRedistributionMutation<Sync::BoundaryParticles>* mutationB,
+	const ParticleRedistributionMutation<Sync::RigidParticles>& mutationR,
+	const SimParams& params)
+{
+	(void)params;
+
+	const bool redistributeParticlesB = mutationB != nullptr;
+	if (!redistributeParticlesB && !useDistributedParticleLayout_)
+	{
+		throw std::runtime_error(
+			"Particle redistribution without boundary mutation requires a configured particle layout.");
+	}
+	const uint32_t N_finalF = mutationF.N_retained + mutationF.appendedParticles.N_;
+	const uint32_t N_finalB = redistributeParticlesB
+		? mutationB->N_retained + mutationB->appendedParticles.N_
+		: N_B_;
+	const uint32_t N_finalR = mutationR.N_retained + mutationR.appendedParticles.N_;
+	const uint32_t N_finalChunksF = SellChunkNumTotal(N_finalF);
+	const float extraPct = particleFieldExtraAllocCapacityPct_;
+
+	// reserve all required field capacity before compacting particles in place,
+	// keeping the current particles (old tail included) where a field gets reallocated
+	ReserveParticleFieldWithExtra(d_idF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_xPosF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_yPosF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_zPosF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_xVelF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_yVelF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_zVelF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_xVelPredF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_yVelPredF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_zVelPredF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_xAccPressF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_yAccPressF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_zAccPressF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_sourceTermF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_diagElemF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_pressureF_, N_finalF, N_F_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_densityF_, N_finalF, N_F_, extraPct, stream_);
+	if (redistributeParticlesB)
+	{
+		ReserveParticleFieldWithExtra(d_idB_, N_finalB, N_B_, extraPct, stream_);
+		ReserveParticleFieldWithExtra(d_xPosB_, N_finalB, N_B_, extraPct, stream_);
+		ReserveParticleFieldWithExtra(d_yPosB_, N_finalB, N_B_, extraPct, stream_);
+		ReserveParticleFieldWithExtra(d_zPosB_, N_finalB, N_B_, extraPct, stream_);
+		ReserveParticleFieldWithExtra(d_volB_, N_finalB, N_B_, extraPct, stream_);
+		ReserveParticleFieldWithExtra(d_psiB_, N_finalB, N_B_, extraPct, stream_);
+	}
+	ReserveParticleFieldWithExtra(d_idR_, N_finalR, N_R_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_bodyIdR_, N_finalR, N_R_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_xPosRelR_, N_finalR, N_R_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_yPosRelR_, N_finalR, N_R_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_zPosRelR_, N_finalR, N_R_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_volR_, N_finalR, N_R_, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_psiR_, N_finalR, N_R_, extraPct, stream_);
+
+	// derived rigid fields and neighbor storage keep nothing, they are rewritten before being read
+	ReserveParticleFieldWithExtra(d_xPosR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_yPosR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_zPosR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_xVelR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_yVelR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_zVelR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_xForceR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_yForceR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_zForceR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_particleLocalIdxsR_ByBody_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrCountFF_, N_finalF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrCountFB_, N_finalF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrCountFR_, N_finalF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountFF_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountFB_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountFR_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxFF_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxFB_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxFR_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdx2FF_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkFormatFF_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkFormatFB_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkFormatFR_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsFF_, N_finalChunksF + 1ull, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsFB_, N_finalChunksF + 1ull, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsFR_, N_finalChunksF + 1ull, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrCountRF_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrCountRB_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrCountRR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrOffsetsRF_, N_finalR + 1ull, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrOffsetsRB_, N_finalR + 1ull, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrOffsetsRR_, N_finalR + 1ull, 0, extraPct, stream_);
+
+	// uploads the compaction moves of one species, the previous species' kernel runs first in stream order
+	const auto uploadCompactionMoves = [&](
+		const std::span<const Sync::ParticleCompactionMove> compactionMoves)
+	{
+		const uint32_t N_moves = static_cast<uint32_t>(compactionMoves.size());
+		ReserveParticleFieldWithExtra(d_compactionMoves_, N_moves, 0, extraPct, stream_);
+		GPU::Copy_HostToDevice(d_compactionMoves_.Data(), compactionMoves.data(), N_moves, stream_);
+		return N_moves;
+	};
+
+	// compact retained fluid particles into a dense prefix, filling its holes with particles from the old tail
+	const uint32_t N_movesF = uploadCompactionMoves(mutationF.compactionMoves);
+	GPU::Launch_CompactFluidParticles(
+		d_compactionMoves_.Data(), N_movesF, stream_,
+		d_idF_.Data(),
+		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
+		d_xVelF_.Data(), d_yVelF_.Data(), d_zVelF_.Data(),
+		d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data(),
+		d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data(),
+		d_sourceTermF_.Data(),
+		d_diagElemF_.Data(),
+		d_pressureF_.Data(),
+		d_densityF_.Data());
+
+	if (redistributeParticlesB)
+	{
+		// compact retained boundary particles into a dense prefix, filling its holes with particles from the old tail
+		const uint32_t N_movesB = uploadCompactionMoves(mutationB->compactionMoves);
+		GPU::Launch_CompactBoundaryParticles(
+			d_compactionMoves_.Data(), N_movesB, stream_,
+			d_idB_.Data(),
+			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+			d_volB_.Data(),
+			d_psiB_.Data());
+	}
+
+	// compact retained rigid fields together
+	const uint32_t N_movesR = uploadCompactionMoves(mutationR.compactionMoves);
+	GPU::Launch_CompactRigidParticles(
+		d_compactionMoves_.Data(), N_movesR, stream_,
+		d_idR_.Data(),
+		d_bodyIdR_.Data(),
+		d_xPosRelR_.Data(), d_yPosRelR_.Data(), d_zPosRelR_.Data(),
+		d_volR_.Data(),
+		d_psiR_.Data());
+
+	N_F_ = N_finalF;
+	if (redistributeParticlesB) { N_B_ = N_finalB; }
+	N_R_ = N_finalR;
+
+	// append migrated and halo fluid particles after the retained prefix to complete the new local layout
+	const Sync::FluidParticles& srcF = mutationF.appendedParticles;
+	const uint32_t fluidAppendBegin = mutationF.N_retained;
+	GPU::Copy_HostToDevice(d_idF_.Data() + fluidAppendBegin, srcF.id.data(), srcF.N_, stream_);
+	GPU::Copy_HostToDevice(d_xPosF_.Data() + fluidAppendBegin, srcF.xPos.data(), srcF.N_, stream_);
+	GPU::Copy_HostToDevice(d_yPosF_.Data() + fluidAppendBegin, srcF.yPos.data(), srcF.N_, stream_);
+	GPU::Copy_HostToDevice(d_zPosF_.Data() + fluidAppendBegin, srcF.zPos.data(), srcF.N_, stream_);
+	GPU::Copy_HostToDevice(d_xVelF_.Data() + fluidAppendBegin, srcF.xVel.data(), srcF.N_, stream_);
+	GPU::Copy_HostToDevice(d_yVelF_.Data() + fluidAppendBegin, srcF.yVel.data(), srcF.N_, stream_);
+	GPU::Copy_HostToDevice(d_zVelF_.Data() + fluidAppendBegin, srcF.zVel.data(), srcF.N_, stream_);
+	GPU::Copy_HostToDevice(d_pressureF_.Data() + fluidAppendBegin, srcF.pressure.data(), srcF.N_, stream_);
+
+	// velPred, accPress, sourceTerm, diagElem, and density are not transferred, the next solver step writes them first
+	// (zeroed to keep reallocated device memory defined)
+	GPU::MemsetZero(d_xVelPredF_.Data() + fluidAppendBegin, srcF.N_, stream_);
+	GPU::MemsetZero(d_yVelPredF_.Data() + fluidAppendBegin, srcF.N_, stream_);
+	GPU::MemsetZero(d_zVelPredF_.Data() + fluidAppendBegin, srcF.N_, stream_);
+	GPU::MemsetZero(d_xAccPressF_.Data() + fluidAppendBegin, srcF.N_, stream_);
+	GPU::MemsetZero(d_yAccPressF_.Data() + fluidAppendBegin, srcF.N_, stream_);
+	GPU::MemsetZero(d_zAccPressF_.Data() + fluidAppendBegin, srcF.N_, stream_);
+	GPU::MemsetZero(d_sourceTermF_.Data() + fluidAppendBegin, srcF.N_, stream_);
+	GPU::MemsetZero(d_diagElemF_.Data() + fluidAppendBegin, srcF.N_, stream_);
+	GPU::MemsetZero(d_densityF_.Data() + fluidAppendBegin, srcF.N_, stream_);
+
+	if (redistributeParticlesB)
+	{
+		// append migrated and halo boundary particles after the retained prefix to complete the new local layout
+		const Sync::BoundaryParticles& srcB = mutationB->appendedParticles;
+		const uint32_t boundaryAppendBegin = mutationB->N_retained;
+		GPU::Copy_HostToDevice(d_idB_.Data() + boundaryAppendBegin, srcB.id.data(), srcB.N_, stream_);
+		GPU::Copy_HostToDevice(d_xPosB_.Data() + boundaryAppendBegin, srcB.xPos.data(), srcB.N_, stream_);
+		GPU::Copy_HostToDevice(d_yPosB_.Data() + boundaryAppendBegin, srcB.yPos.data(), srcB.N_, stream_);
+		GPU::Copy_HostToDevice(d_zPosB_.Data() + boundaryAppendBegin, srcB.zPos.data(), srcB.N_, stream_);
+		GPU::Copy_HostToDevice(d_volB_.Data() + boundaryAppendBegin, srcB.volB.data(), srcB.N_, stream_);
+		GPU::Copy_HostToDevice(d_psiB_.Data() + boundaryAppendBegin, srcB.psiB.data(), srcB.N_, stream_);
+	}
+
+	// append migrated owners and halos after the retained rigid prefix
+	const Sync::RigidParticles& srcR = mutationR.appendedParticles;
+	const uint32_t rigidAppendBegin = mutationR.N_retained;
+	GPU::Copy_HostToDevice(d_idR_.Data() + rigidAppendBegin, srcR.id.data(), srcR.N_, stream_);
+	GPU::Copy_HostToDevice(d_bodyIdR_.Data() + rigidAppendBegin, srcR.bodyId.data(), srcR.N_, stream_);
+	GPU::Copy_HostToDevice(d_xPosRelR_.Data() + rigidAppendBegin, srcR.xPosRel.data(), srcR.N_, stream_);
+	GPU::Copy_HostToDevice(d_yPosRelR_.Data() + rigidAppendBegin, srcR.yPosRel.data(), srcR.N_, stream_);
+	GPU::Copy_HostToDevice(d_zPosRelR_.Data() + rigidAppendBegin, srcR.zPosRel.data(), srcR.N_, stream_);
+	GPU::Copy_HostToDevice(d_volR_.Data() + rigidAppendBegin, srcR.volR.data(), srcR.N_, stream_);
+	GPU::Copy_HostToDevice(d_psiR_.Data() + rigidAppendBegin, srcR.psiR.data(), srcR.N_, stream_);
+
+	// rebuild body membership of the owned rigid particles, which carry the rigid forces of a distributed step
+	const uint32_t N_ownedR = mutationR.N_owned;
+	std::vector<uint32_t> bodyIdR(N_ownedR);
+	GPU::Copy_DeviceToHost(bodyIdR.data(), d_bodyIdR_.Data(), N_ownedR, stream_);
+	GPU::StreamSync(stream_);
+	std::vector<uint32_t> particleOffsetsR_ByBody;
+	std::vector<uint32_t> particleLocalIdxsR_ByBody;
+	Sync::BuildRigidParticleIndicesByBody(
+		bodyIdR, N_RB_, particleOffsetsR_ByBody, particleLocalIdxsR_ByBody);
+	GPU::Copy_HostToDevice(d_particleOffsetsR_ByBody_.Data(),
+		particleOffsetsR_ByBody.data(), particleOffsetsR_ByBody.size(), stream_);
+	GPU::Copy_HostToDevice(d_particleLocalIdxsR_ByBody_.Data(),
+		particleLocalIdxsR_ByBody.data(), N_ownedR, stream_);
+	UpdateRigidParticles();
+
+	// publish the rebuilt [ owned ][ halo ] layout and clear step work configured for the old one
+	useDistributedParticleLayout_ = true;
+	N_ownedF_ = mutationF.N_owned;
+	if (redistributeParticlesB) { N_ownedB_ = mutationB->N_owned; }
+	N_ownedR_ = mutationR.N_owned;
+	solverSyncSendLocalIdxsF_[0].clear();
+	solverSyncSendLocalIdxsF_[1].clear();
+	solverSyncRecvLocalIdxsF_[0].clear();
+	solverSyncRecvLocalIdxsF_[1].clear();
+	useDistributedStepWork_ = false;
+
+	// (host sources of the uploads stay valid until the stream finished them)
+	GPU::StreamSync(stream_);
+}
+
+void SimBackend_GPU::CopyRigidBodyStateTo(
+	Sync::RigidBodies& rigidBodies) const
+{
+	rigidBodies.N_ = N_RB_;
+	rigidBodies.xCM.resize(N_RB_); rigidBodies.yCM.resize(N_RB_); rigidBodies.zCM.resize(N_RB_);
+	rigidBodies.xVel.resize(N_RB_); rigidBodies.yVel.resize(N_RB_); rigidBodies.zVel.resize(N_RB_);
+	rigidBodies.xOmega.resize(N_RB_); rigidBodies.yOmega.resize(N_RB_); rigidBodies.zOmega.resize(N_RB_);
+	rigidBodies.xAngMom.resize(N_RB_); rigidBodies.yAngMom.resize(N_RB_); rigidBodies.zAngMom.resize(N_RB_);
+	rigidBodies.a00.resize(N_RB_); rigidBodies.a01.resize(N_RB_); rigidBodies.a02.resize(N_RB_);
+	rigidBodies.a10.resize(N_RB_); rigidBodies.a11.resize(N_RB_); rigidBodies.a12.resize(N_RB_);
+	rigidBodies.a20.resize(N_RB_); rigidBodies.a21.resize(N_RB_); rigidBodies.a22.resize(N_RB_);
+	if (N_RB_ == 0) { return; }
+
+	GPU::Copy_DeviceToHost(rigidBodies.xCM.data(), d_xCMRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.yCM.data(), d_yCMRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.zCM.data(), d_zCMRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.xVel.data(), d_xVelRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.yVel.data(), d_yVelRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.zVel.data(), d_zVelRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.xOmega.data(), d_xOmegaRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.yOmega.data(), d_yOmegaRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.zOmega.data(), d_zOmegaRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.xAngMom.data(), d_xAngMomRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.yAngMom.data(), d_yAngMomRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.zAngMom.data(), d_zAngMomRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.a00.data(), d_a00RB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.a01.data(), d_a01RB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.a02.data(), d_a02RB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.a10.data(), d_a10RB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.a11.data(), d_a11RB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.a12.data(), d_a12RB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.a20.data(), d_a20RB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.a21.data(), d_a21RB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.a22.data(), d_a22RB_.Data(), N_RB_, stream_);
+	GPU::StreamSync(stream_);
+}
+
+bool SimBackend_GPU::ApplyRigidBodyStateFrom(
+	const Sync::RigidBodies& rigidBodies)
+{
+	const auto bodySizeValid = [&rigidBodies](const auto& values)
+	{
+		return values.size() == rigidBodies.N_;
+	};
+
+	if (rigidBodies.N_ != N_RB_ ||
+		!bodySizeValid(rigidBodies.xCM) ||
+		!bodySizeValid(rigidBodies.yCM) ||
+		!bodySizeValid(rigidBodies.zCM) ||
+		!bodySizeValid(rigidBodies.xVel) ||
+		!bodySizeValid(rigidBodies.yVel) ||
+		!bodySizeValid(rigidBodies.zVel) ||
+		!bodySizeValid(rigidBodies.xOmega) ||
+		!bodySizeValid(rigidBodies.yOmega) ||
+		!bodySizeValid(rigidBodies.zOmega) ||
+		!bodySizeValid(rigidBodies.xAngMom) ||
+		!bodySizeValid(rigidBodies.yAngMom) ||
+		!bodySizeValid(rigidBodies.zAngMom) ||
+		!bodySizeValid(rigidBodies.a00) ||
+		!bodySizeValid(rigidBodies.a01) ||
+		!bodySizeValid(rigidBodies.a02) ||
+		!bodySizeValid(rigidBodies.a10) ||
+		!bodySizeValid(rigidBodies.a11) ||
+		!bodySizeValid(rigidBodies.a12) ||
+		!bodySizeValid(rigidBodies.a20) ||
+		!bodySizeValid(rigidBodies.a21) ||
+		!bodySizeValid(rigidBodies.a22))
+	{
+		return false;
+	}
+	if (N_RB_ == 0) { return true; }
+
+	GPU::Copy_HostToDevice(d_xCMRB_.Data(), rigidBodies.xCM.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_yCMRB_.Data(), rigidBodies.yCM.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_zCMRB_.Data(), rigidBodies.zCM.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_xVelRB_.Data(), rigidBodies.xVel.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_yVelRB_.Data(), rigidBodies.yVel.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_zVelRB_.Data(), rigidBodies.zVel.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_xOmegaRB_.Data(), rigidBodies.xOmega.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_yOmegaRB_.Data(), rigidBodies.yOmega.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_zOmegaRB_.Data(), rigidBodies.zOmega.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_xAngMomRB_.Data(), rigidBodies.xAngMom.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_yAngMomRB_.Data(), rigidBodies.yAngMom.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_zAngMomRB_.Data(), rigidBodies.zAngMom.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_a00RB_.Data(), rigidBodies.a00.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_a01RB_.Data(), rigidBodies.a01.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_a02RB_.Data(), rigidBodies.a02.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_a10RB_.Data(), rigidBodies.a10.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_a11RB_.Data(), rigidBodies.a11.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_a12RB_.Data(), rigidBodies.a12.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_a20RB_.Data(), rigidBodies.a20.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_a21RB_.Data(), rigidBodies.a21.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_a22RB_.Data(), rigidBodies.a22.data(), N_RB_, stream_);
+	UpdateRigidParticles();
+	GPU::StreamSync(stream_);
+	return true;
+}
+
 void SimBackend_GPU::PackExportSnapshot(
 	Sync::ExportSnapshot& snap, const SimParams& simParams,
 	const bool includeB, const std::optional<uint64_t> meshIdBeginB) const
 {
+	PackLocalExportSnapshot(snap, simParams, includeB, meshIdBeginB, nullptr);
+}
+
+void SimBackend_GPU::PackOwnedExportSnapshot(
+	Sync::ExportSnapshot& snap,
+	const SimParams& simParams,
+	const bool includeB,
+	const std::optional<uint64_t> meshIdBeginB,
+	I_DistributedFluidSolverSync& distributedFluidSolverSync) const
+{
+	if (!useDistributedParticleLayout_)
+	{
+		throw std::runtime_error(
+			"Distributed export snapshot packing requires a configured particle layout.");
+	}
+
+	PackLocalExportSnapshot(snap, simParams, includeB, meshIdBeginB, &distributedFluidSolverSync);
+}
+
+void SimBackend_GPU::PackLocalExportSnapshot(
+	Sync::ExportSnapshot& snap,
+	const SimParams& simParams,
+	const bool includeB,
+	const std::optional<uint64_t> meshIdBeginB,
+	I_DistributedFluidSolverSync* const distributedFluidSolverSync) const
+{
+	// distributed snapshots hold only the owned particles, which occupy the compact local prefix
+	const bool ownedOnly = distributedFluidSolverSync != nullptr;
+	const uint32_t N_packF = ownedOnly ? N_ownedF_ : N_F_;
+	const uint32_t N_packB = ownedOnly ? N_ownedB_ : N_B_;
+	const uint32_t N_packR = ownedOnly ? N_ownedR_ : N_R_;
+
 	snap.simStep = simStep_;
 	snap.simTime = simTime_;
 
 	// copy boundary particles
-	snap.N_B = includeB ? N_B_ : 0;
+	snap.N_B = includeB ? N_packB : 0;
 	snap.xPosB.resize(snap.N_B);
 	snap.yPosB.resize(snap.N_B);
 	snap.zPosB.resize(snap.N_B);
@@ -373,32 +847,21 @@ void SimBackend_GPU::PackExportSnapshot(
 	}
 
 	// copy rigid particles
-	snap.N_R = N_R_;
+	snap.N_R = N_packR;
 	snap.bodyIdR.resize(snap.N_R);
 	snap.xPosR.resize(snap.N_R);
 	snap.yPosR.resize(snap.N_R);
 	snap.zPosR.resize(snap.N_R);
 	snap.volR.resize(snap.N_R);
-	if (N_R_ > 0)
+	if (snap.N_R > 0)
 	{
-		GPU::Copy_DeviceToHost(snap.bodyIdR.data(), d_bodyIdR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(snap.xPosR.data(), d_xPosR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(snap.yPosR.data(), d_yPosR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(snap.zPosR.data(), d_zPosR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(snap.volR.data(), d_volR_.Data(), N_R_, stream_);
+		GPU::Copy_DeviceToHost(snap.bodyIdR.data(), d_bodyIdR_.Data(), snap.N_R, stream_);
+		GPU::Copy_DeviceToHost(snap.xPosR.data(), d_xPosR_.Data(), snap.N_R, stream_);
+		GPU::Copy_DeviceToHost(snap.yPosR.data(), d_yPosR_.Data(), snap.N_R, stream_);
+		GPU::Copy_DeviceToHost(snap.zPosR.data(), d_zPosR_.Data(), snap.N_R, stream_);
+		GPU::Copy_DeviceToHost(snap.volR.data(), d_volR_.Data(), snap.N_R, stream_);
 	}
 	GPU::StreamSync(stream_);
-
-	if (N_F_ == 0)
-	{
-		snap.N_F = 0;
-		snap.xPosF.clear();
-		snap.yPosF.clear();
-		snap.zPosF.clear();
-		snap.velMagF.clear();
-
-		return;
-	}
 
 	// host staging for fluid neighbor list data
 	auto& h_nbrCountFF = h_expNbrCountFF_;
@@ -438,35 +901,59 @@ void SimBackend_GPU::PackExportSnapshot(
 	h_zVelF.resize(N_F_);
 
 	// launch async device to host copies
-	GPU::Copy_DeviceToHost(h_nbrCountFF.data(), d_nbrCountFF_.Data(), N_F_, stream_);
-	GPU::Copy_DeviceToHost(h_nbrCountFB.data(), d_nbrCountFB_.Data(), N_F_, stream_);
-	GPU::Copy_DeviceToHost(h_nbrCountFR.data(), d_nbrCountFR_.Data(), N_F_, stream_);
-	GPU::Copy_DeviceToHost(h_nbrChunkOffsetsFF.data(), d_nbrChunkOffsetsFF_.Data(),
-						   static_cast<size_t>(N_sellChunks) + 1ull, stream_);
-	GPU::Copy_DeviceToHost(h_nbrChunkBaseIdxFF.data(), d_nbrChunkBaseIdxFF_.Data(),
-						   N_sellChunks, stream_);
-	GPU::Copy_DeviceToHost(h_nbrChunkBaseIdx2FF.data(), d_nbrChunkBaseIdx2FF_.Data(),
-						   N_sellChunks, stream_);
-	GPU::Copy_DeviceToHost(h_nbrChunkFormatFF.data(), d_nbrChunkFormatFF_.Data(),
-						   N_sellChunks, stream_);
-	GPU::Copy_DeviceToHost(h_nbrListDelta16FF.data(), d_nbrListDelta16FF_.Data(),
-						   N_delta16FF_, stream_);
-	GPU::Copy_DeviceToHost(h_nbrListAbs32FF.data(), d_nbrListAbs32FF_.Data(),
-						   N_abs32FF_, stream_);
+	// (a distributed rank without fluid particles still joins the flag exchange below)
+	if (N_F_ > 0)
+	{
+		GPU::Copy_DeviceToHost(h_nbrCountFF.data(), d_nbrCountFF_.Data(), N_F_, stream_);
+		GPU::Copy_DeviceToHost(h_nbrCountFB.data(), d_nbrCountFB_.Data(), N_F_, stream_);
+		GPU::Copy_DeviceToHost(h_nbrCountFR.data(), d_nbrCountFR_.Data(), N_F_, stream_);
+		GPU::Copy_DeviceToHost(h_nbrChunkOffsetsFF.data(), d_nbrChunkOffsetsFF_.Data(),
+							   static_cast<size_t>(N_sellChunks) + 1ull, stream_);
+		GPU::Copy_DeviceToHost(h_nbrChunkBaseIdxFF.data(), d_nbrChunkBaseIdxFF_.Data(),
+							   N_sellChunks, stream_);
+		GPU::Copy_DeviceToHost(h_nbrChunkBaseIdx2FF.data(), d_nbrChunkBaseIdx2FF_.Data(),
+							   N_sellChunks, stream_);
+		GPU::Copy_DeviceToHost(h_nbrChunkFormatFF.data(), d_nbrChunkFormatFF_.Data(),
+							   N_sellChunks, stream_);
+		GPU::Copy_DeviceToHost(h_nbrListDelta16FF.data(), d_nbrListDelta16FF_.Data(),
+							   N_delta16FF_, stream_);
+		GPU::Copy_DeviceToHost(h_nbrListAbs32FF.data(), d_nbrListAbs32FF_.Data(),
+							   N_abs32FF_, stream_);
 
-	GPU::Copy_DeviceToHost(h_xPosF.data(), d_xPosF_.Data(), N_F_, stream_);
-	GPU::Copy_DeviceToHost(h_yPosF.data(), d_yPosF_.Data(), N_F_, stream_);
-	GPU::Copy_DeviceToHost(h_zPosF.data(), d_zPosF_.Data(), N_F_, stream_);
+		GPU::Copy_DeviceToHost(h_xPosF.data(), d_xPosF_.Data(), N_F_, stream_);
+		GPU::Copy_DeviceToHost(h_yPosF.data(), d_yPosF_.Data(), N_F_, stream_);
+		GPU::Copy_DeviceToHost(h_zPosF.data(), d_zPosF_.Data(), N_F_, stream_);
 
-	GPU::Copy_DeviceToHost(h_xVelF.data(), d_xVelF_.Data(), N_F_, stream_);
-	GPU::Copy_DeviceToHost(h_yVelF.data(), d_yVelF_.Data(), N_F_, stream_);
-	GPU::Copy_DeviceToHost(h_zVelF.data(), d_zVelF_.Data(), N_F_, stream_);
+		GPU::Copy_DeviceToHost(h_xVelF.data(), d_xVelF_.Data(), N_F_, stream_);
+		GPU::Copy_DeviceToHost(h_yVelF.data(), d_yVelF_.Data(), N_F_, stream_);
+		GPU::Copy_DeviceToHost(h_zVelF.data(), d_zVelF_.Data(), N_F_, stream_);
+	}
 
 	// wait for all copies to finish
 	GPU::StreamSync(stream_);
 
-	// classify surface particles
+	// classify fluid particles wanted for export
+	// (distributed halos take their near-surface flags from their owners, so every rank joins the exchange)
 	const uint32_t nbrCountThreshold = simParams.surfaceNbrCountThreshold;
+
+	auto& nearSurfaceFlags = h_expNearSurfaceFlagsScratch_;
+	nearSurfaceFlags.resize(N_F_);
+	tbb::parallel_for(
+		tbb::blocked_range<uint32_t>(0, N_F_),
+		[&](const tbb::blocked_range<uint32_t>& r)
+		{
+			for (uint32_t i = r.begin(); i != r.end(); i++)
+			{
+				nearSurfaceFlags[i] = static_cast<uint8_t>(IsNearSurfaceFluidParticle(
+					h_nbrCountFF[i], h_nbrCountFB[i], h_nbrCountFR[i], nbrCountThreshold));
+			}
+		},
+		tbb::auto_partitioner{});
+	if (ownedOnly)
+	{
+		SynchronizeFluidParticleFlagsToHalos(
+			nearSurfaceFlags, simParams.distHaloMode, *distributedFluidSolverSync);
+	}
 
 	auto& surfaceFlags = h_expSurfaceFlagsScratch_;
 	surfaceFlags.assign(N_F_, 0);
@@ -486,11 +973,7 @@ void SimBackend_GPU::PackExportSnapshot(
 
 			for (uint32_t i = r.begin(); i != r.end(); i++)
 			{
-				if (!IsNearSurfaceFluidParticle(
-					h_nbrCountFF[i], h_nbrCountFB[i], h_nbrCountFR[i], nbrCountThreshold))
-				{
-					continue;
-				}
+				if (nearSurfaceFlags[i] == 0) { continue; }
 
 				Mark(i);
 
@@ -509,7 +992,7 @@ void SimBackend_GPU::PackExportSnapshot(
 		tbb::auto_partitioner{});
 
 	const uint32_t N_surface = static_cast<uint32_t>(
-		std::ranges::count(surfaceFlags, uint8_t{ 1 }));
+		std::count(surfaceFlags.begin(), surfaceFlags.begin() + N_packF, uint8_t{ 1 }));
 
 	if (N_surface == 0) // no particles to export
 	{
@@ -532,7 +1015,7 @@ void SimBackend_GPU::PackExportSnapshot(
 
 	// copy only surface particles
 	uint32_t dst = 0;
-	for (uint32_t i = 0; i < N_F_; i++)
+	for (uint32_t i = 0; i < N_packF; i++)
 	{
 		if (!surfaceFlags[i]) { continue; }
 
@@ -1008,6 +1491,14 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 	{
 		MemUsage usage{};
 
+		Add(usage, MemUsageOf_DeviceBuffer(d_compactionMoves_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_newFluidLocalIdx_FromOldLocalIdx_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncSendLocalIdxsF_[0]));
+		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncSendLocalIdxsF_[1]));
+		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncRecvLocalIdxsF_[0]));
+		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncRecvLocalIdxsF_[1]));
+		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncSendPayloadF_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncRecvPayloadF_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_idRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_particleOffsetsR_ByBody_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_particleLocalIdxsR_ByBody_));
@@ -1068,18 +1559,35 @@ void SimBackend_GPU::FillStatisticsRecord(
 	Stats::StatRecordStep& record,
 	const SimParams& simParams) const
 {
+	auto& partial = statisticsPartialScratch_;
+	ComputeStatisticsPartial(partial, simParams, false);
+	Stats::StatisticsTracker::FinalizeStatisticsRecord(record, partial, simParams);
+}
+
+bool SimBackend_GPU::FillStatisticsPartial(
+	Stats::StatisticsPartial& partial,
+	const SimParams& simParams) const
+{
+	ComputeStatisticsPartial(partial, simParams, true);
+	return true;
+}
+
+void SimBackend_GPU::ComputeStatisticsPartial(
+	Stats::StatisticsPartial& partial,
+	const SimParams& simParams,
+	const bool ownedOnly) const
+{
 	using namespace Stats;
 
-	const uint32_t NF = N_F_;
-	const uint32_t NB = N_B_;
-	const uint32_t NR = N_R_;
+	partial.Clear();
 
-	Set(record, StatMetric::NumF, static_cast<double>(NF));
-	Set(record, StatMetric::NumB, static_cast<double>(NB));
-	Set(record, StatMetric::NumR, static_cast<double>(NR));
+	const uint32_t N_F = ownedOnly ? N_ownedF_ : N_F_;
+	const uint32_t N_R = ownedOnly ? N_ownedR_ : N_R_;
 
-	const double invNF = NF ? 1.0 / static_cast<double>(NF) : 0.0;
-	const double invNR = NR ? 1.0 / static_cast<double>(NR) : 0.0;
+	partial.N_F = N_F;
+	partial.N_B = ownedOnly ? 0 : N_B_;
+	partial.N_R = N_R;
+	partial.N_solverIters = N_solverIters_;
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Statistics_Computation);
 
@@ -1087,81 +1595,67 @@ void SimBackend_GPU::FillStatisticsRecord(
 
 	if (simParams.statGroupsEnabled[GetIdx(StatGroup::Particles)])
 	{
-		// compute neighbor-count extrema and percentiles on device
-		constexpr uint32_t N_relations = 6;
-		d_nbrCountStats_.Resize(N_relations);
-		if (NF > 0 || NR > 0)
+		d_nbrCountStats_.Resize(1);
+		if (N_F > 0 || N_R > 0)
 		{
 			d_nbrCountHist_.Resize(GPU::N_NBR_COUNT_HISTOGRAM_BINS);
 			d_nbrCountHistChunk_.Resize(GPU::N_NBR_COUNT_HISTOGRAM_CHUNKS);
 		}
 
-		const std::array<const uint16_t*, N_relations> counts
+		// histograms are built on device and copied only up to the largest neighbor count
+		const auto fillNbrCountPartial = [&](
+			const uint32_t N_particles,
+			const uint16_t* const d_nbrCount,
+			DistributionPartial& distribution)
 		{
-			d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
-			d_nbrCountRF_.Data(), d_nbrCountRB_.Data(), d_nbrCountRR_.Data()
-		};
-		const std::array<uint32_t, N_relations> sourceCounts
-		{
-			NF, NF, NF, NR, NR, NR
-		};
-		for (uint32_t relation = 0; relation < N_relations; relation++)
-		{
+			distribution.Clear();
+			distribution.N = N_particles;
+			if (N_particles == 0) { return; }
+
 			GPU::Launch_ComputeNeighborCountStats(
-				counts[relation], sourceCounts[relation], stream_,
+				d_nbrCount, N_particles, stream_,
 				d_nbrCountHist_.Data(), d_nbrCountHistChunk_.Data(),
-				d_nbrCountStats_.Data() + relation);
-		}
+				d_nbrCountStats_.Data());
+			GPU::Copy_DeviceToHost(&h_nbrCountStats_, d_nbrCountStats_.Data(), 1, stream_);
+			GPU::StreamSync(stream_);
 
-		GPU::Copy_DeviceToHost(
-			h_nbrCountStats_.data(), d_nbrCountStats_.Data(), N_relations, stream_);
-		GPU::StreamSync(stream_);
+			const uint32_t N_bins = h_nbrCountStats_.max + 1u;
+			h_nbrCountHist_.resize(N_bins);
+			GPU::Copy_DeviceToHost(h_nbrCountHist_.data(), d_nbrCountHist_.Data(), N_bins, stream_);
+			GPU::StreamSync(stream_);
 
-		const auto setNeighborStats = [&](const GPU::NeighborCountStats& stats,
-			const uint64_t total, const double N_sourcesInv,
-			const StatMetric avg, const StatMetric min, const StatMetric max,
-			const StatMetric p99)
-		{
-			Set(record, avg, static_cast<double>(total) * N_sourcesInv);
-			Set(record, min, static_cast<double>(stats.min));
-			Set(record, max, static_cast<double>(stats.max));
-			Set(record, p99, static_cast<double>(stats.p99));
+			uint64_t N_nbrsSum = 0;
+			distribution.histogram.assign(h_nbrCountHist_.begin(), h_nbrCountHist_.end());
+			for (uint32_t N_nbrs = 0; N_nbrs < N_bins; N_nbrs++)
+			{
+				N_nbrsSum += static_cast<uint64_t>(N_nbrs) * h_nbrCountHist_[N_nbrs];
+			}
+
+			distribution.sum = static_cast<double>(N_nbrsSum);
+			distribution.min = static_cast<float>(h_nbrCountStats_.min);
+			distribution.max = static_cast<float>(h_nbrCountStats_.max);
 		};
 
-		setNeighborStats(h_nbrCountStats_[0], N_totalFF_, invNF,
-			StatMetric::NumNbrFF_Avg, StatMetric::NumNbrFF_Min, StatMetric::NumNbrFF_Max,
-			StatMetric::NumNbrFF_P99);
-		setNeighborStats(h_nbrCountStats_[1], N_totalFB_, invNF,
-			StatMetric::NumNbrFB_Avg, StatMetric::NumNbrFB_Min, StatMetric::NumNbrFB_Max,
-			StatMetric::NumNbrFB_P99);
-		setNeighborStats(h_nbrCountStats_[2], N_totalFR_, invNF,
-			StatMetric::NumNbrFR_Avg, StatMetric::NumNbrFR_Min, StatMetric::NumNbrFR_Max,
-			StatMetric::NumNbrFR_P99);
-		setNeighborStats(h_nbrCountStats_[3], N_totalRF_, invNR,
-			StatMetric::NumNbrRF_Avg, StatMetric::NumNbrRF_Min, StatMetric::NumNbrRF_Max,
-			StatMetric::NumNbrRF_P99);
-		setNeighborStats(h_nbrCountStats_[4], N_totalRB_, invNR,
-			StatMetric::NumNbrRB_Avg, StatMetric::NumNbrRB_Min, StatMetric::NumNbrRB_Max,
-			StatMetric::NumNbrRB_P99);
-		setNeighborStats(h_nbrCountStats_[5], N_totalRR_, invNR,
-			StatMetric::NumNbrRR_Avg, StatMetric::NumNbrRR_Min, StatMetric::NumNbrRR_Max,
-			StatMetric::NumNbrRR_P99);
+		fillNbrCountPartial(N_F, d_nbrCountFF_.Data(), partial.nbrCountFF);
+		fillNbrCountPartial(N_F, d_nbrCountFB_.Data(), partial.nbrCountFB);
+		fillNbrCountPartial(N_F, d_nbrCountFR_.Data(), partial.nbrCountFR);
+		fillNbrCountPartial(N_R, d_nbrCountRF_.Data(), partial.nbrCountRF);
+		fillNbrCountPartial(N_R, d_nbrCountRB_.Data(), partial.nbrCountRB);
+		fillNbrCountPartial(N_R, d_nbrCountRR_.Data(), partial.nbrCountRR);
 	}
 
 	// --- [ density stats ] -------------------------------------------------------------------------
 
-	if (simParams.statGroupsEnabled[GetIdx(StatGroup::Density)])
+	if (simParams.statGroupsEnabled[GetIdx(StatGroup::Density)] &&
+		N_F > 0)
 	{
 		d_densityStats_.Resize(1);
-		if (NF > 0)
-		{
-			d_densityStatsPartials_.Resize(GPU::StatisticsReductionBlockCount(NF));
-		}
+		d_densityStatsPartials_.Resize(GPU::StatisticsReductionBlockCount(N_F));
 
 		GPU::Launch_ComputeDensityStats(
 			d_densityF_.Data(),
 			simParams.restDensity,
-			NF,
+			N_F,
 			stream_,
 			d_densityStatsPartials_.Data(),
 			d_densityStats_.Data());
@@ -1169,41 +1663,38 @@ void SimBackend_GPU::FillStatisticsRecord(
 		GPU::Copy_DeviceToHost(&h_densityStats_, d_densityStats_.Data(), 1, stream_);
 		GPU::StreamSync(stream_);
 
-		Set(record, StatMetric::DensRelError_Raw_Avg, h_densityStats_.sumRelErrRaw * invNF);
-		Set(record, StatMetric::DensRelError_Pos_Avg, h_densityStats_.sumRelErrPos * invNF);
-		Set(record, StatMetric::DensRelError_Abs_Avg, h_densityStats_.sumRelErrAbs * invNF);
+		partial.densRelErrorRawSum = h_densityStats_.sumRelErrRaw;
+		partial.densRelErrorPosSum = h_densityStats_.sumRelErrPos;
+		partial.densRelErrorAbsSum = h_densityStats_.sumRelErrAbs;
 	}
-
-	// --- [ pressure stats ] ------------------------------------------------------------------------
-
-	Set(record, StatMetric::NumSolverIters, static_cast<double>(N_solverIters_));
 
 	// --- [ velocity stats ] ------------------------------------------------------------------------
 
 	if (simParams.statGroupsEnabled[GetIdx(StatGroup::Velocity)])
 	{
-		d_velocityStats_.Resize(1);
-		if (NF > 0)
+		auto& velMag = partial.velMag;
+		velMag.N = N_F;
+		if (N_F > 0)
 		{
-			d_velocityStatsPartials_.Resize(GPU::StatisticsReductionBlockCount(NF));
+			d_velocityStats_.Resize(1);
+			d_velocityStatsPartials_.Resize(GPU::StatisticsReductionBlockCount(N_F));
+
+			GPU::Launch_ComputeVelocityStats(
+				d_xVelF_.Data(),
+				d_yVelF_.Data(),
+				d_zVelF_.Data(),
+				N_F,
+				stream_,
+				d_velocityStatsPartials_.Data(),
+				d_velocityStats_.Data());
+
+			GPU::Copy_DeviceToHost(&h_velocityStats_, d_velocityStats_.Data(), 1, stream_);
+			GPU::StreamSync(stream_);
+
+			velMag.sum = h_velocityStats_.velMagSum;
+			velMag.min = h_velocityStats_.velMagMin;
+			velMag.max = h_velocityStats_.velMagMax;
 		}
-
-		GPU::Launch_ComputeVelocityStats(
-			d_xVelF_.Data(),
-			d_yVelF_.Data(),
-			d_zVelF_.Data(),
-			NF,
-			stream_,
-			d_velocityStatsPartials_.Data(),
-			d_velocityStats_.Data());
-
-		GPU::Copy_DeviceToHost(&h_velocityStats_, d_velocityStats_.Data(), 1, stream_);
-		GPU::StreamSync(stream_);
-
-		Set(record, StatMetric::CFL_Number, h_velocityStats_.velMagMax * simParams.timeStep / simParams.particleSizeF);
-		Set(record, StatMetric::VelMag_Avg, h_velocityStats_.velMagSum * invNF);
-		Set(record, StatMetric::VelMag_Min, h_velocityStats_.velMagMin);
-		Set(record, StatMetric::VelMag_Max, h_velocityStats_.velMagMax);
 	}
 
 	benchmarksTracker_.StopBench(Bench::BenchOp::Statistics_Computation);
@@ -1222,6 +1713,25 @@ void SimBackend_GPU::UpdateRigidParticles()
 		N_R_, N_RB_, stream_,
 		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
 		d_xVelR_.Data(), d_yVelR_.Data(), d_zVelR_.Data());
+}
+
+void SimBackend_GPU::IntegrateRigidBodies(const float timeStep)
+{
+	GPU::Launch_IntegrateRigidBodies(
+		timeStep, N_RB_, stream_,
+		d_xCMRB_.Data(), d_yCMRB_.Data(), d_zCMRB_.Data(),
+		d_xVelRB_.Data(), d_yVelRB_.Data(), d_zVelRB_.Data(),
+		d_xOmegaRB_.Data(), d_yOmegaRB_.Data(), d_zOmegaRB_.Data(),
+		d_xAngMomRB_.Data(), d_yAngMomRB_.Data(), d_zAngMomRB_.Data(),
+		d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
+		d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data(),
+		d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
+		d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
+		d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
+		d_massInvRB_.Data(),
+		d_iBodyInv00RB_.Data(), d_iBodyInv01RB_.Data(), d_iBodyInv02RB_.Data(),
+		d_iBodyInv10RB_.Data(), d_iBodyInv11RB_.Data(), d_iBodyInv12RB_.Data(),
+		d_iBodyInv20RB_.Data(), d_iBodyInv21RB_.Data(), d_iBodyInv22RB_.Data());
 }
 
 void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
@@ -1243,6 +1753,7 @@ void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
 		benchmarksTracker_.StartBench(Bench::BenchOp::ParticleData_Reordering);
 	}
 	neighborSearch_->DataReOrder(params);
+	ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs();
 	if (bench)
 	{
 		benchmarksTracker_.StopBench(Bench::BenchOp::ParticleData_Reordering);
@@ -1273,15 +1784,26 @@ void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
 
 void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_steps)
 {
-	if (N_F_ == 0) // empty sim
+	// distributed steps compute the owned particles and synchronize their halo copies with the owning ranks
+	// (every rank joins the halo exchanges, even without fluid particles)
+	const bool distributedStep = distributedFluidSolverSync_ != nullptr;
+	if (N_F_ == 0 && !distributedStep) // empty serial sim
 	{
 		simStep_ += N_steps;
 		simTime_ += N_steps * params.timeStep;
 
 		return;
 	}
+	if (distributedStep && params.distHaloMode != Base::DistHaloMode::SingleHalo)
+	{
+		throw std::runtime_error("GPU distributed steps currently require the 'SingleHalo' halo mode.");
+	}
 
 	const SolverConstants solverConstants = BuildSolverConstants(params.particleSizeF, params.restDensity);
+	const uint32_t N_workF = distributedStep ? N_ownedF_ : N_F_;
+	const uint32_t N_workR = distributedStep ? N_ownedR_ : N_R_;
+	// distributed body gravity is added once, where the reduced body forces are integrated
+	const glm::vec3 gravityRB = distributedStep ? glm::vec3{ 0.0f } : params.gravity;
 
 	for (uint64_t step = 0; step < N_steps; step++)
 	{
@@ -1299,6 +1821,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 		benchmarksTracker_.StartBench(Bench::BenchOp::ParticleData_Reordering);
 		neighborSearch_->DataReOrder_SolverStep(params);
+		// update the synchronization plan for the reordered storage
+		ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs();
 		benchmarksTracker_.StopBench(Bench::BenchOp::ParticleData_Reordering);
 
 		// --- [ neighbor search ] ----------------------------------------------------------------------
@@ -1328,11 +1852,20 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
 			d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
 			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-			N_F_, N_B_, N_R_, stream_,
+			N_workF, N_B_, N_R_, stream_,
 			d_densityF_.Data());
 
 		GPU::StreamSync(stream_);
 		benchmarksTracker_.StopBench(Bench::BenchOp::Density_Computation);
+
+		if (distributedStep)
+		{
+			BeginFluidFieldSync(
+				{ d_densityF_.Data(), nullptr, nullptr }, 1,
+				Base::DistHaloMode::SingleHalo,
+				Sim::FluidSolverSyncPhase::Density);
+			EndFluidFieldSync();
+		}
 
 		// --- [ non-pressure accelerations ] -----------------------------------------------------------
 
@@ -1341,7 +1874,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
 			GPU::Launch_ClearRigidForcesAndAddGravity(
 				d_massRB_.Data(), d_massInvRB_.Data(),
-				params.gravity.x, params.gravity.y, params.gravity.z,
+				gravityRB.x, gravityRB.y, gravityRB.z,
 				N_RB_, stream_,
 				d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
 				d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());
@@ -1365,11 +1898,20 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
 			d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
 			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-			N_F_, N_B_, N_R_, stream_,
+			N_workF, N_B_, N_R_, stream_,
 			d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data());
 
 		GPU::StreamSync(stream_);
 		benchmarksTracker_.StopBench(Bench::BenchOp::NonPressure_Acceleration);
+
+		if (distributedStep)
+		{
+			BeginFluidFieldSync(
+				{ d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data() }, 3,
+				Base::DistHaloMode::SingleHalo,
+				Sim::FluidSolverSyncPhase::PredictedVelocity);
+			EndFluidFieldSync();
+		}
 
 		if (N_RB_ > 0)
 		{
@@ -1383,7 +1925,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_nbrCountRF_.Data(), d_nbrOffsetsRF_.Data(), d_nbrListRF_.Data(),
 				solverConstants.sizeInvF, solverConstants.sizeSquF,
 				params.kernelRadiusSqu, solverConstants.cubicSplineAlpha,
-				params.massF, params.viscosityB, N_R_, stream_,
+				params.massF, params.viscosityB, N_workR, stream_,
 				d_xForceR_.Data(), d_yForceR_.Data(), d_zForceR_.Data());
 			GPU::StreamSync(stream_);
 			benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_ForceAccumulation);
@@ -1407,29 +1949,40 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
 			d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
 			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-			N_F_, N_B_, N_R_, stream_,
+			N_workF, N_B_, N_R_, stream_,
 			d_sourceTermF_.Data(), d_diagElemF_.Data(), d_pressureF_.Data());
 
 		GPU::StreamSync(stream_);
 		benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
+
+		if (distributedStep)
+		{
+			BeginFluidFieldSync(
+				{ d_pressureF_.Data(), nullptr, nullptr }, 1, params.distHaloMode,
+				Sim::FluidSolverSyncPhase::InitialPressure);
+			EndFluidFieldSync();
+		}
 
 		// --- [ relaxed Jacobi solver for pressure ] ---------------------------------------------------
 
 		benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
 
 		// reset solver-related variables
-		N_solverIters_ = N_F_ > 0 ? 1 : 0;
+		// (distributed ranks iterate on the global fluid particle count, so they all run the same iterations)
+		const uint64_t N_globalF = distributedStep
+			? distributedFluidSolverSync_->GetGlobalFluidParticleCount() : N_F_;
+		N_solverIters_ = N_globalF > 0 ? 1 : 0;
 		avgRelDensityErrorF_raw_ = 0.0f;
 		avgRelDensityErrorF_pos_ = 0.0f;
 		avgRelDensityErrorF_abs_ = 0.0f;
-		const uint32_t N_errorPartials = GPU::PressureSolveErrorPartialCount(N_F_);
+		const uint32_t N_errorPartials = GPU::PressureSolveErrorPartialCount(N_workF);
 		if (d_pressureSolveErrorSumsPartials_.Size() < N_errorPartials)
 		{
 			d_pressureSolveErrorSumsPartials_.Resize(N_errorPartials);
 		}
 		d_pressureSolveErrorSums_.Resize(1);
 
-		while (N_F_ > 0) // Jacobi iteration loop
+		while (N_globalF > 0) // Jacobi iteration loop
 		{
 			PressureSolveErrorSums errorSums{};
 
@@ -1447,8 +2000,17 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
 				d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
 				d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-				N_F_, N_B_, N_R_, stream_,
+				N_workF, N_B_, N_R_, stream_,
 				d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data());
+
+			if (distributedStep)
+			{
+				BeginFluidFieldSync(
+					{ d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data() }, 3,
+					Base::DistHaloMode::SingleHalo,
+					Sim::FluidSolverSyncPhase::PressureAcceleration);
+				EndFluidFieldSync();
+			}
 
 			N_solverIters_++;
 
@@ -1473,23 +2035,43 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
 				d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
 				d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-				N_F_, N_B_, N_R_, stream_,
+				N_workF, N_B_, N_R_, stream_,
 				d_pressureF_.Data(),
 				d_pressureSolveErrorSumsPartials_.Data(),
 				d_pressureSolveErrorSums_.Data(),
 				computeErrors);
+
+			if (distributedStep)
+			{
+				BeginFluidFieldSync(
+					{ d_pressureF_.Data(), nullptr, nullptr }, 1, params.distHaloMode,
+					Sim::FluidSolverSyncPhase::Pressure);
+				EndFluidFieldSync();
+			}
 
 			if (computeErrors)
 			{
 				GPU::Copy_DeviceToHost(&errorSums, d_pressureSolveErrorSums_.Data(), 1, stream_);
 				GPU::StreamSync(stream_);
 
-				avgRelDensityErrorF_raw_ = static_cast<float>(errorSums.raw)
-					/ static_cast<float>(N_F_);
-				avgRelDensityErrorF_pos_ = static_cast<float>(errorSums.pos)
-					/ static_cast<float>(N_F_);
-				avgRelDensityErrorF_abs_ = static_cast<float>(errorSums.abs)
-					/ static_cast<float>(N_F_);
+				if (distributedStep)
+				{
+					// make every rank use the same global convergence criterion
+					errorSums = distributedFluidSolverSync_->GlobalizePressureSolveErrorSums(errorSums);
+					const double N_globalF_inv = 1.0 / static_cast<double>(N_globalF);
+					avgRelDensityErrorF_raw_ = static_cast<float>(errorSums.raw * N_globalF_inv);
+					avgRelDensityErrorF_pos_ = static_cast<float>(errorSums.pos * N_globalF_inv);
+					avgRelDensityErrorF_abs_ = static_cast<float>(errorSums.abs * N_globalF_inv);
+				}
+				else
+				{
+					avgRelDensityErrorF_raw_ = static_cast<float>(errorSums.raw)
+						/ static_cast<float>(N_F_);
+					avgRelDensityErrorF_pos_ = static_cast<float>(errorSums.pos)
+						/ static_cast<float>(N_F_);
+					avgRelDensityErrorF_abs_ = static_cast<float>(errorSums.abs)
+						/ static_cast<float>(N_F_);
+				}
 			}
 
 			if (TerminationConditionSatisfied(params)) { break; }
@@ -1513,7 +2095,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
 			d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
 			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-			N_F_, N_B_, N_R_, stream_,
+			N_workF, N_B_, N_R_, stream_,
 			d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data());
 
 		GPU::StreamSync(stream_);
@@ -1529,7 +2111,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_psiR_.Data(),
 				d_nbrCountRF_.Data(), d_nbrOffsetsRF_.Data(), d_nbrListRF_.Data(),
 				solverConstants.sizeInvF, params.kernelRadiusSqu, solverConstants.cubicSplineAlpha,
-				params.restDensity, params.massF, params.pressGamma, N_R_, stream_,
+				params.restDensity, params.massF, params.pressGamma, N_workR, stream_,
 				d_xForceR_.Data(), d_yForceR_.Data(), d_zForceR_.Data());
 
 			// reduce rigid particle forces into body force and torque
@@ -1545,7 +2127,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
 				d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
 				d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
-				N_RB_, N_R_, stream_,
+				N_RB_, N_workR, stream_,
 				d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
 				d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());
 			GPU::StreamSync(stream_);
@@ -1554,35 +2136,23 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 		// --- [ velocity and position updates ] --------------------------------------------------------
 
+		// integrate owned fluid particles only in distributed steps
 		benchmarksTracker_.StartBench(Bench::BenchOp::Particle_Integration);
 		GPU::Launch_Integration(
 			d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data(),
 			d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data(),
-			N_F_, N_B_, stream_,
+			N_workF, N_B_, stream_,
 			d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
 			d_xVelF_.Data(), d_yVelF_.Data(), d_zVelF_.Data());
 
 		GPU::StreamSync(stream_);
 		benchmarksTracker_.StopBench(Bench::BenchOp::Particle_Integration);
 
-		if (N_RB_ > 0)
+		// distributed rigid bodies are integrated after their forces are reduced across ranks
+		if (N_RB_ > 0 && !distributedStep)
 		{
 			benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_StateUpdate);
-			GPU::Launch_IntegrateRigidBodies(
-				params.timeStep, N_RB_, stream_,
-				d_xCMRB_.Data(), d_yCMRB_.Data(), d_zCMRB_.Data(),
-				d_xVelRB_.Data(), d_yVelRB_.Data(), d_zVelRB_.Data(),
-				d_xOmegaRB_.Data(), d_yOmegaRB_.Data(), d_zOmegaRB_.Data(),
-				d_xAngMomRB_.Data(), d_yAngMomRB_.Data(), d_zAngMomRB_.Data(),
-				d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
-				d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data(),
-				d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
-				d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
-				d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
-				d_massInvRB_.Data(),
-				d_iBodyInv00RB_.Data(), d_iBodyInv01RB_.Data(), d_iBodyInv02RB_.Data(),
-				d_iBodyInv10RB_.Data(), d_iBodyInv11RB_.Data(), d_iBodyInv12RB_.Data(),
-				d_iBodyInv20RB_.Data(), d_iBodyInv21RB_.Data(), d_iBodyInv22RB_.Data());
+			IntegrateRigidBodies(params.timeStep);
 			UpdateRigidParticles();
 			GPU::StreamSync(stream_);
 			benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_StateUpdate);
@@ -1641,4 +2211,264 @@ bool SimBackend_GPU::TerminationConditionSatisfied(const SimParams& params) cons
 	}
 
 	return satisfied;
+}
+
+bool SimBackend_GPU::ConfigureDistributedParticleLayout(
+	const uint32_t N_ownedF,
+	const uint32_t N_ownedB,
+	const uint32_t N_ownedR)
+{
+	if (N_ownedF > N_F_ || N_ownedB > N_B_ || N_ownedR > N_R_)
+	{
+		SPDLOG_ERROR(
+			"Invalid GPU distributed particle layout (owned fluid={}, boundary={}, rigid={}).",
+			N_ownedF, N_ownedB, N_ownedR);
+		return false;
+	}
+
+	N_ownedF_ = N_ownedF;
+	N_ownedB_ = N_ownedB;
+	N_ownedR_ = N_ownedR;
+	useDistributedParticleLayout_ = true;
+	return true;
+}
+
+void SimBackend_GPU::TakeFluidSolverSyncLocalIdxs(
+	I_DistributedFluidSolverSync& distributedFluidSolverSync)
+{
+	for (const Base::DistHaloMode haloExtent :
+		{ Base::DistHaloMode::SingleHalo, Base::DistHaloMode::DoubleHalo })
+	{
+		const uint8_t haloExtentIdx = Base::GetIdx(haloExtent);
+		distributedFluidSolverSync.SwapFluidSyncLocalIdxs(
+			haloExtent,
+			solverSyncSendLocalIdxsF_[haloExtentIdx],
+			solverSyncRecvLocalIdxsF_[haloExtentIdx]);
+
+		// the device copies are the ones the solver sync works with
+		const std::vector<uint32_t>& sendLocalIdxs = solverSyncSendLocalIdxsF_[haloExtentIdx];
+		const std::vector<uint32_t>& recvLocalIdxs = solverSyncRecvLocalIdxsF_[haloExtentIdx];
+		ReserveParticleFieldWithExtra(d_solverSyncSendLocalIdxsF_[haloExtentIdx],
+			sendLocalIdxs.size(), 0, particleFieldExtraAllocCapacityPct_, stream_);
+		ReserveParticleFieldWithExtra(d_solverSyncRecvLocalIdxsF_[haloExtentIdx],
+			recvLocalIdxs.size(), 0, particleFieldExtraAllocCapacityPct_, stream_);
+		GPU::Copy_HostToDevice(d_solverSyncSendLocalIdxsF_[haloExtentIdx].Data(),
+			sendLocalIdxs.data(), sendLocalIdxs.size(), stream_);
+		GPU::Copy_HostToDevice(d_solverSyncRecvLocalIdxsF_[haloExtentIdx].Data(),
+			recvLocalIdxs.data(), recvLocalIdxs.size(), stream_);
+	}
+	GPU::StreamSync(stream_);
+}
+
+bool SimBackend_GPU::ConfigureDistributedStep(
+	const std::vector<uint32_t>& outerLocalIdxsF,
+	I_DistributedFluidSolverSync& distributedFluidSolverSync)
+{
+	if (!useDistributedParticleLayout_)
+	{
+		SPDLOG_ERROR("GPU distributed step work requires a configured particle layout.");
+		return false;
+	}
+
+	#if defined(_DEBUG)
+	// outer list range and order checks (debug builds only)
+	const uint32_t N_outerF = static_cast<uint32_t>(outerLocalIdxsF.size());
+	const auto isInvalidOuterIdx = [&](const uint32_t outerIdx)
+	{
+		return outerLocalIdxsF[outerIdx] >= N_ownedF_;
+	};
+	if (Check::CountViolations(0, N_outerF, isInvalidOuterIdx) != 0)
+	{
+		const uint32_t outerIdx = Check::FindFirstViolation(0, N_outerF, isInvalidOuterIdx);
+		SPDLOG_ERROR(
+			"Invalid outer fluid particle local index {}.",
+			outerLocalIdxsF[outerIdx]);
+		return false;
+	}
+
+	const auto isNotAscendingOuterIdx = [&](const uint32_t outerIdx)
+	{
+		return outerLocalIdxsF[outerIdx - 1] >= outerLocalIdxsF[outerIdx];
+	};
+	if (Check::CountViolations(1, N_outerF, isNotAscendingOuterIdx) != 0)
+	{
+		const uint32_t outerIdx = Check::FindFirstViolation(1, N_outerF, isNotAscendingOuterIdx);
+		SPDLOG_ERROR(
+			"Outer fluid particle local indices must be strictly ascending "
+			"(outerIdx={}, localIdx={}, previousLocalIdx={}).",
+			outerIdx, outerLocalIdxsF[outerIdx], outerLocalIdxsF[outerIdx - 1]);
+		return false;
+	}
+	#else
+	(void)outerLocalIdxsF;
+	#endif
+
+	// the outer list only matters once outer and inner work overlap the halo exchange
+	distributedFluidSolverSync_ = &distributedFluidSolverSync;
+	useDistributedStepWork_ = true;
+	return true;
+}
+
+bool SimBackend_GPU::GetRigidBodyForceTorque(
+	RigidBodyForceTorque& dst) const
+{
+	dst.Resize(N_RB_);
+	if (N_RB_ == 0) { return true; }
+
+	GPU::Copy_DeviceToHost(dst.xForce.data(), d_xForceRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(dst.yForce.data(), d_yForceRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(dst.zForce.data(), d_zForceRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(dst.xTorque.data(), d_xTorqueRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(dst.yTorque.data(), d_yTorqueRB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(dst.zTorque.data(), d_zTorqueRB_.Data(), N_RB_, stream_);
+	GPU::StreamSync(stream_);
+	return true;
+}
+
+bool SimBackend_GPU::ApplyRigidBodyForceTorque(
+	const RigidBodyForceTorque& forceTorque,
+	const float timeStep)
+{
+	const auto bodySizeValid = [this](const auto& values)
+	{
+		return values.size() == N_RB_;
+	};
+
+	if (!bodySizeValid(forceTorque.xForce) ||
+		!bodySizeValid(forceTorque.yForce) ||
+		!bodySizeValid(forceTorque.zForce) ||
+		!bodySizeValid(forceTorque.xTorque) ||
+		!bodySizeValid(forceTorque.yTorque) ||
+		!bodySizeValid(forceTorque.zTorque))
+	{
+		return false;
+	}
+	if (N_RB_ == 0) { return true; }
+
+	GPU::Copy_HostToDevice(d_xForceRB_.Data(), forceTorque.xForce.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_yForceRB_.Data(), forceTorque.yForce.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_zForceRB_.Data(), forceTorque.zForce.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_xTorqueRB_.Data(), forceTorque.xTorque.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_yTorqueRB_.Data(), forceTorque.yTorque.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_zTorqueRB_.Data(), forceTorque.zTorque.data(), N_RB_, stream_);
+
+	benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_StateUpdate);
+	IntegrateRigidBodies(timeStep);
+	UpdateRigidParticles();
+	GPU::StreamSync(stream_);
+	benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_StateUpdate);
+	return true;
+}
+
+void SimBackend_GPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs()
+{
+	if (!useDistributedStepWork_) { return; }
+
+	// the neighbor search kept the inverted re-order, since the solver sync lists depend on it
+	for (uint32_t haloExtentIdx = 0; haloExtentIdx != solverSyncSendLocalIdxsF_.size(); haloExtentIdx++)
+	{
+		GPU::Launch_RemapFluidParticleLocalIdxs(
+			d_newFluidLocalIdx_FromOldLocalIdx_.Data(),
+			static_cast<uint32_t>(solverSyncSendLocalIdxsF_[haloExtentIdx].size()), stream_,
+			d_solverSyncSendLocalIdxsF_[haloExtentIdx].Data());
+		GPU::Launch_RemapFluidParticleLocalIdxs(
+			d_newFluidLocalIdx_FromOldLocalIdx_.Data(),
+			static_cast<uint32_t>(solverSyncRecvLocalIdxsF_[haloExtentIdx].size()), stream_,
+			d_solverSyncRecvLocalIdxsF_[haloExtentIdx].Data());
+	}
+}
+
+void SimBackend_GPU::BeginFluidFieldSync(
+	const std::array<float*, 3>& fields,
+	const uint32_t N_fields,
+	const Base::DistHaloMode haloExtent,
+	const FluidSolverSyncPhase phase)
+{
+	const uint8_t haloExtentIdx = Base::GetIdx(haloExtent);
+	const uint32_t N_sendLocalIdxs = static_cast<uint32_t>(solverSyncSendLocalIdxsF_[haloExtentIdx].size());
+	const uint32_t N_recvLocalIdxs = static_cast<uint32_t>(solverSyncRecvLocalIdxsF_[haloExtentIdx].size());
+	const uint64_t N_sendValues = static_cast<uint64_t>(N_fields) * N_sendLocalIdxs;
+	const uint64_t N_recvValues = static_cast<uint64_t>(N_fields) * N_recvLocalIdxs;
+
+	benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
+	ReserveParticleFieldWithExtra(d_solverSyncSendPayloadF_, N_sendValues, 0, particleFieldExtraAllocCapacityPct_, stream_);
+	ReserveParticleFieldWithExtra(d_solverSyncRecvPayloadF_, N_recvValues, 0, particleFieldExtraAllocCapacityPct_, stream_);
+	Base::ResizeGrowScratchVector(h_solverSyncSendPayloadF_, N_sendValues);
+	Base::ResizeGrowScratchVector(h_solverSyncRecvPayloadF_, N_recvValues);
+
+	// fields are interleaved per particle, so every peer slice stays one contiguous range
+	GPU::Launch_PackFluidSyncPayload(
+		d_solverSyncSendLocalIdxsF_[haloExtentIdx].Data(), N_sendLocalIdxs,
+		fields[0], fields[1], fields[2], N_fields, stream_,
+		d_solverSyncSendPayloadF_.Data());
+	GPU::Copy_DeviceToHost(h_solverSyncSendPayloadF_.data(), d_solverSyncSendPayloadF_.Data(), N_sendValues, stream_);
+	GPU::StreamSync(stream_);
+
+	distributedFluidSolverSync_->BeginFluidHaloExchange(
+		std::as_bytes(std::span<const float>(h_solverSyncSendPayloadF_.data(), N_sendValues)),
+		std::as_writable_bytes(std::span<float>(h_solverSyncRecvPayloadF_.data(), N_recvValues)),
+		haloExtent,
+		phase);
+	solverSyncPendingFieldsF_ = fields;
+	N_solverSyncPendingFields_ = N_fields;
+	solverSyncPendingHaloExtent_ = haloExtent;
+	benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
+}
+
+void SimBackend_GPU::EndFluidFieldSync()
+{
+	benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
+	distributedFluidSolverSync_->EndFluidHaloExchange();
+
+	// every halo slot is owned by exactly one peer, so the writes are disjoint
+	const uint8_t haloExtentIdx = Base::GetIdx(solverSyncPendingHaloExtent_);
+	const uint32_t N_recvLocalIdxs = static_cast<uint32_t>(solverSyncRecvLocalIdxsF_[haloExtentIdx].size());
+	const uint32_t N_fields = N_solverSyncPendingFields_;
+	const uint64_t N_recvValues = static_cast<uint64_t>(N_fields) * N_recvLocalIdxs;
+	GPU::Copy_HostToDevice(d_solverSyncRecvPayloadF_.Data(), h_solverSyncRecvPayloadF_.data(), N_recvValues, stream_);
+	GPU::Launch_UnpackFluidSyncPayload(
+		d_solverSyncRecvLocalIdxsF_[haloExtentIdx].Data(), N_recvLocalIdxs,
+		d_solverSyncRecvPayloadF_.Data(), N_fields, stream_,
+		solverSyncPendingFieldsF_[0], solverSyncPendingFieldsF_[1], solverSyncPendingFieldsF_[2]);
+	GPU::StreamSync(stream_);
+	solverSyncPendingFieldsF_ = {};
+	N_solverSyncPendingFields_ = 0;
+	benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
+}
+
+void SimBackend_GPU::SynchronizeFluidParticleFlagsToHalos(
+	std::vector<uint8_t>& flags,
+	const Base::DistHaloMode haloExtent,
+	I_DistributedFluidSolverSync& distributedFluidSolverSync) const
+{
+	// the current local indices live on the device, since they follow every re-order
+	const uint8_t haloExtentIdx = Base::GetIdx(haloExtent);
+	const uint64_t N_sendLocalIdxs = solverSyncSendLocalIdxsF_[haloExtentIdx].size();
+	const uint64_t N_recvLocalIdxs = solverSyncRecvLocalIdxsF_[haloExtentIdx].size();
+	std::vector<uint32_t>& localIdxs = h_solverSyncLocalIdxsScratch_;
+	Base::ResizeGrowScratchVector(solverSyncSendFlagsF_, N_sendLocalIdxs);
+	Base::ResizeGrowScratchVector(solverSyncRecvFlagsF_, N_recvLocalIdxs);
+
+	Base::ResizeGrowScratchVector(localIdxs, N_sendLocalIdxs);
+	GPU::Copy_DeviceToHost(localIdxs.data(), d_solverSyncSendLocalIdxsF_[haloExtentIdx].Data(), N_sendLocalIdxs, stream_);
+	GPU::StreamSync(stream_);
+	for (uint64_t i = 0; i != N_sendLocalIdxs; i++)
+	{
+		solverSyncSendFlagsF_[i] = flags[localIdxs[i]];
+	}
+
+	distributedFluidSolverSync.BeginFluidHaloExchange(
+		std::as_bytes(std::span<const uint8_t>(solverSyncSendFlagsF_.data(), N_sendLocalIdxs)),
+		std::as_writable_bytes(std::span<uint8_t>(solverSyncRecvFlagsF_.data(), N_recvLocalIdxs)),
+		haloExtent,
+		FluidSolverSyncPhase::ExportSurfaceFlags);
+	distributedFluidSolverSync.EndFluidHaloExchange();
+
+	Base::ResizeGrowScratchVector(localIdxs, N_recvLocalIdxs);
+	GPU::Copy_DeviceToHost(localIdxs.data(), d_solverSyncRecvLocalIdxsF_[haloExtentIdx].Data(), N_recvLocalIdxs, stream_);
+	GPU::StreamSync(stream_);
+	for (uint64_t i = 0; i != N_recvLocalIdxs; i++)
+	{
+		flags[localIdxs[i]] = solverSyncRecvFlagsF_[i];
+	}
 }

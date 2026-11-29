@@ -25,28 +25,6 @@ namespace GPU
 	}
 
 	__device__
-	uint32_t FindPercentileInChunk(
-		const uint32_t* __restrict__ hist,
-		const uint32_t chunkIdx,
-		const uint64_t targetIdx,
-		uint64_t N_before)
-	{
-		const uint32_t begin = chunkIdx * N_NBR_COUNT_HISTOGRAM_CHUNK;
-		const uint32_t end = begin + N_NBR_COUNT_HISTOGRAM_CHUNK;
-
-		for (uint32_t value = begin; value != end; value++)
-		{
-			const uint32_t N_occurrences = hist[value];
-			if (N_occurrences == 0u) { continue; }
-
-			N_before += static_cast<uint64_t>(N_occurrences);
-			if (targetIdx < N_before) { return value; }
-		}
-
-		return end - 1u;
-	}
-
-	__device__
 	uint32_t FindMinInChunk(
 		const uint32_t* __restrict__ hist,
 		const uint32_t chunkIdx)
@@ -83,21 +61,14 @@ namespace GPU
 	void ComputeStatsFromHistogram(
 		const uint32_t* __restrict__ hist,
 		const uint32_t* __restrict__ chunkCounts,
-		const uint32_t N_F,
 		uint32_t& minValue,
-		uint32_t& maxValue,
-		uint32_t& p99)
+		uint32_t& maxValue)
 	{
-		const uint64_t i99 = (99ull * static_cast<uint64_t>(N_F - 1u)) / 100ull;
-
-		uint64_t N_before = 0ull;
 		bool minWritten = false;
-		bool p99Written = false;
 		uint32_t lastNonEmptyChunk = 0u;
 
 		minValue = 0u;
 		maxValue = 0u;
-		p99 = 0u;
 
 		for (uint32_t chunkIdx = 0u;
 			chunkIdx != N_NBR_COUNT_HISTOGRAM_CHUNKS;
@@ -112,15 +83,6 @@ namespace GPU
 				minWritten = true;
 			}
 			lastNonEmptyChunk = chunkIdx;
-
-			const uint64_t N_after =
-				N_before + static_cast<uint64_t>(N_occurrences);
-			if (!p99Written && i99 < N_after)
-			{
-				p99 = FindPercentileInChunk(hist, chunkIdx, i99, N_before);
-				p99Written = true;
-			}
-			N_before = N_after;
 		}
 
 		if (minWritten)
@@ -161,10 +123,9 @@ namespace GPU
 		NeighborCountStats out{};
 		if (N > 0u)
 		{
-			// scan exact histograms to obtain the p99 index
 			ComputeStatsFromHistogram(
-				nbrCountHist, nbrCountHistChunk, N,
-				out.min, out.max, out.p99);
+				nbrCountHist, nbrCountHistChunk,
+				out.min, out.max);
 		}
 
 		*stats = out;

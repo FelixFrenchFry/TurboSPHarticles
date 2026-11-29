@@ -23,6 +23,7 @@
 
 // internal
 #include "common.cuh"
+#include "distributed_kernels.cuh"
 #include "neighbor_search.cuh"
 #include "neighbor_search_kernels.cuh"
 #include "source/base/helpers.h"
@@ -1043,6 +1044,21 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 		else if (params.jacobiWarmStart > 0.0f)
 		{
 			ApplyPermutation_DeviceBuffer(d_permF, N_F, be_.d_pressureF_, d_reorderScratch, be_.stream_);
+		}
+
+		// keep the inverted re-order for the distributed solver sync lists, before it is reset below
+		if (be_.useDistributedStepWork_)
+		{
+			if (be_.d_newFluidLocalIdx_FromOldLocalIdx_.Size() < N_F)
+			{
+				be_.d_newFluidLocalIdx_FromOldLocalIdx_.Resize(Sim::CheckedCapacityWithSlack(
+					N_F,
+					Base::ExtraPercent(N_F, be_.extraAllocCapacityPct_),
+					Sim::MaxLocalIndexCount,
+					"GPU fluid re-order inverse reserve"));
+			}
+			GPU::Launch_InvertFluidParticleReOrder(
+				d_permF, N_F, be_.stream_, be_.d_newFluidLocalIdx_FromOldLocalIdx_.Data());
 		}
 
 		// F arrays are now in sorted order, so sorted particle index becomes identity

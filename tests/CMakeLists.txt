@@ -5,6 +5,7 @@ add_executable(TSP_Tests
     "unit/boundary_mesh_placement.cpp"
     "unit/cell_frame.cpp"
     "unit/checkpoint.cpp"
+    "unit/distributed_backend_gpu.cpp"
     "unit/neighbor_lists.cpp"
     "unit/neighbor_search.cpp"
     "unit/rigid_body_properties.cpp"
