@@ -648,6 +648,17 @@ namespace GPU
 		const int cx = FloorToInt(x0 * c_ns_cellSizeInv);
 		const int cy = FloorToInt(y0 * c_ns_cellSizeInv);
 		const int cz = FloorToInt(z0 * c_ns_cellSizeInv);
+
+		// particles that left the domain query no cells, the frame cannot address them
+		if (MapToCellId(cx, cy, cz) == Sim::CELL_ID_OUT_OF_FRAME)
+		{
+			for (uint32_t s = 0; s < N_queryCellSlots; s++)
+			{
+				queryCellRefAnyByCellF[slotBase + s] = Sim::EMPTY_32;
+			}
+			return;
+		}
+
 		const uint32_t loAny = queryLoAnyByCellF[cF];
 		const uint32_t hiAny = queryHiAnyByCellF[cF];
 		const int cellQueryReach = static_cast<int>(c_ns_cellQueryReach);

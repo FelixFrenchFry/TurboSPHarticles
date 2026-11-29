@@ -53,6 +53,11 @@ namespace Sim
 			return CopyToHost(backend.d_nbrCountFF_, backend.stream_);
 		}
 
+		static std::vector<uint16_t> NeighborCountsFR(const SimBackend_GPU& backend)
+		{
+			return CopyToHost(backend.d_nbrCountFR_, backend.stream_);
+		}
+
 	private:
 		template<typename T>
 		static std::vector<T> CopyToHost(const DeviceBuffer<T>& buffer, const cudaStream_t stream)
@@ -401,6 +406,49 @@ namespace
 				SCOPED_TRACE(i);
 				EXPECT_EQ(ids[i], expectedIds[i]);
 				EXPECT_EQ(countsFF[i], expectedCounts[i]);
+			}
+		}
+	}
+
+	// out-of-frame fluid particles query no cells, whichever of them sorts first into their shared cell
+	// (unit cells start the frame at x = -1, where the rigid particle sits within reach of x = -1.125)
+	TEST_F(NeighborSearchTests, OutOfFrameFluidParticlesFindNoNeighborsGPU)
+	{
+		int N_devices = 0;
+		const cudaError_t countError = cudaGetDeviceCount(&N_devices);
+		if (countError != cudaSuccess || N_devices == 0)
+		{
+			GTEST_SKIP() << "No CUDA device available";
+		}
+
+		const glm::vec3 inFrameF{ -0.5f, 0.0f, 0.0f };
+		const std::array<std::vector<glm::vec3>, 2> fluidOrders{
+			std::vector<glm::vec3>{ { -2.125f, 0.0f, 0.0f }, { -1.125f, 0.0f, 0.0f }, inFrameF },
+			std::vector<glm::vec3>{ { -1.125f, 0.0f, 0.0f }, { -2.125f, 0.0f, 0.0f }, inFrameF } };
+
+		Sim::SimBackend_GPU backend(*benchmarks_);
+		for (const auto& fluid : fluidOrders)
+		{
+			SCOPED_TRACE(fluid[0].x);
+			const auto particles = MakeParticles(fluid, {}, { { -0.875f, 0.0f, 0.0f } });
+			auto state = MakeState(particles);
+			backend.SetSimDomainBounds(glm::vec3{ 0.0f }, glm::vec3{ 4.0f });
+			backend.PullFromUniversalSimState(state, params_);
+			backend.ExecuteNeighborSearch(params_);
+
+			const auto ids = Sim::NeighborSearchTestAccess::FluidIds(backend);
+			const auto countsFF = Sim::NeighborSearchTestAccess::NeighborCountsFF(backend);
+			const auto countsFR = Sim::NeighborSearchTestAccess::NeighborCountsFR(backend);
+			ASSERT_EQ(ids.size(), particles[0].size());
+			ASSERT_EQ(countsFF.size(), ids.size());
+			ASSERT_EQ(countsFR.size(), ids.size());
+			for (uint32_t i = 0; i < ids.size(); i++)
+			{
+				SCOPED_TRACE(ids[i]);
+				// only the in-frame particle finds itself and the rigid particle
+				const uint32_t expectedCount = (ids[i] == particles[0][2].id) ? 1u : 0u;
+				EXPECT_EQ(countsFF[i], expectedCount);
+				EXPECT_EQ(countsFR[i], expectedCount);
 			}
 		}
 	}
