@@ -87,8 +87,8 @@ namespace GPU
 		const uint32_t N_F, const uint32_t N_R,
 		cudaStream_t stream,
 		// destinations
-		Sync::VisualParticleSample* fluidDst,
-		Sync::VisualParticleSample* rigidDst)
+		Sync::VisualParticleSample* dstF,
+		Sync::VisualParticleSample* dstR)
 	{
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 
@@ -98,7 +98,7 @@ namespace GPU
 			const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 			K_PackFluidVisualSamples<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 				xPosF, yPosF, zPosF, xVelF, yVelF, zVelF, densityF, pressureF,
-				scalarMode, N_F, fluidDst);
+				scalarMode, N_F, dstF);
 			GPU::CheckLastKernel("K_PackFluidVisualSamples()");
 		}
 
@@ -107,7 +107,7 @@ namespace GPU
 		{
 			const uint32_t N_GRID_SIZE = (N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 			K_PackRigidVisualSamples<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-				xPosR, yPosR, zPosR, volR, N_R, rigidDst);
+				xPosR, yPosR, zPosR, volR, N_R, dstR);
 			GPU::CheckLastKernel("K_PackRigidVisualSamples()");
 		}
 	}

@@ -358,7 +358,7 @@ namespace Sim
 			const uint32_t N_newChunks = (N_newF == 0u)
 				? 0u : ((N_newF - 1u) / GPU::N_SELL_WIDTH) + 1u;
 			const bool needOverflow = d_nbrOverflowFlag_.Size() != 1;
-			const bool needFluid = force || N_newF != N_F_ ||
+			const bool needParticlesF = force || N_newF != N_F_ ||
 				d_idF_.Size() != N_newF ||
 				d_xPosF_.Size() != N_newF || d_yPosF_.Size() != N_newF || d_zPosF_.Size() != N_newF ||
 				d_xVelF_.Size() != N_newF || d_yVelF_.Size() != N_newF || d_zVelF_.Size() != N_newF ||
@@ -374,11 +374,11 @@ namespace Sim
 				d_nbrChunkOffsetsFF_.Size() != static_cast<uint64_t>(N_newChunks) + 1 ||
 				d_nbrChunkOffsetsFB_.Size() != static_cast<uint64_t>(N_newChunks) + 1 ||
 				d_nbrChunkOffsetsFR_.Size() != static_cast<uint64_t>(N_newChunks) + 1;
-			const bool needBoundary = force || N_newB != N_B_ ||
+			const bool needParticlesB = force || N_newB != N_B_ ||
 				d_idB_.Size() != N_newB ||
 				d_xPosB_.Size() != N_newB || d_yPosB_.Size() != N_newB || d_zPosB_.Size() != N_newB ||
 				d_volB_.Size() != N_newB || d_psiB_.Size() != N_newB;
-			if (!(needFluid || needBoundary || needOverflow)) { return; }
+			if (!(needParticlesF || needParticlesB || needOverflow)) { return; }
 
 			N_F_ = N_newF;
 			N_B_ = N_newB;

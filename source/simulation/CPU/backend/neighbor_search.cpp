@@ -827,17 +827,17 @@ NeighborSearch_CellLinkedList_Compact_CPU::ResolveCellQueryRanges(
 	{
 		const uint32_t compactCellIdx = FindCompactCellIdx(
 			uniqueCellIds, cellId, cellPrefixStartIdx, cellPrefixShift);
-		if (compactCellIdx == EMPTY_32) { return ActiveCellRange{}; }
+		if (compactCellIdx == EMPTY_32) { return CellRange{}; }
 
-		return ActiveCellRange{
+		return CellRange{
 			cellStartIdx[compactCellIdx], cellStartIdx[compactCellIdx + 1]};
 	};
 
-	entry.fluid = FindCellRange(uniqueCellIdF_, cellStartIdxF_, cellPrefixStartIdxF_);
-	entry.haloFluid = FindCellRange(uniqueCellIdHaloF_, cellStartIdxHaloF_, cellPrefixStartIdxHaloF_);
-	entry.boundary = FindCellRange(uniqueCellIdB_, cellStartIdxB_, cellPrefixStartIdxB_);
-	entry.haloBoundary = FindCellRange(uniqueCellIdHaloB_, cellStartIdxHaloB_, cellPrefixStartIdxHaloB_);
-	entry.rigid = FindCellRange(uniqueCellIdR_, cellStartIdxR_, cellPrefixStartIdxR_);
+	entry.rangeF = FindCellRange(uniqueCellIdF_, cellStartIdxF_, cellPrefixStartIdxF_);
+	entry.haloRangeF = FindCellRange(uniqueCellIdHaloF_, cellStartIdxHaloF_, cellPrefixStartIdxHaloF_);
+	entry.rangeB = FindCellRange(uniqueCellIdB_, cellStartIdxB_, cellPrefixStartIdxB_);
+	entry.haloRangeB = FindCellRange(uniqueCellIdHaloB_, cellStartIdxHaloB_, cellPrefixStartIdxHaloB_);
+	entry.rangeR = FindCellRange(uniqueCellIdR_, cellStartIdxR_, cellPrefixStartIdxR_);
 
 	return entry;
 }
@@ -846,9 +846,9 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
 	const int cxBegin, const int cxEnd,
 	const int cyBegin, const int cyEnd,
 	const int czBegin, const int czEnd,
-	boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& fluidRanges,
-	boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& boundaryRanges,
-	boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& rigidRanges) const
+	boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesF,
+	boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesB,
+	boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesR) const
 {
 	// keeps the cell lookups in bounds for boxes reaching past the clipped frame
 	const int cxLo = std::max(cxBegin, static_cast<int>(cellFrame_.cellOrigX));
@@ -868,7 +868,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
 
 	// append a cell range, extending the previous one when the two are contiguous
 	// (the query loops read a range as a plain particle index interval)
-	const auto appendCellRange = [](auto& ranges, const ActiveCellRange& cellRange)
+	const auto appendCellRange = [](auto& ranges, const CellRange& cellRange)
 	{
 		if (cellRange.begin >= cellRange.end) { return; }
 
@@ -898,11 +898,11 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
 
 				const CellRangeCache::Entry& cachedRanges = ResolveCellQueryRanges(
 					cellId, queryMetaScratch.cellRangeCache);
-				appendCellRange(fluidRanges, cachedRanges.fluid);
-				appendCellRange(fluidRanges, cachedRanges.haloFluid);
-				appendCellRange(boundaryRanges, cachedRanges.boundary);
-				appendCellRange(boundaryRanges, cachedRanges.haloBoundary);
-				appendCellRange(rigidRanges, cachedRanges.rigid);
+				appendCellRange(rangesF, cachedRanges.rangeF);
+				appendCellRange(rangesF, cachedRanges.haloRangeF);
+				appendCellRange(rangesB, cachedRanges.rangeB);
+				appendCellRange(rangesB, cachedRanges.haloRangeB);
+				appendCellRange(rangesR, cachedRanges.rangeR);
 			}
 		}
 	}
@@ -912,9 +912,9 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherCellQueryRanges(
 	const int cx,
 	const int cy,
 	const int cz,
-	boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& fluidRanges,
-	boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& boundaryRanges,
-	boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& rigidRanges) const
+	boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesF,
+	boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesB,
+	boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesR) const
 {
 	const int cellQueryReach = static_cast<int>(cellQueryReach_);
 	const int cxBegin = cx - cellQueryReach;
@@ -937,19 +937,19 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherCellQueryRanges(
 
 	GatherBoxQueryRanges(
 		cxBegin, cxEnd, cyBegin, cyEnd, czBegin, czEnd,
-		fluidRanges, boundaryRanges, rigidRanges);
+		rangesF, rangesB, rangesR);
 }
 
 void NeighborSearch_CellLinkedList_Compact_CPU::GatherChunkQueryRanges(
 	const uint32_t begin,
 	const uint32_t end,
-	boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& fluidRanges,
-	boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& boundaryRanges,
-	boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& rigidRanges) const
+	boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesF,
+	boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesB,
+	boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesR) const
 {
-	fluidRanges.clear();
-	boundaryRanges.clear();
-	rigidRanges.clear();
+	rangesF.clear();
+	rangesB.clear();
+	rangesR.clear();
 
 	// collect the distinct cells the chunk's particles sit in
 	int cellX[CPU::N_SIMD_WIDTH]{};
@@ -1007,7 +1007,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherChunkQueryRanges(
 			cxMin - cellQueryReach, cxMax + cellQueryReach,
 			cyMin - cellQueryReach, cyMax + cellQueryReach,
 			czMin - cellQueryReach, czMax + cellQueryReach,
-			fluidRanges, boundaryRanges, rigidRanges);
+			rangesF, rangesB, rangesR);
 		return;
 	}
 
@@ -1016,12 +1016,12 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherChunkQueryRanges(
 	{
 		GatherCellQueryRanges(
 			cellX[cell], cellY[cell], cellZ[cell],
-			fluidRanges, boundaryRanges, rigidRanges);
+			rangesF, rangesB, rangesR);
 	}
 
-	MergeCellRanges(fluidRanges);
-	MergeCellRanges(boundaryRanges);
-	MergeCellRanges(rigidRanges);
+	MergeCellRanges(rangesF);
+	MergeCellRanges(rangesB);
+	MergeCellRanges(rangesR);
 }
 
 void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& params)
@@ -1082,9 +1082,9 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 				const float* const RESTRICT xPosNbrR = xPosR;
 				const float* const RESTRICT yPosNbrR = yPosR;
 				const float* const RESTRICT zPosNbrR = zPosR;
-				auto& fluidRanges = queryMetaScratch.fluidRanges;
-				auto& boundaryRanges = queryMetaScratch.boundaryRanges;
-				auto& rigidRanges = queryMetaScratch.rigidRanges;
+				auto& rangesF = queryMetaScratch.rangesF;
+				auto& rangesB = queryMetaScratch.rangesB;
+				auto& rangesR = queryMetaScratch.rangesR;
 
 				for (uint32_t workIdx = range.begin(); workIdx != range.end(); workIdx++)
 				{
@@ -1119,12 +1119,12 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 					uint32_t distinctFF[N_SELL_DICT_SIZE_MAX + 1];
 					uint32_t distinctLaneMasksFF[N_SELL_DICT_SIZE_MAX + 1];
 
-					GatherChunkQueryRanges(begin, end, fluidRanges, boundaryRanges, rigidRanges);
+					GatherChunkQueryRanges(begin, end, rangesF, rangesB, rangesR);
 
 					// FF count neighbors
 					// (with the lanes of each distinct neighbor, the neighbor list writes dict chunks right away)
 					// branch-free pass, every candidate is written to the next slot and only a hit keeps it
-					for (const ActiveCellRange& cellRange : fluidRanges)
+					for (const CellRange& cellRange : rangesF)
 					{
 						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
 						{
@@ -1161,7 +1161,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 					{
 						// overflowed dictionaries count every candidate
 						N_distinctFF = 0;
-						for (const ActiveCellRange& cellRange : fluidRanges)
+						for (const CellRange& cellRange : rangesF)
 						{
 							for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
 							{
@@ -1194,7 +1194,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 					}
 
 					// FB count neighbors
-					for (const ActiveCellRange& cellRange : boundaryRanges)
+					for (const CellRange& cellRange : rangesB)
 					{
 						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
 						{
@@ -1219,7 +1219,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 					}
 
 					// FR count neighbors
-					for (const ActiveCellRange& cellRange : rigidRanges)
+					for (const CellRange& cellRange : rangesR)
 					{
 						for (uint32_t sortedIdx = cellRange.begin; sortedIdx < cellRange.end; sortedIdx++)
 						{
@@ -1277,24 +1277,24 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 						continue;
 					}
 
-					auto& fluidRanges = queryMetaScratch.fluidRanges;
-					auto& boundaryRanges = queryMetaScratch.boundaryRanges;
-					auto& rigidRanges = queryMetaScratch.rigidRanges;
-					fluidRanges.clear(); boundaryRanges.clear(); rigidRanges.clear();
+					auto& rangesF = queryMetaScratch.rangesF;
+					auto& rangesB = queryMetaScratch.rangesB;
+					auto& rangesR = queryMetaScratch.rangesR;
+					rangesF.clear(); rangesB.clear(); rangesR.clear();
 					const int cx = FloorToInt(xPosR[i] * cellSizeInv_);
 					const int cy = FloorToInt(yPosR[i] * cellSizeInv_);
 					const int cz = FloorToInt(zPosR[i] * cellSizeInv_);
 					// particles that left the domain query no cells, the frame cannot address them
 					if (IsInsideCellFrame(cx, cy, cz)) [[likely]]
 					{
-						GatherCellQueryRanges(cx, cy, cz, fluidRanges, boundaryRanges, rigidRanges);
+						GatherCellQueryRanges(cx, cy, cz, rangesF, rangesB, rangesR);
 					}
 					uint32_t countRF = 0;
 					uint32_t countRB = 0;
 					uint32_t countRR = 0;
 
 					// RF count neighbors
-					for (const ActiveCellRange& cellRange : fluidRanges)
+					for (const CellRange& cellRange : rangesF)
 					{
 						for (uint32_t j = cellRange.begin; j < cellRange.end; j++)
 						{
@@ -1307,7 +1307,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 					}
 
 					// RB count neighbors
-					for (const ActiveCellRange& cellRange : boundaryRanges)
+					for (const CellRange& cellRange : rangesB)
 					{
 						for (uint32_t j = cellRange.begin; j < cellRange.end; j++)
 						{
@@ -1320,7 +1320,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 					}
 
 					// RR count neighbors from other bodies
-					for (const ActiveCellRange& cellRange : rigidRanges)
+					for (const CellRange& cellRange : rangesR)
 					{
 						for (uint32_t sortedIdx = cellRange.begin; sortedIdx < cellRange.end; sortedIdx++)
 						{
@@ -1377,9 +1377,9 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 			[&](const tbb::blocked_range<uint32_t>& range)
 			{
 				auto& queryMetaScratch = queryMetaScratch_.local();
-				auto& fluidRanges = queryMetaScratch.fluidRanges;
-				auto& boundaryRanges = queryMetaScratch.boundaryRanges;
-				auto& rigidRanges = queryMetaScratch.rigidRanges;
+				auto& rangesF = queryMetaScratch.rangesF;
+				auto& rangesB = queryMetaScratch.rangesB;
+				auto& rangesR = queryMetaScratch.rangesR;
 
 				for (uint32_t workIdx = range.begin(); workIdx != range.end(); workIdx++)
 				{
@@ -1413,12 +1413,12 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 					// dict chunks are written by the count-query, so they only need their B and R neighbors
 					if (isDictFF && chunkFB.pitch == 0u && chunkFR.pitch == 0u) { continue; }
 
-					GatherChunkQueryRanges(begin, end, fluidRanges, boundaryRanges, rigidRanges);
+					GatherChunkQueryRanges(begin, end, rangesF, rangesB, rangesR);
 
 					// FF fill neighbor list
 					if (!isDictFF)
 					{
-						for (const ActiveCellRange& cellRange : fluidRanges)
+						for (const CellRange& cellRange : rangesF)
 						{
 							for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
 							{
@@ -1451,7 +1451,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 					}
 
 					// FB fill neighbor list
-					for (const ActiveCellRange& cellRange : boundaryRanges)
+					for (const CellRange& cellRange : rangesB)
 					{
 						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
 						{
@@ -1483,7 +1483,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 					}
 
 					// FR fill neighbor list
-					for (const ActiveCellRange& cellRange : rigidRanges)
+					for (const CellRange& cellRange : rangesR)
 					{
 						for (uint32_t sortedIdx = cellRange.begin; sortedIdx < cellRange.end; sortedIdx++)
 						{
@@ -1536,22 +1536,22 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 						continue;
 					}
 
-					auto& fluidRanges = queryMetaScratch.fluidRanges;
-					auto& boundaryRanges = queryMetaScratch.boundaryRanges;
-					auto& rigidRanges = queryMetaScratch.rigidRanges;
-					fluidRanges.clear(); boundaryRanges.clear(); rigidRanges.clear();
+					auto& rangesF = queryMetaScratch.rangesF;
+					auto& rangesB = queryMetaScratch.rangesB;
+					auto& rangesR = queryMetaScratch.rangesR;
+					rangesF.clear(); rangesB.clear(); rangesR.clear();
 					const int cx = FloorToInt(xPosR[i] * cellSizeInv_);
 					const int cy = FloorToInt(yPosR[i] * cellSizeInv_);
 					const int cz = FloorToInt(zPosR[i] * cellSizeInv_);
 					// particles that left the domain query no cells, the frame cannot address them
 					if (IsInsideCellFrame(cx, cy, cz)) [[likely]]
 					{
-						GatherCellQueryRanges(cx, cy, cz, fluidRanges, boundaryRanges, rigidRanges);
+						GatherCellQueryRanges(cx, cy, cz, rangesF, rangesB, rangesR);
 					}
 
 					// RF fill neighbor list
 					neighbors.clear();
-					for (const ActiveCellRange& cellRange : fluidRanges)
+					for (const CellRange& cellRange : rangesF)
 					{
 						for (uint32_t j = cellRange.begin; j < cellRange.end; j++)
 						{
@@ -1567,7 +1567,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 
 					// RB fill neighbor list
 					neighbors.clear();
-					for (const ActiveCellRange& cellRange : boundaryRanges)
+					for (const CellRange& cellRange : rangesB)
 					{
 						for (uint32_t j = cellRange.begin; j < cellRange.end; j++)
 						{
@@ -1583,7 +1583,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 
 					// RR fill neighbor list from other bodies
 					neighbors.clear();
-					for (const ActiveCellRange& cellRange : rigidRanges)
+					for (const CellRange& cellRange : rangesR)
 					{
 						for (uint32_t sortedIdx = cellRange.begin; sortedIdx < cellRange.end; sortedIdx++)
 						{

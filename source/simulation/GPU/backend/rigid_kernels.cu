@@ -364,8 +364,8 @@ namespace GPU
 
 	__global__
 	void K_ReduceRigidParticleForces(
-		const uint32_t* __restrict__ rigidParticleOffsets_ByBody,
-		const uint32_t* __restrict__ rigidParticleLocalIdxs_ByBody,
+		const uint32_t* __restrict__ particleOffsetsR_ByBody,
+		const uint32_t* __restrict__ particleLocalIdxsR_ByBody,
 		const float* __restrict__ xPosRelR,
 		const float* __restrict__ yPosRelR,
 		const float* __restrict__ zPosRelR,
@@ -385,8 +385,8 @@ namespace GPU
 		const uint32_t tid = threadIdx.x;
 		if (bodyIdx >= N_RB) { return; }
 
-		const uint32_t begin = rigidParticleOffsets_ByBody[bodyIdx];
-		const uint32_t end = rigidParticleOffsets_ByBody[bodyIdx + 1];
+		const uint32_t begin = particleOffsetsR_ByBody[bodyIdx];
+		const uint32_t end = particleOffsetsR_ByBody[bodyIdx + 1];
 		#ifndef NDEBUG
 		if (begin > end || end > N_R) { return; }
 		#endif
@@ -402,7 +402,7 @@ namespace GPU
 			 workIdx < end;
 			 workIdx += blockDim.x)
 		{
-			const uint32_t i = rigidParticleLocalIdxs_ByBody[workIdx];
+			const uint32_t i = particleLocalIdxsR_ByBody[workIdx];
 			const float lx = xPosRelR[i];
 			const float ly = yPosRelR[i];
 			const float lz = zPosRelR[i];
@@ -671,8 +671,8 @@ namespace GPU
 	}
 
 	void Launch_ReduceRigidParticleForces(
-		const uint32_t* rigidParticleOffsets_ByBody,
-		const uint32_t* rigidParticleLocalIdxs_ByBody,
+		const uint32_t* particleOffsetsR_ByBody,
+		const uint32_t* particleLocalIdxsR_ByBody,
 		const float* xPosRelR,
 		const float* yPosRelR,
 		const float* zPosRelR,
@@ -696,8 +696,8 @@ namespace GPU
 		const uint32_t N_sharedBytes = 6u * N_BLOCK_SIZE * static_cast<uint32_t>(sizeof(float));
 
 		K_ReduceRigidParticleForces<<<N_GRID_SIZE, N_BLOCK_SIZE, N_sharedBytes, stream>>>(
-			rigidParticleOffsets_ByBody,
-			rigidParticleLocalIdxs_ByBody,
+			particleOffsetsR_ByBody,
+			particleLocalIdxsR_ByBody,
 			xPosRelR,
 			yPosRelR,
 			zPosRelR,

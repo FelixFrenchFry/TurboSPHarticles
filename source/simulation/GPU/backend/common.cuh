@@ -26,7 +26,7 @@ namespace GPU
 	static constexpr uint32_t NbrListError_DeltaRangeOverflow = 1u << 2u;
 
 	// half-open particle index range of one occupied cell
-	struct alignas(8) ActiveCellRange
+	struct alignas(8) CellRange
 	{
 		uint32_t begin = 0;
 		uint32_t end = 0;
@@ -36,8 +36,8 @@ namespace GPU
 	// (a particle class absent from the cell is encoded as begin == end)
 	struct alignas(16) CellRangeByAny
 	{
-		ActiveCellRange fluid = {};
-		ActiveCellRange boundary = {};
+		CellRange rangeF = {};
+		CellRange rangeB = {};
 	};
 	static_assert(sizeof(CellRangeByAny) == 16u,
 		"Merged cell ranges must stay one vectorized load wide.");

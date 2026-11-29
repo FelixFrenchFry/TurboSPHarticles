@@ -79,7 +79,7 @@ namespace Sim
 		bool cellIdsMatchCurrentParticleOrder_ = false;
 
 		// half-open particle index range of one occupied cell
-		struct ActiveCellRange
+		struct CellRange
 		{
 			uint32_t begin = 0;
 			uint32_t end = 0;
@@ -92,11 +92,11 @@ namespace Sim
 			{
 				uint64_t cellId = EMPTY_64;
 				uint32_t generation = 0;
-				ActiveCellRange fluid = {};
-				ActiveCellRange haloFluid = {};
-				ActiveCellRange boundary = {};
-				ActiveCellRange haloBoundary = {};
-				ActiveCellRange rigid = {};
+				CellRange rangeF = {};
+				CellRange haloRangeF = {};
+				CellRange rangeB = {};
+				CellRange haloRangeB = {};
+				CellRange rangeR = {};
 			};
 
 			std::array<Entry, N_QUERY_LOOKUP_CACHE> entries{};
@@ -129,9 +129,9 @@ namespace Sim
 		// per-thread query scratch, reused by every query work a thread runs
 		struct QueryMetaScratch
 		{
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE> fluidRanges;
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE> boundaryRanges;
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE> rigidRanges;
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE> rangesF;
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE> rangesB;
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE> rangesR;
 			CellRangeCache cellRangeCache;
 		};
 		mutable tbb::enumerable_thread_specific<QueryMetaScratch> queryMetaScratch_;
@@ -192,19 +192,19 @@ namespace Sim
 		// using cached binary searches over the sorted occupied-cell IDs
 		void GatherBoxQueryRanges(
 			int cxBegin, int cxEnd, int cyBegin, int cyEnd, int czBegin, int czEnd,
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& fluidRanges,
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& boundaryRanges,
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& rigidRanges) const;
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesF,
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesB,
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesR) const;
 		void GatherCellQueryRanges(
 			int cx, int cy, int cz,
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& fluidRanges,
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& boundaryRanges,
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& rigidRanges) const;
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesF,
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesB,
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesR) const;
 		void GatherChunkQueryRanges(
 			uint32_t begin, uint32_t end,
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& fluidRanges,
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& boundaryRanges,
-			boost::container::small_vector<ActiveCellRange, N_QUERY_CELL_INLINE>& rigidRanges) const;
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesF,
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesB,
+			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesR) const;
 
 		static void BuildCellPrefixStartIdx(
 			std::span<const uint64_t> uniqueCellIds, uint32_t cellPrefixShift, uint32_t N_cellPrefixBuckets,

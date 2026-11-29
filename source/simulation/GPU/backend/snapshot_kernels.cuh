@@ -23,7 +23,7 @@ namespace GPU
 		const uint32_t N_F, const uint32_t N_R,
 		cudaStream_t stream,
 		// destinations
-		Sync::VisualParticleSample* fluidDst,
-		Sync::VisualParticleSample* rigidDst);
+		Sync::VisualParticleSample* dstF,
+		Sync::VisualParticleSample* dstR);
 
 } // namespace GPU

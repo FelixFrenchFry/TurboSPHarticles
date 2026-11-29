@@ -73,8 +73,8 @@ namespace GPU
 		float* xForceR, float* yForceR, float* zForceR);
 
 	void Launch_ReduceRigidParticleForces(
-		const uint32_t* rigidParticleOffsets_ByBody,
-		const uint32_t* rigidParticleLocalIdxs_ByBody,
+		const uint32_t* particleOffsetsR_ByBody,
+		const uint32_t* particleLocalIdxsR_ByBody,
 		const float* xPosRelR,
 		const float* yPosRelR,
 		const float* zPosRelR,

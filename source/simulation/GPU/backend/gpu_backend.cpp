@@ -120,14 +120,14 @@ void SimBackend_GPU::PullFromUniversalSimState(
 	EnsureRigidCapacity(N_RB_, N_R_);
 
 	// derived body membership remains valid until the next particle import
-	std::vector<uint32_t> rigidParticleOffsets_ByBody;
-	std::vector<uint32_t> rigidParticleLocalIdxs_ByBody;
+	std::vector<uint32_t> particleOffsetsR_ByBody;
+	std::vector<uint32_t> particleLocalIdxsR_ByBody;
 	Sync::BuildRigidParticleIndicesByBody(
-		R.bodyId, N_RB_, rigidParticleOffsets_ByBody, rigidParticleLocalIdxs_ByBody);
+		R.bodyId, N_RB_, particleOffsetsR_ByBody, particleLocalIdxsR_ByBody);
 	GPU::Copy_HostToDevice(d_particleOffsetsR_ByBody_.Data(),
-		rigidParticleOffsets_ByBody.data(), rigidParticleOffsets_ByBody.size(), stream_);
+		particleOffsetsR_ByBody.data(), particleOffsetsR_ByBody.size(), stream_);
 	GPU::Copy_HostToDevice(d_particleLocalIdxsR_ByBody_.Data(),
-		rigidParticleLocalIdxs_ByBody.data(), N_R_, stream_);
+		particleLocalIdxsR_ByBody.data(), N_R_, stream_);
 
 	// copy fluid particle data to device
 	if (N_F_ > 0)

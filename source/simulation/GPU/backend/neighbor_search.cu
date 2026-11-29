@@ -749,11 +749,11 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 			N_R, N_R, be_.stream_, d_cellId, d_sortedParticleIdxR_.Data());
 
 		// d_sortedParticleIdxF_ is free until BuildQueryLookupBounds() overwrites it
-		NeighborSearch_SortScratch rigidSortScratch = sortScratch;
-		rigidSortScratch.d_altValues = d_sortedParticleIdxF_.Data();
+		NeighborSearch_SortScratch sortScratchR = sortScratch;
+		sortScratchR.d_altValues = d_sortedParticleIdxF_.Data();
 
 		SortPairsByCellId(
-			d_cellId, d_sortedParticleIdxR_.Data(), rigidSortScratch, N_R, be_.stream_);
+			d_cellId, d_sortedParticleIdxR_.Data(), sortScratchR, N_R, be_.stream_);
 
 		BuildCompactCellList(d_uniqueCellIdR_, d_cellStartIdxR_, d_sortedParticleIdxF_.Data(),
 			d_cellId, N_R, N_nonEmptyCellsR_);
