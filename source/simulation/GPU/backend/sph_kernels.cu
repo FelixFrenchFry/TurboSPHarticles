@@ -171,6 +171,20 @@ namespace GPU
 	// --- [ kernels launched by host ] ---------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
 
+	// local index of the fluid particle a solver thread computes, N_F or above for threads without one
+	// (null chunk indices cover the first N_F particles, otherwise only the listed SELL32 chunks, one warp each)
+	__device__ __forceinline__
+	uint32_t SolverParticleIdx(const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs, const uint32_t N_F)
+	{
+		const uint32_t thread = blockIdx.x * blockDim.x + threadIdx.x;
+		if (chunkIdxs == nullptr) { return thread; }
+
+		const uint32_t listIdx = thread / N_SELL_WIDTH;
+		if (listIdx >= N_chunkIdxs) { return N_F; }
+
+		return chunkIdxs[listIdx] * N_SELL_WIDTH + thread % N_SELL_WIDTH;
+	}
+
 	__global__
 	void K_Density(
 		const float* __restrict__ xPosF,
@@ -204,10 +218,12 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32FB,
 		const uint32_t* __restrict__ nbrListAbs32FR,
 		const uint32_t N_F,
+		const uint32_t* __restrict__ chunkIdxs,
+		const uint32_t N_chunkIdxs,
 		// destinations
 		float* __restrict__ densityF)
 	{
-		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
 		if (i >= N_F) { return; }
 
 		// particle i data
@@ -326,12 +342,14 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32FB,
 		const uint32_t* __restrict__ nbrListAbs32FR,
 		const uint32_t N_F,
+		const uint32_t* __restrict__ chunkIdxs,
+		const uint32_t N_chunkIdxs,
 		// destinations
 		float* __restrict__ xVelPredF,
 		float* __restrict__ yVelPredF,
 		float* __restrict__ zVelPredF)
 	{
-		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
 		if (i >= N_F) { return; }
 
 		// particle i data
@@ -507,12 +525,14 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32FB,
 		const uint32_t* __restrict__ nbrListAbs32FR,
 		const uint32_t N_F,
+		const uint32_t* __restrict__ chunkIdxs,
+		const uint32_t N_chunkIdxs,
 		// destinations
 		float* __restrict__ sourceTermF,
 		float* __restrict__ diagElemF,
 		float* __restrict__ pressureF)
 	{
-		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
 		if (i >= N_F) { return; }
 
 		// particle i data
@@ -710,12 +730,14 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32FB,
 		const uint32_t* __restrict__ nbrListAbs32FR,
 		const uint32_t N_F,
+		const uint32_t* __restrict__ chunkIdxs,
+		const uint32_t N_chunkIdxs,
 		// destinations
 		float* __restrict__ xAccPressF,
 		float* __restrict__ yAccPressF,
 		float* __restrict__ zAccPressF)
 	{
-		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
 		if (i >= N_F) { return; }
 
 		// particle i data
@@ -862,12 +884,14 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32FB,
 		const uint32_t* __restrict__ nbrListAbs32FR,
 		const uint32_t N_F,
+		const uint32_t* __restrict__ chunkIdxs,
+		const uint32_t N_chunkIdxs,
 		// destinations
 		float* __restrict__ pressureF,
 		Sim::PressureSolveErrorSums* __restrict__ partialErrorSums,
 		const bool computeErrors)
 	{
-		uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
 		const bool active = i < N_F;
 		if (!active && !computeErrors) { return; }
 
@@ -1141,14 +1165,16 @@ namespace GPU
 		const uint32_t* nbrListAbs32FB,
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
 		cudaStream_t stream,
 		// destinations
 		float* densityF)
 	{
-		if (N_F == 0) { return; }
+		const uint32_t N_threads = SolverThreadCount(chunkIdxs, N_chunkIdxs, N_F);
+		if (N_threads == 0) { return; }
 
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_threads + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
 		K_Density<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR, psiB, psiR,
@@ -1158,7 +1184,7 @@ namespace GPU
 			nbrChunkBaseIdx2FF,
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
-			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR, N_F, densityF);
+			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR, N_F, chunkIdxs, N_chunkIdxs, densityF);
 		GPU::CheckLastKernel("K_Density()");
 	}
 
@@ -1190,14 +1216,16 @@ namespace GPU
 		const uint32_t* nbrListAbs32FB,
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
 		cudaStream_t stream,
 		// destinations
 		float* xVelPredF, float* yVelPredF, float* zVelPredF)
 	{
-		if (N_F == 0) { return; }
+		const uint32_t N_threads = SolverThreadCount(chunkIdxs, N_chunkIdxs, N_F);
+		if (N_threads == 0) { return; }
 
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_threads + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
 		K_NonPressureAcceleration<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
@@ -1209,7 +1237,7 @@ namespace GPU
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
-			N_F, xVelPredF, yVelPredF, zVelPredF);
+			N_F, chunkIdxs, N_chunkIdxs, xVelPredF, yVelPredF, zVelPredF);
 		GPU::CheckLastKernel("K_NonPressureAcceleration()");
 	}
 
@@ -1241,16 +1269,18 @@ namespace GPU
 		const uint32_t* nbrListAbs32FB,
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
 		cudaStream_t stream,
 		// destinations
 		float* sourceTermF,
 		float* diagElemF,
 		float* pressureF)
 	{
-		if (N_F == 0) { return; }
+		const uint32_t N_threads = SolverThreadCount(chunkIdxs, N_chunkIdxs, N_F);
+		if (N_threads == 0) { return; }
 
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_threads + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
 		K_SourceTermAndDiagonalElementAndPressureJacobiInit<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
@@ -1262,7 +1292,7 @@ namespace GPU
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
-			N_F, sourceTermF, diagElemF, pressureF);
+			N_F, chunkIdxs, N_chunkIdxs, sourceTermF, diagElemF, pressureF);
 		GPU::CheckLastKernel("K_SourceTermAndDiagonalElementAndPressureJacobiInit()");
 	}
 
@@ -1292,16 +1322,18 @@ namespace GPU
 		const uint32_t* nbrListAbs32FB,
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
 		cudaStream_t stream,
 		// destinations
 		float* xAccPressF,
 		float* yAccPressF,
 		float* zAccPressF)
 	{
-		if (N_F == 0) { return; }
+		const uint32_t N_threads = SolverThreadCount(chunkIdxs, N_chunkIdxs, N_F);
+		if (N_threads == 0) { return; }
 
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_threads + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
 		K_PressureAcceleration<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR, pressureF, psiB, psiR,
@@ -1312,7 +1344,7 @@ namespace GPU
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
-			N_F, xAccPressF, yAccPressF, zAccPressF);
+			N_F, chunkIdxs, N_chunkIdxs, xAccPressF, yAccPressF, zAccPressF);
 		GPU::CheckLastKernel("K_PressureAcceleration()");
 	}
 
@@ -1344,6 +1376,7 @@ namespace GPU
 		const uint32_t* nbrListAbs32FB,
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
 		cudaStream_t stream,
 		// destinations
 		float* pressureF,
@@ -1351,15 +1384,16 @@ namespace GPU
 		Sim::PressureSolveErrorSums* errorSums,
 		const bool computeErrors)
 	{
-		// (ranks without owned fluid particles still contribute zero error sums)
-		if (N_F == 0)
+		// (ranks or chunk lists without fluid particles still contribute zero error sums)
+		const uint32_t N_threads = SolverThreadCount(chunkIdxs, N_chunkIdxs, N_F);
+		if (N_threads == 0)
 		{
 			if (computeErrors) { GPU::MemsetZero(errorSums, 1, stream); }
 			return;
 		}
 
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = PressureSolveErrorPartialCount(N_F);
+		const uint32_t N_GRID_SIZE = PressureSolveErrorPartialCount(N_threads);
 
 		K_PressureRelaxedJacobiSolver<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
@@ -1370,7 +1404,7 @@ namespace GPU
 			nbrChunkBaseIdx2FF,
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
-			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR, N_F, pressureF, partialErrorSums, computeErrors);
+			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR, N_F, chunkIdxs, N_chunkIdxs, pressureF, partialErrorSums, computeErrors);
 		GPU::CheckLastKernel("K_PressureRelaxedJacobiSolver()");
 
 		if (!computeErrors) { return; }

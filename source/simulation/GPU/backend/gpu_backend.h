@@ -376,6 +376,16 @@ namespace Sim
 		std::array<float*, 3> solverSyncPendingFieldsF_{};
 		uint32_t N_solverSyncPendingFields_ = 0;
 		Base::DistHaloMode solverSyncPendingHaloExtent_ = Base::DistHaloMode::SingleHalo;
+		// device time stamps around the inner kernels launched during the pending solver sync exchange
+		cudaEvent_t solverSyncInnerBegin_ = nullptr;
+		cudaEvent_t solverSyncInnerEnd_ = nullptr;
+		DeviceBuffer<uint32_t> d_outerFluidParticleLocalIdxs_;
+		uint32_t N_outerF_ = 0;
+		DeviceBuffer<uint32_t> d_outerFluidChunkIdxs_;
+		DeviceBuffer<uint32_t> d_innerFluidChunkIdxs_;
+		uint32_t N_outerFluidChunks_ = 0;
+		uint32_t N_innerFluidChunks_ = 0;
+		DeviceBuffer<uint8_t> d_chunkFlagsScratch_;
 
 		// reusable device scratch for particle statistics
 		mutable DeviceBuffer<uint32_t> d_nbrCountHist_;
@@ -434,6 +444,7 @@ namespace Sim
 		void IntegrateRigidBodies(float timeStep);
 
 		void ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs();
+		void BuildDistributedSolverChunkIdxs();
 
 		// packs the send slots of up to three fields, interleaved per particle, and starts their halo exchange
 		void BeginFluidFieldSync(
@@ -443,7 +454,8 @@ namespace Sim
 			FluidSolverSyncPhase phase);
 
 		// waits for the pending halo exchange and writes the received values into the halo slots
-		void EndFluidFieldSync();
+		// (the device time of the inner kernels launched since the begin is added to innerOp instead of the exchange)
+		void EndFluidFieldSync(Bench::BenchOp innerOp);
 
 		// overwrites halo flags with the values held by their owning ranks
 		void SynchronizeFluidParticleFlagsToHalos(

@@ -20,6 +20,18 @@ namespace GPU
 		return (N_F + N_DEFAULT_BLOCK_SIZE - 1u) / N_DEFAULT_BLOCK_SIZE;
 	}
 
+	// solver threads over the first N_F fluid particles, or over the listed SELL32 chunks of them
+	// (solver launchers compute every particle for null chunk indices)
+	inline uint32_t SolverThreadCount(
+		const uint32_t* const chunkIdxs,
+		const uint32_t N_chunkIdxs,
+		const uint32_t N_F)
+	{
+		if (N_F == 0) { return 0; }
+
+		return (chunkIdxs == nullptr) ? N_F : N_chunkIdxs * N_SELL_WIDTH;
+	}
+
 	void ReloadConstants(const Sim::SimParams& params, cudaStream_t stream);
 
 	void Launch_Density(
@@ -47,6 +59,7 @@ namespace GPU
 		const uint32_t* nbrListAbs32FB,
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
 		cudaStream_t stream,
 		// destinations
 		float* densityF);
@@ -79,6 +92,7 @@ namespace GPU
 		const uint32_t* nbrListAbs32FB,
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
 		cudaStream_t stream,
 		// destinations
 		float* xVelPredF, float* yVelPredF, float* zVelPredF);
@@ -111,6 +125,7 @@ namespace GPU
 		const uint32_t* nbrListAbs32FB,
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
 		cudaStream_t stream,
 		// destinations
 		float* sourceTermF,
@@ -143,6 +158,7 @@ namespace GPU
 		const uint32_t* nbrListAbs32FB,
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
 		cudaStream_t stream,
 		// destinations
 		float* xAccPressF,
@@ -177,6 +193,7 @@ namespace GPU
 		const uint32_t* nbrListAbs32FB,
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
 		cudaStream_t stream,
 		// destinations
 		float* pressureF,

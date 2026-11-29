@@ -87,4 +87,18 @@ namespace GPU
 		// destinations
 		float* field0, float* field1, float* field2);
 
+	// splits the owned SELL32 chunks into those holding at least one outer particle and the rest, both ascending
+	void Launch_BuildDistributedSolverChunkIdxs(
+		const uint32_t* outerLocalIdxs,
+		uint32_t N_outerLocalIdxs,
+		uint32_t N_ownedF,
+		cudaStream_t stream,
+		// scratch
+		uint8_t* chunkFlags,
+		// destinations
+		uint32_t* outerChunkIdxs,
+		uint32_t* innerChunkIdxs,
+		uint32_t& N_outerChunkIdxs,
+		uint32_t& N_innerChunkIdxs);
+
 } // namespace GPU

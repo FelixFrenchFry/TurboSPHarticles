@@ -104,6 +104,8 @@ SimBackend_GPU::SimBackend_GPU(
 	: benchmarksTracker_ { benchmarksTracker }
 {
 	GPU::Check(cudaStreamCreate(&stream_), "cudaStreamCreate()");
+	GPU::Check(cudaEventCreate(&solverSyncInnerBegin_), "cudaEventCreate()");
+	GPU::Check(cudaEventCreate(&solverSyncInnerEnd_), "cudaEventCreate()");
 
 	neighborSearch_ = std::make_unique<NeighborSearch_CellLinkedList_Compact_GPU>(*this);
 	neighborSearch_->Init();
@@ -120,6 +122,8 @@ void SimBackend_GPU::SetSimDomainBounds(
 
 SimBackend_GPU::~SimBackend_GPU()
 {
+	if (solverSyncInnerBegin_) { GPU::Check(cudaEventDestroy(solverSyncInnerBegin_), "cudaEventDestroy()"); }
+	if (solverSyncInnerEnd_) { GPU::Check(cudaEventDestroy(solverSyncInnerEnd_), "cudaEventDestroy()"); }
 	if (stream_)
 	{
 		GPU::Check(cudaStreamDestroy(stream_), "cudaStreamDestroy()");
@@ -138,6 +142,9 @@ void SimBackend_GPU::PullFromUniversalSimState(
 	solverSyncSendLocalIdxsF_[1].clear();
 	solverSyncRecvLocalIdxsF_[0].clear();
 	solverSyncRecvLocalIdxsF_[1].clear();
+	N_outerF_ = 0;
+	N_outerFluidChunks_ = 0;
+	N_innerFluidChunks_ = 0;
 	useDistributedStepWork_ = false;
 
 	auto& F = src.particlesF;
@@ -681,6 +688,9 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	solverSyncSendLocalIdxsF_[1].clear();
 	solverSyncRecvLocalIdxsF_[0].clear();
 	solverSyncRecvLocalIdxsF_[1].clear();
+	N_outerF_ = 0;
+	N_outerFluidChunks_ = 0;
+	N_innerFluidChunks_ = 0;
 	useDistributedStepWork_ = false;
 
 	// (host sources of the uploads stay valid until the stream finished them)
@@ -1499,6 +1509,10 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncRecvLocalIdxsF_[1]));
 		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncSendPayloadF_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncRecvPayloadF_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_outerFluidParticleLocalIdxs_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_outerFluidChunkIdxs_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_innerFluidChunkIdxs_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_chunkFlagsScratch_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_idRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_particleOffsetsR_ByBody_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_particleLocalIdxsR_ByBody_));
@@ -1798,6 +1812,11 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 	{
 		throw std::runtime_error("GPU distributed steps currently require the 'SingleHalo' halo mode.");
 	}
+	// distributed steps run on the step work configured after the latest particle redistribution
+	if (distributedStep && !useDistributedStepWork_)
+	{
+		throw std::runtime_error("GPU distributed steps require configured step work after particle redistribution.");
+	}
 
 	const SolverConstants solverConstants = BuildSolverConstants(params.particleSizeF, params.restDensity);
 	const uint32_t N_workF = distributedStep ? N_ownedF_ : N_F_;
@@ -1851,23 +1870,35 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			GPU::MemsetZero(d_nbrCountRR_.Data(), N_R_, stream_);
 		}
 
+		// distributed steps compute the outer chunks before each halo exchange and the inner chunks during it
+		// (serial steps pass no chunk list, inner kernels are timed on the device and taken out of the exchange time)
+		const uint32_t* const outerChunkIdxs = distributedStep ? d_outerFluidChunkIdxs_.Data() : nullptr;
+		const uint32_t N_outerChunks = distributedStep ? N_outerFluidChunks_ : 0u;
+		const uint32_t* const innerChunkIdxs = d_innerFluidChunkIdxs_.Data();
+		const uint32_t N_innerChunks = N_innerFluidChunks_;
+
 		// --- [ density computations ] -----------------------------------------------------------------
 
 		benchmarksTracker_.StartBench(Bench::BenchOp::Density_Computation);
-		GPU::Launch_Density(
-			d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
-			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
-			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
-			d_psiB_.Data(), d_psiR_.Data(),
-			d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
-			d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
-			d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
-			d_nbrChunkBaseIdx2FF_.Data(),
-			d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
-			d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
-			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-			N_workF, N_B_, N_R_, stream_,
-			d_densityF_.Data());
+		const auto computeDensity = [&](const uint32_t* const chunkIdxs, const uint32_t N_chunkIdxs)
+		{
+			GPU::Launch_Density(
+				d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
+				d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+				d_psiB_.Data(), d_psiR_.Data(),
+				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+				d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
+				d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
+				d_nbrChunkBaseIdx2FF_.Data(),
+				d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
+				d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
+				d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
+				N_workF, N_B_, N_R_,
+				chunkIdxs, N_chunkIdxs, stream_,
+				d_densityF_.Data());
+		};
+		computeDensity(outerChunkIdxs, N_outerChunks);
 
 		GPU::StreamSync(stream_);
 		benchmarksTracker_.StopBench(Bench::BenchOp::Density_Computation);
@@ -1878,7 +1909,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				{ d_densityF_.Data(), nullptr, nullptr }, 1,
 				Base::DistHaloMode::SingleHalo,
 				Sim::FluidSolverSyncPhase::Density);
-			EndFluidFieldSync();
+			computeDensity(innerChunkIdxs, N_innerChunks);
+			EndFluidFieldSync(Bench::BenchOp::Density_Computation);
 		}
 
 		// --- [ non-pressure accelerations ] -----------------------------------------------------------
@@ -1897,23 +1929,28 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 		}
 
 		benchmarksTracker_.StartBench(Bench::BenchOp::NonPressure_Acceleration);
-		GPU::Launch_NonPressureAcceleration(
-			d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
-			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
-			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
-			d_xVelF_.Data(), d_yVelF_.Data(), d_zVelF_.Data(),
-			d_xVelR_.Data(), d_yVelR_.Data(), d_zVelR_.Data(),
-			d_densityF_.Data(),
-			d_volB_.Data(), d_volR_.Data(),
-			d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
-			d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
-			d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
-			d_nbrChunkBaseIdx2FF_.Data(),
-			d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
-			d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
-			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-			N_workF, N_B_, N_R_, stream_,
-			d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data());
+		const auto computeNonPressureAcceleration = [&](const uint32_t* const chunkIdxs, const uint32_t N_chunkIdxs)
+		{
+			GPU::Launch_NonPressureAcceleration(
+				d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
+				d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+				d_xVelF_.Data(), d_yVelF_.Data(), d_zVelF_.Data(),
+				d_xVelR_.Data(), d_yVelR_.Data(), d_zVelR_.Data(),
+				d_densityF_.Data(),
+				d_volB_.Data(), d_volR_.Data(),
+				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+				d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
+				d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
+				d_nbrChunkBaseIdx2FF_.Data(),
+				d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
+				d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
+				d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
+				N_workF, N_B_, N_R_,
+				chunkIdxs, N_chunkIdxs, stream_,
+				d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data());
+		};
+		computeNonPressureAcceleration(outerChunkIdxs, N_outerChunks);
 
 		GPU::StreamSync(stream_);
 		benchmarksTracker_.StopBench(Bench::BenchOp::NonPressure_Acceleration);
@@ -1924,7 +1961,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				{ d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data() }, 3,
 				Base::DistHaloMode::SingleHalo,
 				Sim::FluidSolverSyncPhase::PredictedVelocity);
-			EndFluidFieldSync();
+			computeNonPressureAcceleration(innerChunkIdxs, N_innerChunks);
+			EndFluidFieldSync(Bench::BenchOp::NonPressure_Acceleration);
 		}
 
 		if (N_RB_ > 0)
@@ -1948,23 +1986,28 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 		// --- [ source-term (density invariance) and diagonal elements ] -------------------------------
 
 		benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
-		GPU::Launch_SourceTermAndDiagonalElementAndPressureJacobiInit(
-			d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
-			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
-			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
-			d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data(),
-			d_xVelR_.Data(), d_yVelR_.Data(), d_zVelR_.Data(),
-			d_densityF_.Data(),
-			d_psiB_.Data(), d_psiR_.Data(),
-			d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
-			d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
-			d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
-			d_nbrChunkBaseIdx2FF_.Data(),
-			d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
-			d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
-			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-			N_workF, N_B_, N_R_, stream_,
-			d_sourceTermF_.Data(), d_diagElemF_.Data(), d_pressureF_.Data());
+		const auto computeSourceAndDiagonal = [&](const uint32_t* const chunkIdxs, const uint32_t N_chunkIdxs)
+		{
+			GPU::Launch_SourceTermAndDiagonalElementAndPressureJacobiInit(
+				d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
+				d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+				d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data(),
+				d_xVelR_.Data(), d_yVelR_.Data(), d_zVelR_.Data(),
+				d_densityF_.Data(),
+				d_psiB_.Data(), d_psiR_.Data(),
+				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+				d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
+				d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
+				d_nbrChunkBaseIdx2FF_.Data(),
+				d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
+				d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
+				d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
+				N_workF, N_B_, N_R_,
+				chunkIdxs, N_chunkIdxs, stream_,
+				d_sourceTermF_.Data(), d_diagElemF_.Data(), d_pressureF_.Data());
+		};
+		computeSourceAndDiagonal(outerChunkIdxs, N_outerChunks);
 
 		GPU::StreamSync(stream_);
 		benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
@@ -1974,7 +2017,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			BeginFluidFieldSync(
 				{ d_pressureF_.Data(), nullptr, nullptr }, 1, params.distHaloMode,
 				Sim::FluidSolverSyncPhase::InitialPressure);
-			EndFluidFieldSync();
+			computeSourceAndDiagonal(innerChunkIdxs, N_innerChunks);
+			EndFluidFieldSync(Bench::BenchOp::Pressure_SourceAndDiagonal);
 		}
 
 		// --- [ relaxed Jacobi solver for pressure ] ---------------------------------------------------
@@ -1994,36 +2038,45 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 		{
 			d_pressureSolveErrorSumsPartials_.Resize(N_errorPartials);
 		}
-		d_pressureSolveErrorSums_.Resize(1);
+		// (outer and inner error sums of distributed steps)
+		d_pressureSolveErrorSums_.Resize(2);
 
 		while (N_globalF > 0) // Jacobi iteration loop
 		{
 			PressureSolveErrorSums errorSums{};
 
 			// compute pressure acceleration from current pressure field
-			GPU::Launch_PressureAcceleration(
-				d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
-				d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
-				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
-				d_pressureF_.Data(),
-				d_psiB_.Data(), d_psiR_.Data(),
-				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
-				d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
-				d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
-				d_nbrChunkBaseIdx2FF_.Data(),
-				d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
-				d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
-				d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-				N_workF, N_B_, N_R_, stream_,
-				d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data());
+			const auto computePressureAcceleration = [&](const uint32_t* const chunkIdxs, const uint32_t N_chunkIdxs)
+			{
+				GPU::Launch_PressureAcceleration(
+					d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
+					d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+					d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+					d_pressureF_.Data(),
+					d_psiB_.Data(), d_psiR_.Data(),
+					d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+					d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
+					d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
+					d_nbrChunkBaseIdx2FF_.Data(),
+					d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
+					d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
+					d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
+					N_workF, N_B_, N_R_,
+					chunkIdxs, N_chunkIdxs, stream_,
+					d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data());
+			};
+			computePressureAcceleration(outerChunkIdxs, N_outerChunks);
 
 			if (distributedStep)
 			{
+				benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 				BeginFluidFieldSync(
 					{ d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data() }, 3,
 					Base::DistHaloMode::SingleHalo,
 					Sim::FluidSolverSyncPhase::PressureAcceleration);
-				EndFluidFieldSync();
+				computePressureAcceleration(innerChunkIdxs, N_innerChunks);
+				EndFluidFieldSync(Bench::BenchOp::Pressure_JacobiSolver);
+				benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
 			}
 
 			N_solverIters_++;
@@ -2035,41 +2088,61 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				 TerminationConditionSatisfied(params));
 
 			// update system vector and pressure
-			GPU::Launch_PressureRelaxedJacobiSolver(
-				d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
-				d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
-				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
-				d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data(),
-				d_sourceTermF_.Data(), d_diagElemF_.Data(),
-				d_psiB_.Data(), d_psiR_.Data(),
-				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
-				d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
-				d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
-				d_nbrChunkBaseIdx2FF_.Data(),
-				d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
-				d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
-				d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-				N_workF, N_B_, N_R_, stream_,
-				d_pressureF_.Data(),
-				d_pressureSolveErrorSumsPartials_.Data(),
-				d_pressureSolveErrorSums_.Data(),
-				computeErrors);
+			const auto updatePressure = [&](
+				const uint32_t* const chunkIdxs,
+				const uint32_t N_chunkIdxs,
+				PressureSolveErrorSums* const d_errorSums)
+			{
+				GPU::Launch_PressureRelaxedJacobiSolver(
+					d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
+					d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+					d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+					d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data(),
+					d_sourceTermF_.Data(), d_diagElemF_.Data(),
+					d_psiB_.Data(), d_psiR_.Data(),
+					d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+					d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
+					d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
+					d_nbrChunkBaseIdx2FF_.Data(),
+					d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
+					d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
+					d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
+					N_workF, N_B_, N_R_,
+					chunkIdxs, N_chunkIdxs, stream_,
+					d_pressureF_.Data(),
+					d_pressureSolveErrorSumsPartials_.Data(),
+					d_errorSums,
+					computeErrors);
+			};
+			updatePressure(outerChunkIdxs, N_outerChunks, d_pressureSolveErrorSums_.Data());
 
 			if (distributedStep)
 			{
+				benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 				BeginFluidFieldSync(
 					{ d_pressureF_.Data(), nullptr, nullptr }, 1, params.distHaloMode,
 					Sim::FluidSolverSyncPhase::Pressure);
-				EndFluidFieldSync();
+				updatePressure(innerChunkIdxs, N_innerChunks, d_pressureSolveErrorSums_.Data() + 1);
+				EndFluidFieldSync(Bench::BenchOp::Pressure_JacobiSolver);
+				benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
 			}
 
 			if (computeErrors)
 			{
 				GPU::Copy_DeviceToHost(&errorSums, d_pressureSolveErrorSums_.Data(), 1, stream_);
+				PressureSolveErrorSums innerErrorSums{};
+				if (distributedStep)
+				{
+					GPU::Copy_DeviceToHost(&innerErrorSums, d_pressureSolveErrorSums_.Data() + 1, 1, stream_);
+				}
 				GPU::StreamSync(stream_);
 
 				if (distributedStep)
 				{
+					errorSums.raw += innerErrorSums.raw;
+					errorSums.pos += innerErrorSums.pos;
+					errorSums.abs += innerErrorSums.abs;
+
 					// make every rank use the same global convergence criterion
 					errorSums = distributedFluidSolverSync_->GlobalizePressureSolveErrorSums(errorSums);
 					const double N_globalF_inv = 1.0 / static_cast<double>(N_globalF);
@@ -2109,7 +2182,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
 			d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
 			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-			N_workF, N_B_, N_R_, stream_,
+			N_workF, N_B_, N_R_, nullptr, 0, stream_,
 			d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data());
 
 		GPU::StreamSync(stream_);
@@ -2313,11 +2386,14 @@ bool SimBackend_GPU::ConfigureDistributedStep(
 			outerIdx, outerLocalIdxsF[outerIdx], outerLocalIdxsF[outerIdx - 1]);
 		return false;
 	}
-	#else
-	(void)outerLocalIdxsF;
 	#endif
 
-	// the outer list only matters once outer and inner work overlap the halo exchange
+	// the outer and inner chunk lists are built from it after the next re-order
+	N_outerF_ = static_cast<uint32_t>(outerLocalIdxsF.size());
+	ReserveParticleFieldWithExtra(d_outerFluidParticleLocalIdxs_, N_outerF_, 0, particleFieldExtraAllocCapacityPct_, stream_);
+	GPU::Copy_HostToDevice(d_outerFluidParticleLocalIdxs_.Data(), outerLocalIdxsF.data(), N_outerF_, stream_);
+	GPU::StreamSync(stream_);
+
 	distributedFluidSolverSync_ = &distributedFluidSolverSync;
 	useDistributedStepWork_ = true;
 	return true;
@@ -2379,6 +2455,9 @@ void SimBackend_GPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs
 	if (!useDistributedStepWork_) { return; }
 
 	// the neighbor search kept the inverted re-order, since the solver sync lists depend on it
+	GPU::Launch_RemapFluidParticleLocalIdxs(
+		d_newFluidLocalIdx_FromOldLocalIdx_.Data(), N_outerF_, stream_,
+		d_outerFluidParticleLocalIdxs_.Data());
 	for (uint32_t haloExtentIdx = 0; haloExtentIdx != solverSyncSendLocalIdxsF_.size(); haloExtentIdx++)
 	{
 		GPU::Launch_RemapFluidParticleLocalIdxs(
@@ -2390,6 +2469,22 @@ void SimBackend_GPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs
 			static_cast<uint32_t>(solverSyncRecvLocalIdxsF_[haloExtentIdx].size()), stream_,
 			d_solverSyncRecvLocalIdxsF_[haloExtentIdx].Data());
 	}
+
+	BuildDistributedSolverChunkIdxs();
+}
+
+void SimBackend_GPU::BuildDistributedSolverChunkIdxs()
+{
+	const uint32_t N_ownedChunks = SellChunkNumTotal(N_ownedF_);
+	ReserveParticleFieldWithExtra(d_chunkFlagsScratch_, N_ownedChunks, 0, particleFieldExtraAllocCapacityPct_, stream_);
+	ReserveParticleFieldWithExtra(d_outerFluidChunkIdxs_, N_ownedChunks, 0, particleFieldExtraAllocCapacityPct_, stream_);
+	ReserveParticleFieldWithExtra(d_innerFluidChunkIdxs_, N_ownedChunks, 0, particleFieldExtraAllocCapacityPct_, stream_);
+
+	GPU::Launch_BuildDistributedSolverChunkIdxs(
+		d_outerFluidParticleLocalIdxs_.Data(), N_outerF_, N_ownedF_, stream_,
+		d_chunkFlagsScratch_.Data(),
+		d_outerFluidChunkIdxs_.Data(), d_innerFluidChunkIdxs_.Data(),
+		N_outerFluidChunks_, N_innerFluidChunks_);
 }
 
 void SimBackend_GPU::BeginFluidFieldSync(
@@ -2424,12 +2519,14 @@ void SimBackend_GPU::BeginFluidFieldSync(
 	solverSyncPendingFieldsF_ = fields;
 	N_solverSyncPendingFields_ = N_fields;
 	solverSyncPendingHaloExtent_ = haloExtent;
+	GPU::Check(cudaEventRecord(solverSyncInnerBegin_, stream_), "cudaEventRecord()");
 	benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
 }
 
-void SimBackend_GPU::EndFluidFieldSync()
+void SimBackend_GPU::EndFluidFieldSync(const Bench::BenchOp innerOp)
 {
-	benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
+	const auto wallBegin = std::chrono::steady_clock::now();
+	GPU::Check(cudaEventRecord(solverSyncInnerEnd_, stream_), "cudaEventRecord()");
 	distributedFluidSolverSync_->EndFluidHaloExchange();
 
 	// every halo slot is owned by exactly one peer, so the writes are disjoint
@@ -2443,7 +2540,15 @@ void SimBackend_GPU::EndFluidFieldSync()
 	GPU::StreamSync(stream_);
 	solverSyncPendingFieldsF_ = {};
 	N_solverSyncPendingFields_ = 0;
-	benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
+
+	// inner kernel time on the device goes to its own operation, the exchange keeps the remaining wall time
+	float innerMs = 0.0f;
+	GPU::Check(cudaEventElapsedTime(&innerMs, solverSyncInnerBegin_, solverSyncInnerEnd_), "cudaEventElapsedTime()");
+	const uint64_t wallNs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now() - wallBegin).count());
+	const uint64_t innerNs = std::min(wallNs, static_cast<uint64_t>(std::max(0.0, static_cast<double>(innerMs) * 1e6)));
+	benchmarksTracker_.AddTimingSample(innerOp, innerNs);
+	benchmarksTracker_.AddTimingSample(Bench::BenchOp::Dist_HaloFieldExchange, wallNs - innerNs);
 }
 
 void SimBackend_GPU::SynchronizeFluidParticleFlagsToHalos(

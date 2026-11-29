@@ -2,6 +2,10 @@
 
 // external
 #include <cuda_runtime.h>
+#include <thrust/copy.h>
+#include <thrust/device_ptr.h>
+#include <thrust/execution_policy.h>
+#include <thrust/iterator/counting_iterator.h>
 
 // internal
 #include "common.cuh"
@@ -169,6 +173,29 @@ namespace GPU
 		if (N_fields > 2u) { field2[localIdx] = recvPayload[payloadIdx + 2]; }
 	}
 
+	__global__
+	void K_MarkFluidParticleChunks(
+		const uint32_t* __restrict__ localIdxs,
+		const uint32_t N_localIdxs,
+		// destinations
+		uint8_t* __restrict__ chunkFlags)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_localIdxs) { return; }
+
+		chunkFlags[localIdxs[i] / N_SELL_WIDTH] = 1u;
+	}
+
+	struct IsMarkedChunk
+	{
+		__host__ __device__ bool operator()(const uint8_t chunkFlag) const { return chunkFlag != 0u; }
+	};
+
+	struct IsUnmarkedChunk
+	{
+		__host__ __device__ bool operator()(const uint8_t chunkFlag) const { return chunkFlag == 0u; }
+	};
+
 	// ------------------------------------------------------------------------------------------------
 	// --- [ kernel launchers ] -----------------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
@@ -314,6 +341,50 @@ namespace GPU
 			recvLocalIdxs, N_recvLocalIdxs, recvPayload, N_fields, field0, field1, field2);
 
 		GPU::CheckLastKernel("K_UnpackFluidSyncPayload()");
+	}
+
+	void Launch_BuildDistributedSolverChunkIdxs(
+		const uint32_t* outerLocalIdxs,
+		const uint32_t N_outerLocalIdxs,
+		const uint32_t N_ownedF,
+		cudaStream_t stream,
+		// scratch
+		uint8_t* chunkFlags,
+		// destinations
+		uint32_t* outerChunkIdxs,
+		uint32_t* innerChunkIdxs,
+		uint32_t& N_outerChunkIdxs,
+		uint32_t& N_innerChunkIdxs)
+	{
+		const uint32_t N_ownedChunks = (N_ownedF + N_SELL_WIDTH - 1) / N_SELL_WIDTH;
+		N_outerChunkIdxs = 0;
+		N_innerChunkIdxs = 0;
+		if (N_ownedChunks == 0) { return; }
+
+		// marking chunks that hold at least one outer particle yields both chunk lists in ascending order
+		GPU::MemsetZero(chunkFlags, N_ownedChunks, stream);
+		if (N_outerLocalIdxs > 0)
+		{
+			const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+			const uint32_t N_GRID_SIZE = (N_outerLocalIdxs + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+			K_MarkFluidParticleChunks<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+				outerLocalIdxs, N_outerLocalIdxs, chunkFlags);
+			GPU::CheckLastKernel("K_MarkFluidParticleChunks()");
+		}
+
+		const thrust::counting_iterator<uint32_t> beginChunkIdx(0u);
+		const thrust::device_ptr<const uint8_t> beginChunkFlags = thrust::device_pointer_cast(
+			static_cast<const uint8_t*>(chunkFlags));
+		const thrust::device_ptr<uint32_t> beginOuter = thrust::device_pointer_cast(outerChunkIdxs);
+		const thrust::device_ptr<uint32_t> beginInner = thrust::device_pointer_cast(innerChunkIdxs);
+		N_outerChunkIdxs = static_cast<uint32_t>(thrust::copy_if(
+			thrust::cuda::par.on(stream),
+			beginChunkIdx, beginChunkIdx + N_ownedChunks, beginChunkFlags,
+			beginOuter, IsMarkedChunk{}) - beginOuter);
+		N_innerChunkIdxs = static_cast<uint32_t>(thrust::copy_if(
+			thrust::cuda::par.on(stream),
+			beginChunkIdx, beginChunkIdx + N_ownedChunks, beginChunkFlags,
+			beginInner, IsUnmarkedChunk{}) - beginInner);
 	}
 
 } // namespace GPU
