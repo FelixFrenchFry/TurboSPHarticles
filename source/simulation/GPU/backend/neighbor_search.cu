@@ -823,10 +823,9 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Count(const SimParams& par
 		be_.d_xPosB_.Data(), be_.d_yPosB_.Data(), be_.d_zPosB_.Data(),
 		be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
 		be_.d_bodyIdR_.Data(),
-		d_uniqueCellIdF_.Data(), d_cellStartIdxF_.Data(),
-		d_uniqueCellIdB_.Data(), d_cellStartIdxB_.Data(),
-		d_uniqueCellIdR_.Data(), d_cellStartIdxR_.Data(), d_sortedParticleIdxR_.Data(),
-		N_nonEmptyCellsF_, N_nonEmptyCellsB_, N_nonEmptyCellsR_,
+		d_uniqueCellIdAny_.Data(), d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data(),
+		d_sortedParticleIdxR_.Data(),
+		N_nonEmptyCellsAny_,
 		be_.N_F_, be_.N_B_, be_.N_R_, be_.stream_,
 		be_.d_nbrCountRF_.Data(), be_.d_nbrCountRB_.Data(), be_.d_nbrCountRR_.Data());
 
@@ -881,10 +880,9 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Fill(const SimParams& para
 		be_.d_xPosB_.Data(), be_.d_yPosB_.Data(), be_.d_zPosB_.Data(),
 		be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
 		be_.d_bodyIdR_.Data(),
-		d_uniqueCellIdF_.Data(), d_cellStartIdxF_.Data(),
-		d_uniqueCellIdB_.Data(), d_cellStartIdxB_.Data(),
-		d_uniqueCellIdR_.Data(), d_cellStartIdxR_.Data(), d_sortedParticleIdxR_.Data(),
-		N_nonEmptyCellsF_, N_nonEmptyCellsB_, N_nonEmptyCellsR_,
+		d_uniqueCellIdAny_.Data(), d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data(),
+		d_sortedParticleIdxR_.Data(),
+		N_nonEmptyCellsAny_,
 		be_.N_F_, be_.N_B_, be_.N_R_, be_.stream_,
 		be_.d_nbrOffsetsRF_.Data(), be_.d_nbrOffsetsRB_.Data(), be_.d_nbrOffsetsRR_.Data(),
 		be_.d_nbrListRF_.Data(), be_.d_nbrListRB_.Data(), be_.d_nbrListRR_.Data());

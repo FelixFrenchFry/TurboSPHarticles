@@ -25,21 +25,21 @@ namespace GPU
 	static constexpr uint32_t NbrListError_InvalidChunkFormat = 1u << 1u;
 	static constexpr uint32_t NbrListError_DeltaRangeOverflow = 1u << 2u;
 
-	// particle index ranges of one merged non-empty cell
+	// half-open particle index range of one occupied cell
+	struct alignas(8) ActiveCellRange
+	{
+		uint32_t begin = 0;
+		uint32_t end = 0;
+	};
+
+	// fluid/boundary particle index ranges of one merged non-empty cell
 	// (a particle class absent from the cell is encoded as begin == end)
 	struct alignas(16) CellRangeByAny
 	{
-		uint32_t beginF, endF;
-		uint32_t beginB, endB;
+		ActiveCellRange fluid = {};
+		ActiveCellRange boundary = {};
 	};
 	static_assert(sizeof(CellRangeByAny) == 16u,
 		"Merged cell ranges must stay one vectorized load wide.");
-
-	// half-open rigid particle index range of one merged non-empty cell, in the rigid cell order
-	// (kept apart from the fluid/boundary ranges, which fill one vectorized load)
-	struct alignas(8) RigidCellRange
-	{
-		uint32_t begin, end;
-	};
 
 } // namespace GPU
