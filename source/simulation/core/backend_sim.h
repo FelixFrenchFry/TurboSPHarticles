@@ -100,9 +100,6 @@ namespace Sim
 			FluidSolverSyncPhase phase) = 0;
 		virtual void EndFluidHaloExchange() = 0;
 
-		// whether the payloads may be device memory, which MPI then reads and writes directly
-		virtual bool AcceptsDevicePayloads() const = 0;
-
 		virtual PressureSolveErrorSums GlobalizePressureSolveErrorSums(
 			const PressureSolveErrorSums& localSums) const = 0;
 		virtual uint64_t GetGlobalFluidParticleCount() const = 0;

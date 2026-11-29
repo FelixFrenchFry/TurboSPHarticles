@@ -83,10 +83,6 @@ namespace Dist
 			Sim::FluidSolverSyncPhase phase) override;
 		void EndFluidHaloExchange() override;
 
-		// set once by the owner, true where MPI accepts CUDA device memory
-		void SetAcceptsDevicePayloads(const bool acceptsDevicePayloads) { acceptsDevicePayloads_ = acceptsDevicePayloads; }
-		bool AcceptsDevicePayloads() const override { return acceptsDevicePayloads_; }
-
 		// sums rank-local solver errors, normalization happens in the solver
 		Sim::PressureSolveErrorSums GlobalizePressureSolveErrorSums(
 			const Sim::PressureSolveErrorSums& localSums) const override;
@@ -145,9 +141,6 @@ namespace Dist
 		// particle count the current plan was built for
 		uint64_t N_globalF_ = 0;
 		Base::DistHaloMode distHaloMode_ = Base::DistHaloMode::SingleHalo;
-
-		// set by the owner before the first exchange
-		bool acceptsDevicePayloads_ = false;
 
 		// neighboring ranks in ascending order, single/double halo plans and reusable MPI requests
 		std::vector<int> peerRanks_;

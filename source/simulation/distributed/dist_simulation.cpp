@@ -426,14 +426,14 @@ void DistSimulationMgr::CreateSimBackend(const Base::BackendType backendType)
 		// one CUDA device per node-local rank, selected before any CUDA allocation
 		if (!SelectNodeLocalCudaDevice(mpiContext_)) { return; }
 
-		// solver sync payloads stay in device memory where MPI accepts it
-		const bool acceptsDevicePayloads = MpiAcceptsCudaDeviceMemory();
-		fluidSolverSyncMgr_.SetAcceptsDevicePayloads(acceptsDevicePayloads);
-		if (mpiContext_.IsRoot())
+		// solver sync payloads are exchanged from device memory
+		if (!MpiAcceptsCudaDeviceMemory())
 		{
-			SPDLOG_INFO("GPU solver sync payloads are exchanged from {} memory{}.",
-				acceptsDevicePayloads ? "device" : "host",
-				acceptsDevicePayloads ? " (CUDA-aware MPI)" : "");
+			SPDLOG_ERROR(
+				"[rank {}/{}] The distributed GPU backend requires CUDA-aware MPI, "
+				"which the used MPI library implementation does not report.",
+				mpiContext_.Rank(), mpiContext_.Size());
+			return;
 		}
 	}
 	#endif

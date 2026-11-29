@@ -13,7 +13,7 @@ namespace Dist
 	bool SelectNodeLocalCudaDevice(const MpiContext& mpiContext);
 
 	// whether MPI point-to-point messages accept CUDA device memory (CUDA-aware MPI)
-	// (only Open MPI reports it, other MPI implementations are treated as host-only)
+	// (only Open MPI reports it, other MPI implementations are treated as not CUDA-aware)
 	bool MpiAcceptsCudaDeviceMemory();
 	#endif
 
