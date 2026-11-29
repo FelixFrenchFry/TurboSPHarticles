@@ -14,8 +14,6 @@
 
 namespace GPU
 {
-	__constant__ uint32_t c_N_F;
-	__constant__ uint32_t c_N_B;
 	__constant__ float c_timeStep;
 	__constant__ float c_sizeB;
 	__constant__ float c_restDensity;
@@ -43,7 +41,7 @@ namespace GPU
 	};
 	__constant__ KernelConstants_CubicSpline c_kernelConstants;
 
-	void ReloadConstants(const Sim::SimParams& params, uint32_t N_F, uint32_t N_B, cudaStream_t stream)
+	void ReloadConstants(const Sim::SimParams& params, cudaStream_t stream)
 	{
 		const Sim::SolverConstants solverConstants = Sim::BuildSolverConstants(params.particleSizeF, params.restDensity);
 		const float sizeInvF = solverConstants.sizeInvF;
@@ -59,8 +57,6 @@ namespace GPU
 			-3.0f * cubicSplineAlpha * sizeInvF * sizeInvF * sizeInvF };
 
 		// store values in constant memory on the GPU
-		GPU::Check(cudaMemcpyToSymbol(c_N_F, &N_F, sizeof(uint32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_N_B, &N_B, sizeof(uint32_t)));
 		GPU::Check(cudaMemcpyToSymbol(c_timeStep, &params.timeStep, sizeof(float)));
 		GPU::Check(cudaMemcpyToSymbol(c_sizeB, &params.particleSizeB, sizeof(float)));
 		GPU::Check(cudaMemcpyToSymbol(c_restDensity, &params.restDensity, sizeof(float)));
@@ -207,11 +203,12 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32FF,
 		const uint32_t* __restrict__ nbrListAbs32FB,
 		const uint32_t* __restrict__ nbrListAbs32FR,
+		const uint32_t N_F,
 		// destinations
 		float* __restrict__ densityF)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= c_N_F) { return; }
+		if (i >= N_F) { return; }
 
 		// particle i data
 		const float xi = xPosF[i];
@@ -328,13 +325,14 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32FF,
 		const uint32_t* __restrict__ nbrListAbs32FB,
 		const uint32_t* __restrict__ nbrListAbs32FR,
+		const uint32_t N_F,
 		// destinations
 		float* __restrict__ xVelPredF,
 		float* __restrict__ yVelPredF,
 		float* __restrict__ zVelPredF)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= c_N_F) { return; }
+		if (i >= N_F) { return; }
 
 		// particle i data
 		const float xi = xPosF[i];
@@ -508,13 +506,14 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32FF,
 		const uint32_t* __restrict__ nbrListAbs32FB,
 		const uint32_t* __restrict__ nbrListAbs32FR,
+		const uint32_t N_F,
 		// destinations
 		float* __restrict__ sourceTermF,
 		float* __restrict__ diagElemF,
 		float* __restrict__ pressureF)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= c_N_F) { return; }
+		if (i >= N_F) { return; }
 
 		// particle i data
 		const float xi = xPosF[i];
@@ -710,13 +709,14 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32FF,
 		const uint32_t* __restrict__ nbrListAbs32FB,
 		const uint32_t* __restrict__ nbrListAbs32FR,
+		const uint32_t N_F,
 		// destinations
 		float* __restrict__ xAccPressF,
 		float* __restrict__ yAccPressF,
 		float* __restrict__ zAccPressF)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= c_N_F) { return; }
+		if (i >= N_F) { return; }
 
 		// particle i data
 		const float xi = xPosF[i];
@@ -861,17 +861,18 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32FF,
 		const uint32_t* __restrict__ nbrListAbs32FB,
 		const uint32_t* __restrict__ nbrListAbs32FR,
+		const uint32_t N_F,
 		// destinations
 		float* __restrict__ pressureF,
 		Sim::PressureSolveErrorSums* __restrict__ partialErrorSums,
 		const bool computeErrors)
 	{
 		uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		const bool active = i < c_N_F;
+		const bool active = i < N_F;
 		if (!active && !computeErrors) { return; }
 
 		// out-of-range threads redo the last particle without writing, to reach the reduction barrier
-		if (!active) { i = c_N_F - 1; }
+		if (!active) { i = N_F - 1; }
 
 		// particle i data
 		const float xi = xPosF[i];
@@ -1082,6 +1083,7 @@ namespace GPU
 		const float* __restrict__ xAccPressF,
 		const float* __restrict__ yAccPressF,
 		const float* __restrict__ zAccPressF,
+		const uint32_t N_F,
 		// destinations
 		float* __restrict__ xPosF,
 		float* __restrict__ yPosF,
@@ -1091,7 +1093,7 @@ namespace GPU
 		float* __restrict__ zVelF)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= c_N_F) { return; }
+		if (i >= N_F) { return; }
 
 		// explicit Euler integration for velocity
 		// (now only refining predicted velocity with pressure acc)
@@ -1154,7 +1156,7 @@ namespace GPU
 			nbrChunkBaseIdx2FF,
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
-			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR, densityF);
+			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR, N_F, densityF);
 		GPU::CheckLastKernel("K_Density()");
 	}
 
@@ -1203,7 +1205,7 @@ namespace GPU
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
-			xVelPredF, yVelPredF, zVelPredF);
+			N_F, xVelPredF, yVelPredF, zVelPredF);
 		GPU::CheckLastKernel("K_NonPressureAcceleration()");
 	}
 
@@ -1254,7 +1256,7 @@ namespace GPU
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
-			sourceTermF, diagElemF, pressureF);
+			N_F, sourceTermF, diagElemF, pressureF);
 		GPU::CheckLastKernel("K_SourceTermAndDiagonalElementAndPressureJacobiInit()");
 	}
 
@@ -1302,7 +1304,7 @@ namespace GPU
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
-			xAccPressF, yAccPressF, zAccPressF);
+			N_F, xAccPressF, yAccPressF, zAccPressF);
 		GPU::CheckLastKernel("K_PressureAcceleration()");
 	}
 
@@ -1353,7 +1355,7 @@ namespace GPU
 			nbrChunkBaseIdx2FF,
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
-			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR, pressureF, partialErrorSums, computeErrors);
+			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR, N_F, pressureF, partialErrorSums, computeErrors);
 		GPU::CheckLastKernel("K_PressureRelaxedJacobiSolver()");
 
 		if (!computeErrors) { return; }
@@ -1378,7 +1380,7 @@ namespace GPU
 
 		K_Integration<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xVelPredF, yVelPredF, zVelPredF, xAccPressF, yAccPressF, zAccPressF,
-			xPosF, yPosF, zPosF, xVelF, yVelF, zVelF);
+			N_F, xPosF, yPosF, zPosF, xVelF, yVelF, zVelF);
 		GPU::CheckLastKernel("K_Integration()");
 	}
 

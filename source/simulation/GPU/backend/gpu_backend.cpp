@@ -1235,7 +1235,7 @@ void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
 		return;
 	}
 
-	GPU::ReloadConstants(params, N_F_, N_B_, stream_);
+	GPU::ReloadConstants(params, stream_);
 	UpdateRigidParticles();
 
 	if (bench)
@@ -1285,7 +1285,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 	for (uint64_t step = 0; step < N_steps; step++)
 	{
-		GPU::ReloadConstants(params, N_F_, N_B_, stream_);
+		GPU::ReloadConstants(params, stream_);
 
 		if (N_RB_ > 0)
 		{

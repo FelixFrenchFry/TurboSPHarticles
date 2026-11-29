@@ -128,13 +128,30 @@ namespace
 	};
 
 	// end bit for radix sorting Morton cell IDs, highest axis bit sits at 3 * bitsPerAxis - 1,
-	// plus one bit that keeps the empty cell ID above every valid one
-	inline int CellIdKeyBits(const CellCoordFrame& frame) noexcept
+	// plus one bit that keeps the empty cell ID above every valid one (and one more for the halo bit)
+	inline int CellIdKeyBits(const CellCoordFrame& frame, const bool useDistributedParticleLayout) noexcept
 	{
 		const uint32_t maxDim = std::max({ frame.N_dimX, frame.N_dimY, frame.N_dimZ });
 		const uint32_t bitsPerAxis = (maxDim <= 1u) ? 1u : std::bit_width(maxDim - 1u);
 
-		return static_cast<int>(3u * bitsPerAxis + 1u); // three interleaved axes plus the empty key bit
+		// three interleaved axes plus the empty key bit
+		return static_cast<int>(3u * bitsPerAxis + 1u + (useDistributedParticleLayout ? 1u : 0u));
+	}
+
+	// bit above the cell ID and its empty key bit, sorting halo particles behind all owned ones
+	// (zero without the distributed particle layout, which leaves the cell IDs untouched)
+	inline uint64_t HaloCellIdBit(const CellCoordFrame& frame, const bool useDistributedParticleLayout)
+	{
+		if (!useDistributedParticleLayout) { return 0u; }
+
+		const int haloBitIdx = CellIdKeyBits(frame, false);
+		if (haloBitIdx >= 64)
+		{
+			throw std::runtime_error(
+				"GPU cell grid is too large for the halo bit of distributed cell IDs.");
+		}
+
+		return 1ull << haloBitIdx;
 	}
 
 	// temp storage for radix sorting N pairs with CUB, queried over the full key width
@@ -582,6 +599,8 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 	const uint32_t N_F = be_.N_F_;
 	const uint32_t N_B = be_.N_B_;
 	const uint32_t N_R = be_.N_R_;
+	const uint32_t N_ownedF = be_.useDistributedParticleLayout_ ? be_.N_ownedF_ : N_F;
+	const uint32_t N_ownedB = be_.useDistributedParticleLayout_ ? be_.N_ownedB_ : N_B;
 
 	if (N_F == 0 && N_B == 0 && N_R == 0)
 	{
@@ -627,12 +646,13 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 		ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.sortAltValues),
 		ScratchPtr<uint8_t>(be_.d_nsSharedScratch_, scratchLayout.sortCubTemp),
 		scratchLayout.cubTempBytes,
-		CellIdKeyBits(cellFrame_) };
+		CellIdKeyBits(cellFrame_, be_.useDistributedParticleLayout_) };
 
 	GPU::NeighborSearch_ReloadConstants(
 		be_.N_F_, be_.N_B_, be_.N_R_, params.kernelRadius, cellSize_, cellQueryReach_,
 		0.0f, 0.0f, 0.0f,
 		cellFrame_, 0u, 0u,
+		HaloCellIdBit(cellFrame_, be_.useDistributedParticleLayout_),
 		be_.stream_);
 
 	// if DataReOrder() already computed and permuted the per-particle cell IDs for this step,
@@ -649,7 +669,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 		{
 			GPU::Launch_FillCellIdAndInitParticleIdx(
 				be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
-				N_F, be_.stream_, d_cellId, d_sortedParticleIdxF_.Data());
+				N_F, N_ownedF, be_.stream_, d_cellId, d_sortedParticleIdxF_.Data());
 
 			// --- [ sort particle indices by cell IDs ] ---------------------------------------------
 
@@ -676,7 +696,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 		uint32_t* const d_permB = d_sortedParticleIdxF_.Data();
 		GPU::Launch_FillCellIdAndInitParticleIdx(
 			be_.d_xPosB_.Data(), be_.d_yPosB_.Data(), be_.d_zPosB_.Data(),
-			N_B, be_.stream_, d_cellId, d_permB);
+			N_B, N_ownedB, be_.stream_, d_cellId, d_permB);
 
 		// DataReOrder() already sorted B particles for this step, only check/sort standalone
 		if (!canReuseCellIds)
@@ -704,7 +724,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 	{
 		GPU::Launch_FillCellIdAndInitParticleIdx(
 			be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
-			N_R, be_.stream_, d_cellId, d_sortedParticleIdxR_.Data());
+			N_R, N_R, be_.stream_, d_cellId, d_sortedParticleIdxR_.Data());
 
 		// d_sortedParticleIdxF_ is free until BuildQueryLookupBounds() overwrites it
 		NeighborSearch_SortScratch rigidSortScratch = sortScratch;
@@ -724,7 +744,8 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 	BuildMergedCompactCellRanges();
 
 	// query phase scratch overlays the build scratch, which is dead from here on
-	N_queryCellSlots_ = QueryCellSlotCount(cellQueryReach_);
+	// (the halo stencil cells get slots of their own behind the owned ones)
+	N_queryCellSlots_ = QueryCellSlotCount(cellQueryReach_) * (be_.useDistributedParticleLayout_ ? 2u : 1u);
 	be_.EnsureNsSharedScratchCapacity(BuildCompactQueryScratchLayout(
 		N_F, N_nonEmptyCellsF_, N_queryCellSlots_).N_totalBytes);
 
@@ -872,6 +893,8 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 {
 	const uint32_t N_F = be_.N_F_;
 	const uint32_t N_B = be_.N_B_;
+	const uint32_t N_ownedF = be_.useDistributedParticleLayout_ ? be_.N_ownedF_ : N_F;
+	const uint32_t N_ownedB = be_.useDistributedParticleLayout_ ? be_.N_ownedB_ : N_B;
 
 	if (N_F == 0 && N_B == 0)
 	{
@@ -902,12 +925,13 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 		ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.sortAltValues),
 		ScratchPtr<uint8_t>(be_.d_nsSharedScratch_, scratchLayout.sortCubTemp),
 		scratchLayout.cubTempBytes,
-		CellIdKeyBits(cellFrame_) };
+		CellIdKeyBits(cellFrame_, be_.useDistributedParticleLayout_) };
 
 	GPU::NeighborSearch_ReloadConstants(
 		be_.N_F_, be_.N_B_, be_.N_R_, params.kernelRadius, cellSize_, cellQueryReach_,
 		0.0f, 0.0f, 0.0f,
 		cellFrame_, 0u, 0u,
+		HaloCellIdBit(cellFrame_, be_.useDistributedParticleLayout_),
 		be_.stream_);
 
 	// re-order B particles sequentially before F re-ordering uses the shared build scratch
@@ -916,7 +940,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 		uint32_t* const d_permB = d_sortedParticleIdxF_.Data();
 		GPU::Launch_FillCellIdAndInitParticleIdx(
 			be_.d_xPosB_.Data(), be_.d_yPosB_.Data(), be_.d_zPosB_.Data(),
-			N_B, be_.stream_, d_cellId, d_permB);
+			N_B, N_ownedB, be_.stream_, d_cellId, d_permB);
 
 		const bool isSortedB = (N_B <= 1u) || thrust::is_sorted(
 			thrust::cuda::par.on(be_.stream_),
@@ -945,7 +969,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 	{
 		GPU::Launch_FillCellIdAndInitParticleIdx(
 			be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
-			N_F, be_.stream_, d_cellId, d_sortedParticleIdxF_.Data());
+			N_F, N_ownedF, be_.stream_, d_cellId, d_sortedParticleIdxF_.Data());
 
 		SortPairsByCellId(
 			d_cellId, d_sortedParticleIdxF_.Data(), sortScratch, N_F, be_.stream_);
@@ -1251,6 +1275,6 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildQueryCellRefCache()
 		be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
 		d_cellStartIdxF_.Data(), d_uniqueCellIdAny_.Data(),
 		d_queryLoAnyByCellF, d_queryHiAnyByCellF,
-		N_nonEmptyCellsF_, N_queryCellSlots_, be_.stream_,
+		N_nonEmptyCellsF_, N_nonEmptyCellsAny_, N_queryCellSlots_, be_.stream_,
 		ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellF));
 }

@@ -19,6 +19,7 @@ namespace GPU
 		float xBoxOrig, float yBoxOrig, float zBoxOrig,
 		const Sim::CellCoordFrame& cellFrame,
 		uint32_t N_cells, uint32_t EMPTY,
+		uint64_t haloCellIdBit,
 		cudaStream_t stream);
 
 	void Launch_MarkCellStarts(
@@ -71,6 +72,7 @@ namespace GPU
 		const uint32_t* queryLoAnyByCellF,
 		const uint32_t* queryHiAnyByCellF,
 		const uint32_t N_nonEmptyCellsF,
+		const uint32_t N_nonEmptyCellsAny,
 		const uint32_t N_queryCellSlots,
 		cudaStream_t stream,
 		// destinations
@@ -79,6 +81,7 @@ namespace GPU
 	void Launch_FillCellIdAndInitParticleIdx(
 		const float* xPos, const float* yPos, const float* zPos,
 		const uint32_t N,
+		const uint32_t N_owned,
 		cudaStream_t stream,
 		// destinations
 		uint64_t* cellId, uint32_t* sortedParticleIdx);

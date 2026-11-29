@@ -180,6 +180,9 @@ namespace Sim
 		uint32_t N_B_ = 0; // number of boundary particles
 		uint32_t N_R_ = 0; // number of rigid particles
 		uint32_t N_RB_ = 0; // number of rigid bodies
+		uint32_t N_ownedF_ = 0;
+		uint32_t N_ownedB_ = 0;
+		bool useDistributedParticleLayout_ = false;
 		uint32_t N_solverIters_ = 0;
 		// average relative density errors of the latest pressure solver iteration that computed them
 		float avgRelDensityErrorF_raw_ = 0.0f;

@@ -20,7 +20,7 @@ namespace GPU
 		return (N_F + N_DEFAULT_BLOCK_SIZE - 1u) / N_DEFAULT_BLOCK_SIZE;
 	}
 
-	void ReloadConstants(const Sim::SimParams& params, uint32_t N_F, uint32_t N_B, cudaStream_t stream);
+	void ReloadConstants(const Sim::SimParams& params, cudaStream_t stream);
 
 	void Launch_Density(
 		const float* xPosF, const float* yPosF, const float* zPosF,
