@@ -27,21 +27,21 @@ namespace
 		EXPECT_EQ(frame.N_dimZ, 1u);
 	}
 
-	// accepts the full 21-bit Morton range independently on each axis
+	// accepts the full 20-bit Morton range independently on each axis
 	TEST(CellCoordFrameTests, AcceptsMaximumAxisExtent)
 	{
 		for (int axis = 0; axis < 3; axis++)
 		{
 			SCOPED_TRACE(axis);
 			std::array<int64_t, 3> cellMax{ 0, 0, 0 };
-			cellMax[axis] = 2'097'151;
+			cellMax[axis] = 1'048'575;
 			Sim::CellCoordFrame frame;
 
 			ASSERT_TRUE(Sim::TryBuildCellCoordFrame(0, 0, 0,
 				cellMax[0], cellMax[1], cellMax[2], frame));
 
 			std::array<uint32_t, 3> expected{ 1, 1, 1 };
-			expected[axis] = 2'097'152;
+			expected[axis] = 1'048'576;
 			EXPECT_EQ(frame.N_dimX, expected[0]);
 			EXPECT_EQ(frame.N_dimY, expected[1]);
 			EXPECT_EQ(frame.N_dimZ, expected[2]);
@@ -79,7 +79,7 @@ namespace
 			CellCoordBounds{ 2'147'483'648ll, 0, 0, 2'147'483'648ll, 0, 0 },
 			CellCoordBounds{ 0, 2'147'483'648ll, 0, 0, 2'147'483'648ll, 0 },
 			CellCoordBounds{ 0, 0, 2'147'483'648ll, 0, 0, 2'147'483'648ll },
-			CellCoordBounds{ 0, 0, 0, 2'097'152, 0, 0 },
-			CellCoordBounds{ 0, 0, 0, 0, 2'097'152, 0 },
-			CellCoordBounds{ 0, 0, 0, 0, 0, 2'097'152 }));
+			CellCoordBounds{ 0, 0, 0, 1'048'576, 0, 0 },
+			CellCoordBounds{ 0, 0, 0, 0, 1'048'576, 0 },
+			CellCoordBounds{ 0, 0, 0, 0, 0, 1'048'576 }));
 }

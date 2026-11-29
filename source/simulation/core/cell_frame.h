@@ -2,6 +2,8 @@
 #pragma once
 
 // external
+#include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <limits>
 
@@ -25,8 +27,27 @@ namespace Sim
 	inline constexpr uint32_t EMPTY_32 = std::numeric_limits<uint32_t>::max();
 	inline constexpr uint64_t EMPTY_64 = std::numeric_limits<uint64_t>::max();
 
-	// the Morton encoder spreads 21 bits per axis into the 64-bit cell ID
-	inline constexpr uint32_t CellCoordFrameMaxAxisCells = (1u << 21);
+	// cell ID layout (zero-based bit indices)
+	// bits 0-59  = Morton cell ID (20 bits per axis)
+	// bit 60     = out-of-frame marker
+	// bit 61     = halo bit
+	// bit 62     = currently unused
+	// bit 63     = currently unused
+	inline constexpr uint32_t N_MORTON_COORD_BITS = 20u;
+	inline constexpr uint32_t N_MORTON_CELL_ID_BITS = 3u * N_MORTON_COORD_BITS;
+	inline constexpr uint32_t N_MAX_CELL_FRAME_AXIS_CELLS = 1u << N_MORTON_COORD_BITS;
+	inline constexpr uint64_t CELL_ID_OUT_OF_FRAME = 1ull << N_MORTON_CELL_ID_BITS;
+	inline constexpr uint64_t CELL_ID_HALO = CELL_ID_OUT_OF_FRAME << 1;
+
+	// number of bits reached by the Morton cell IDs of a frame
+	inline uint32_t MortonCellIdBits(const CellCoordFrame& frame) noexcept
+	{
+		const uint32_t N_dimMax = std::max({ frame.N_dimX, frame.N_dimY, frame.N_dimZ });
+		const uint32_t N_axisBits = (N_dimMax < 2u)
+			? 1u : static_cast<uint32_t>(std::bit_width(N_dimMax - 1u));
+
+		return 3u * N_axisBits;
+	}
 
 	// builds a frame from inclusive global cell-coordinate bounds
 	inline bool TryBuildCellCoordFrame(
@@ -44,7 +65,7 @@ namespace Sim
 				}
 
 				return cellMax - cellMin + 1 <=
-					static_cast<int64_t>(CellCoordFrameMaxAxisCells);
+					static_cast<int64_t>(N_MAX_CELL_FRAME_AXIS_CELLS);
 			};
 
 		if (!isAxisValid(cellMinX, cellMaxX) ||

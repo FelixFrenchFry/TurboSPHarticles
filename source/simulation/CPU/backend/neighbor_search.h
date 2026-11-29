@@ -217,7 +217,7 @@ namespace Sim
 		inline bool IsInsideSimDomain(float x, float y, float z) const noexcept;
 		inline bool IsInsideCellFrame(int cx, int cy, int cz) const noexcept;
 		inline uint64_t MapToCellId_Morton(int cx, int cy, int cz) const noexcept;
-		static inline uint64_t SpreadBitsWithGaps_21to63(uint32_t v) noexcept;
+		static inline uint64_t SpreadBitsWithGaps_20to60(uint32_t v) noexcept;
 	};
 
 } // namespace Sim

@@ -169,6 +169,7 @@ namespace Sim
 		// neighbor search
 		std::unique_ptr<NeighborSearch_CellLinkedList_Compact_GPU> neighborSearch_;
 		friend class NeighborSearch_CellLinkedList_Compact_GPU;
+		friend class NeighborSearchTestAccess;
 
 		// CUDA stream
 		cudaStream_t stream_ = nullptr;

@@ -19,7 +19,7 @@ namespace GPU
 		float xBoxOrig, float yBoxOrig, float zBoxOrig,
 		const Sim::CellCoordFrame& cellFrame,
 		uint32_t N_cells, uint32_t EMPTY,
-		uint64_t haloCellIdBit,
+		uint32_t N_spatialCellIdBits, uint32_t N_cellIdPartitions,
 		cudaStream_t stream);
 
 	void Launch_MarkCellStarts(

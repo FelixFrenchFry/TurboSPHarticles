@@ -2,7 +2,6 @@
 
 // external
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -126,33 +125,6 @@ namespace
 		uint64_t queryCellRefAnyByCellF = 0;
 		uint64_t N_totalBytes = 0;
 	};
-
-	// end bit for radix sorting Morton cell IDs, highest axis bit sits at 3 * bitsPerAxis - 1,
-	// plus one bit that keeps the empty cell ID above every valid one (and one more for the halo bit)
-	inline int CellIdKeyBits(const CellCoordFrame& frame, const bool useDistributedParticleLayout) noexcept
-	{
-		const uint32_t maxDim = std::max({ frame.N_dimX, frame.N_dimY, frame.N_dimZ });
-		const uint32_t bitsPerAxis = (maxDim <= 1u) ? 1u : std::bit_width(maxDim - 1u);
-
-		// three interleaved axes plus the empty key bit
-		return static_cast<int>(3u * bitsPerAxis + 1u + (useDistributedParticleLayout ? 1u : 0u));
-	}
-
-	// bit above the cell ID and its empty key bit, sorting halo particles behind all owned ones
-	// (zero without the distributed particle layout, which leaves the cell IDs untouched)
-	inline uint64_t HaloCellIdBit(const CellCoordFrame& frame, const bool useDistributedParticleLayout)
-	{
-		if (!useDistributedParticleLayout) { return 0u; }
-
-		const int haloBitIdx = CellIdKeyBits(frame, false);
-		if (haloBitIdx >= 64)
-		{
-			throw std::runtime_error(
-				"GPU cell grid is too large for the halo bit of distributed cell IDs.");
-		}
-
-		return 1ull << haloBitIdx;
-	}
 
 	// temp storage for radix sorting N pairs with CUB, queried over the full key width
 	inline uint64_t QueryCubSortTempStorageBytes(const uint32_t N)
@@ -588,7 +560,10 @@ void NeighborSearch_CellLinkedList_Compact_GPU::UpdateCellFrame()
 		nextFrame))
 	{
 		throw std::runtime_error(
-			"GPU compact CLL simulation-domain cell frame exceeds the supported range.");
+			"GPU compact CLL cell frame [" + std::to_string(frameMaxX - frameOrigX + 1) + ", "
+			+ std::to_string(frameMaxY - frameOrigY + 1) + ", " + std::to_string(frameMaxZ - frameOrigZ + 1)
+			+ "] exceeds the supported range (signed 32-bit coordinates and up to "
+			+ std::to_string(N_MAX_CELL_FRAME_AXIS_CELLS) + " cells per axis).");
 	}
 
 	cellFrame_ = nextFrame;
@@ -637,6 +612,11 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 			static_cast<uint32_t>(std::ceil(std::max(0.0f, querySpanCells - 1e-6f))));
 	UpdateCellFrame();
 
+	const uint32_t N_spatialCellIdBits = MortonCellIdBits(cellFrame_);
+	// sort keys carry the out-of-frame flag, plus the halo flag with the distributed layout
+	const uint32_t N_cellIdFlagBits = be_.useDistributedParticleLayout_ ? 2u : 1u;
+	// owned and halo particles of a cell sit in separate cells with the distributed layout
+	const uint32_t N_cellIdPartitions = be_.useDistributedParticleLayout_ ? 2u : 1u;
 	EnsureStorageAllocation();
 	const NeighborSearch_CompactBuildScratchLayout scratchLayout =
 		BuildCompactBuildScratchLayout(N_F, N_B, N_R);
@@ -646,13 +626,13 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 		ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.sortAltValues),
 		ScratchPtr<uint8_t>(be_.d_nsSharedScratch_, scratchLayout.sortCubTemp),
 		scratchLayout.cubTempBytes,
-		CellIdKeyBits(cellFrame_, be_.useDistributedParticleLayout_) };
+		static_cast<int>(N_spatialCellIdBits + N_cellIdFlagBits) };
 
 	GPU::NeighborSearch_ReloadConstants(
 		be_.N_F_, be_.N_B_, be_.N_R_, params.kernelRadius, cellSize_, cellQueryReach_,
 		0.0f, 0.0f, 0.0f,
 		cellFrame_, 0u, 0u,
-		HaloCellIdBit(cellFrame_, be_.useDistributedParticleLayout_),
+		N_spatialCellIdBits, N_cellIdPartitions,
 		be_.stream_);
 
 	// if DataReOrder() already computed and permuted the per-particle cell IDs for this step,
@@ -745,7 +725,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 
 	// query phase scratch overlays the build scratch, which is dead from here on
 	// (the halo stencil cells get slots of their own behind the owned ones)
-	N_queryCellSlots_ = QueryCellSlotCount(cellQueryReach_) * (be_.useDistributedParticleLayout_ ? 2u : 1u);
+	N_queryCellSlots_ = QueryCellSlotCount(cellQueryReach_) * N_cellIdPartitions;
 	be_.EnsureNsSharedScratchCapacity(BuildCompactQueryScratchLayout(
 		N_F, N_nonEmptyCellsF_, N_queryCellSlots_).N_totalBytes);
 
@@ -916,6 +896,11 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 		static_cast<uint32_t>(std::ceil(std::max(0.0f, querySpanCells - 1e-6f))));
 	UpdateCellFrame();
 
+	const uint32_t N_spatialCellIdBits = MortonCellIdBits(cellFrame_);
+	// sort keys carry the out-of-frame flag, plus the halo flag with the distributed layout
+	const uint32_t N_cellIdFlagBits = be_.useDistributedParticleLayout_ ? 2u : 1u;
+	// owned and halo particles of a cell sit in separate cells with the distributed layout
+	const uint32_t N_cellIdPartitions = be_.useDistributedParticleLayout_ ? 2u : 1u;
 	EnsureStorageAllocation();
 	const NeighborSearch_CompactBuildScratchLayout scratchLayout =
 		BuildCompactBuildScratchLayout(N_F, N_B, be_.N_R_);
@@ -925,13 +910,13 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 		ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.sortAltValues),
 		ScratchPtr<uint8_t>(be_.d_nsSharedScratch_, scratchLayout.sortCubTemp),
 		scratchLayout.cubTempBytes,
-		CellIdKeyBits(cellFrame_, be_.useDistributedParticleLayout_) };
+		static_cast<int>(N_spatialCellIdBits + N_cellIdFlagBits) };
 
 	GPU::NeighborSearch_ReloadConstants(
 		be_.N_F_, be_.N_B_, be_.N_R_, params.kernelRadius, cellSize_, cellQueryReach_,
 		0.0f, 0.0f, 0.0f,
 		cellFrame_, 0u, 0u,
-		HaloCellIdBit(cellFrame_, be_.useDistributedParticleLayout_),
+		N_spatialCellIdBits, N_cellIdPartitions,
 		be_.stream_);
 
 	// re-order B particles sequentially before F re-ordering uses the shared build scratch

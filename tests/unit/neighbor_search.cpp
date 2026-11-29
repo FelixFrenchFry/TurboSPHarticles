@@ -10,16 +10,21 @@
 #include <map>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 // internal
 #include "source/simulation/CPU/backend/cpu_backend.h"
+#ifdef TURBOSPHARTICLES_WITH_CUDA
+#include "source/simulation/GPU/backend/gpu_backend.h"
+#include "source/simulation/GPU/gpu_utils.h"
+#endif
 
 
 
 namespace Sim
 {
-	// read-only test access to neighbor lists
+	// test access to neighbor lists and counts
 	// (scene loading and search execution use the public backend API)
 	class NeighborSearchTestAccess
 	{
@@ -28,6 +33,36 @@ namespace Sim
 		{
 			return *backend.neighborList_;
 		}
+
+#ifdef TURBOSPHARTICLES_WITH_CUDA
+		// the GPU backend has no public distributed particle layout yet
+		static void ConfigureDistributedFluidLayout(SimBackend_GPU& backend, const uint32_t N_ownedF)
+		{
+			backend.N_ownedF_ = N_ownedF;
+			backend.useDistributedParticleLayout_ = true;
+		}
+
+		// fluid IDs and FF counts in the current local particle order
+		static std::vector<uint64_t> FluidIds(const SimBackend_GPU& backend)
+		{
+			return CopyToHost(backend.d_idF_, backend.stream_);
+		}
+
+		static std::vector<uint16_t> NeighborCountsFF(const SimBackend_GPU& backend)
+		{
+			return CopyToHost(backend.d_nbrCountFF_, backend.stream_);
+		}
+
+	private:
+		template<typename T>
+		static std::vector<T> CopyToHost(const DeviceBuffer<T>& buffer, const cudaStream_t stream)
+		{
+			std::vector<T> host(buffer.Size());
+			GPU::Copy_DeviceToHost(host.data(), buffer.Data(), host.size(), stream);
+			GPU::StreamSync(stream);
+			return host;
+		}
+#endif
 	};
 }
 
@@ -277,6 +312,99 @@ namespace
 			SearchAndExpect(particles);
 		}
 	}
+
+	// unit cells and 9 cells of padding on each side give the full 20-bit frame at this span
+	// (check the oversized frame first so the extra cell cannot fit in an existing frame's padding)
+	TEST_F(NeighborSearchTests, HandlesCellFramesAroundAxisLimit)
+	{
+		constexpr float maxSpan = 1'048'557.0f;
+		const glm::vec3 origin{ 0.0f };
+		for (int axis = 0; axis < 3; axis++)
+		{
+			SCOPED_TRACE(axis);
+			glm::vec3 outside{ 0.0f };
+			outside[axis] = maxSpan + 1.0f;
+			auto oversized = MakeState(MakeParticles({ origin, outside }));
+			backend_->PullFromUniversalSimState(oversized, params_);
+			EXPECT_THROW(backend_->ExecuteNeighborSearch(params_), std::runtime_error);
+
+			glm::vec3 edge{ 0.0f };
+			edge[axis] = maxSpan;
+			auto neighbor = edge;
+			neighbor[axis] -= 0.5f;
+			LoadAndSearch(MakeParticles({ origin, edge, neighbor }));
+		}
+	}
+
+	// out-of-frame particles sort last in their owned or halo range and have no neighbors
+	TEST_F(NeighborSearchTests, SortsOutOfFrameParticlesLastInEachPartition)
+	{
+		const auto particles = MakeParticles(
+			{ { -64.0f, 0.0f, 0.0f }, { 0.25f, 0.0f, 0.0f },
+				{ 64.0f, 0.0f, 0.0f }, { 0.75f, 0.0f, 0.0f } });
+		auto state = MakeState(particles);
+		backend_->SetSimDomainBounds(glm::vec3{ -2.0f }, glm::vec3{ 2.0f });
+		backend_->PullFromUniversalSimState(state, params_);
+		ASSERT_TRUE(backend_->ConfigureDistributedParticleLayout(2, 0, 0));
+		backend_->ExecuteNeighborSearch(params_);
+
+		const auto ids = backend_->GetFluidParticleView().id;
+		const auto& lists = Sim::NeighborSearchTestAccess::NeighborLists(*backend_);
+		const std::array<uint64_t, 4> expectedIds{
+			particles[0][1].id, particles[0][0].id, particles[0][3].id, particles[0][2].id };
+		constexpr std::array<uint32_t, 4> expectedCounts{ 2, 0, 2, 0 };
+		ASSERT_EQ(ids.size(), expectedIds.size());
+		for (uint32_t i = 0; i < ids.size(); i++)
+		{
+			SCOPED_TRACE(i);
+			EXPECT_EQ(ids[i], expectedIds[i]);
+			EXPECT_EQ(lists.FF(i).N, expectedCounts[i]);
+		}
+	}
+
+#ifdef TURBOSPHARTICLES_WITH_CUDA
+	// tagged GPU sort keys keep out-of-frame particles last in each partition and halo cells reachable
+	// (unit cells give 3 Morton bits per axis for the small frame and the full 20 for the large one)
+	TEST_F(NeighborSearchTests, SortsOutOfFrameParticlesLastInEachPartitionGPU)
+	{
+		int N_devices = 0;
+		const cudaError_t countError = cudaGetDeviceCount(&N_devices);
+		if (countError != cudaSuccess || N_devices == 0)
+		{
+			GTEST_SKIP() << "No CUDA device available";
+		}
+
+		const auto particles = MakeParticles(
+			{ { -64.0f, 0.0f, 0.0f }, { 0.25f, 0.0f, 0.0f },
+				{ -32.0f, 0.0f, 0.0f }, { 0.75f, 0.0f, 0.0f } });
+		const std::array<uint64_t, 4> expectedIds{
+			particles[0][1].id, particles[0][0].id, particles[0][3].id, particles[0][2].id };
+		// the owned and halo in-frame particles only find each other through the halo-tagged cells
+		constexpr std::array<uint32_t, 4> expectedCounts{ 2, 0, 2, 0 };
+
+		Sim::SimBackend_GPU backend(*benchmarks_);
+		for (const float domainMax : { 4.0f, 600'000.0f })
+		{
+			SCOPED_TRACE(domainMax);
+			auto state = MakeState(particles);
+			backend.SetSimDomainBounds(glm::vec3{ 0.0f }, glm::vec3{ domainMax });
+			backend.PullFromUniversalSimState(state, params_);
+			Sim::NeighborSearchTestAccess::ConfigureDistributedFluidLayout(backend, 2);
+			backend.ExecuteNeighborSearch(params_);
+
+			const auto ids = Sim::NeighborSearchTestAccess::FluidIds(backend);
+			const auto countsFF = Sim::NeighborSearchTestAccess::NeighborCountsFF(backend);
+			ASSERT_EQ(ids.size(), expectedIds.size());
+			ASSERT_EQ(countsFF.size(), expectedCounts.size());
+			for (uint32_t i = 0; i < ids.size(); i++)
+			{
+				SCOPED_TRACE(i);
+				EXPECT_EQ(ids[i], expectedIds[i]);
+				EXPECT_EQ(countsFF[i], expectedCounts[i]);
+			}
+		}
+	}
+#endif
 
 	// empty scenes and missing populations remain valid through repeated imports and searches
 	TEST_F(NeighborSearchTests, HandlesEmptyAndSinglePopulationScenes)

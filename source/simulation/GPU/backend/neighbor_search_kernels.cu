@@ -31,8 +31,14 @@ namespace GPU
 	__constant__ uint32_t c_ns_N_dimY;
 	__constant__ uint32_t c_ns_N_dimZ;
 	__constant__ uint32_t c_ns_N_cells;
-	__constant__ uint64_t c_ns_haloCellIdBit;
 	__constant__ uint32_t c_ns_EMPTY;
+
+	struct CellIdKeyFormat
+	{
+		uint32_t N_spatialBits;
+		uint32_t N_partitions;
+	};
+	__constant__ CellIdKeyFormat c_ns_cellIdKeyFormat;
 
 	void NeighborSearch_ReloadConstants(
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
@@ -40,11 +46,12 @@ namespace GPU
 		const float xBoxOrig, const float yBoxOrig, const float zBoxOrig,
 		const Sim::CellCoordFrame& cellFrame,
 		const uint32_t N_cells, const uint32_t EMPTY,
-		const uint64_t haloCellIdBit,
+		const uint32_t N_spatialCellIdBits, const uint32_t N_cellIdPartitions,
 		cudaStream_t stream)
 	{
 		float kernelRadiusSqu = kernelRadius * kernelRadius;
 		float cellSizeInv = (cellSize == 0.0f) ? 0.0f : (1.0f / cellSize);
+		const CellIdKeyFormat cellIdKeyFormat{ N_spatialCellIdBits, N_cellIdPartitions };
 
 		// store values in constant memory on the GPU
 		GPU::Check(cudaMemcpyToSymbol(c_ns_N_F, &N_F, sizeof(uint32_t)));
@@ -65,7 +72,7 @@ namespace GPU
 		GPU::Check(cudaMemcpyToSymbol(c_ns_N_dimY, &cellFrame.N_dimY, sizeof(uint32_t)));
 		GPU::Check(cudaMemcpyToSymbol(c_ns_N_dimZ, &cellFrame.N_dimZ, sizeof(uint32_t)));
 		GPU::Check(cudaMemcpyToSymbol(c_ns_N_cells, &N_cells, sizeof(uint32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_haloCellIdBit, &haloCellIdBit, sizeof(uint64_t)));
+		GPU::Check(cudaMemcpyToSymbol(c_ns_cellIdKeyFormat, &cellIdKeyFormat, sizeof(CellIdKeyFormat)));
 		GPU::Check(cudaMemcpyToSymbol(c_ns_EMPTY, &EMPTY, sizeof(uint32_t)));
 
 		GPU::StreamSync(stream);
@@ -258,9 +265,9 @@ namespace GPU
 namespace GPU
 {
 	__device__ __forceinline__
-	uint64_t SpreadBitsWithGaps_21to63(uint32_t v)
+	uint64_t SpreadBitsWithGaps_20to60(uint32_t v)
 	{
-		uint64_t x = static_cast<uint64_t>(v & 0x1fffffU); // lower 21 bits
+		uint64_t x = static_cast<uint64_t>(v & (Sim::N_MAX_CELL_FRAME_AXIS_CELLS - 1u)); // lower 20 bits
 
 		x = (x | (x << 32)) & 0x1f00000000ffffULL;
 		x = (x | (x << 16)) & 0x1f0000ff0000ffULL;
@@ -275,9 +282,9 @@ namespace GPU
 	uint64_t MapToCellId_Morton(
 		const uint32_t lx, const uint32_t ly, const uint32_t lz)
 	{
-		const uint64_t xx = SpreadBitsWithGaps_21to63(lx); // bits at pos 0,3,6,...
-		const uint64_t yy = SpreadBitsWithGaps_21to63(ly) << 1; // bits at pos 1,4,7,...
-		const uint64_t zz = SpreadBitsWithGaps_21to63(lz) << 2; // bits at pos 2,5,8,...
+		const uint64_t xx = SpreadBitsWithGaps_20to60(lx); // bits at pos 0,3,6,...
+		const uint64_t yy = SpreadBitsWithGaps_20to60(ly) << 1; // bits at pos 1,4,7,...
+		const uint64_t zz = SpreadBitsWithGaps_20to60(lz) << 2; // bits at pos 2,5,8,...
 
 		return xx | yy | zz; // interleaved 3D Morton/Z-order code
 	}
@@ -295,13 +302,22 @@ namespace GPU
 			ly < 0 || static_cast<uint32_t>(ly) >= c_ns_N_dimY ||
 			lz < 0 || static_cast<uint32_t>(lz) >= c_ns_N_dimZ)
 		{
-			return Sim::EMPTY_64;
+			return Sim::CELL_ID_OUT_OF_FRAME;
 		}
 
 		return MapToCellId_Morton(
 			static_cast<uint32_t>(lx),
 			static_cast<uint32_t>(ly),
 			static_cast<uint32_t>(lz));
+	}
+
+	// restore the fixed flag positions when writing the compact cell IDs
+	__device__ __forceinline__
+	uint64_t CellIdFromSortKey(const uint64_t sortKey)
+	{
+		const uint32_t N_spatialBits = c_ns_cellIdKeyFormat.N_spatialBits;
+		const uint64_t spatialMask = (1ull << N_spatialBits) - 1ull;
+		return (sortKey & spatialMask) | ((sortKey >> N_spatialBits) << Sim::N_MORTON_CELL_ID_BITS);
 	}
 
 	__device__
@@ -442,7 +458,7 @@ namespace GPU
 		if (i == 0)
 		{
 			// first element always defines cell 0
-			uniqueCellId[0] = cellIdSorted[0];
+			uniqueCellId[0] = CellIdFromSortKey(cellIdSorted[0]);
 			cellStartIdx[0] = 0;
 		}
 		else
@@ -452,7 +468,7 @@ namespace GPU
 			if (s != ci_prev)
 			{
 				// first element of a new cell cluster
-				uniqueCellId[ci] = cellIdSorted[i];
+				uniqueCellId[ci] = CellIdFromSortKey(cellIdSorted[i]);
 				cellStartIdx[ci] = i;
 			}
 		}
@@ -552,7 +568,7 @@ namespace GPU
 					const uint64_t cid_nbr = MapToCellId(cx_nbr, cy_nbr, cz_nbr);
 
 					// stencil cells outside the frame hold no particles
-					if (cid_nbr == Sim::EMPTY_64) { continue; }
+					if (cid_nbr == Sim::CELL_ID_OUT_OF_FRAME) { continue; }
 
 					litMaxCellId = (cid_nbr < litMaxCellId) ? cid_nbr : litMaxCellId;
 					bigMinCellId = (cid_nbr > bigMinCellId) ? cid_nbr : bigMinCellId;
@@ -651,7 +667,7 @@ namespace GPU
 		}
 
 		// halo particles of the same stencil cells follow in their own cells, marked by the halo bit
-		if (c_ns_haloCellIdBit != 0u)
+		if (c_ns_cellIdKeyFormat.N_partitions > 1u)
 		{
 			for (int rz = -cellQueryReach; rz <= cellQueryReach; rz++)
 			{
@@ -660,10 +676,10 @@ namespace GPU
 					for (int rx = -cellQueryReach; rx <= cellQueryReach; rx++)
 					{
 						const uint64_t cid_nbr = MapToCellId(cx + rx, cy + ry, cz + rz);
-						const uint32_t cAny_nbr = (cid_nbr == Sim::EMPTY_64)
+						const uint32_t cAny_nbr = (cid_nbr == Sim::CELL_ID_OUT_OF_FRAME)
 							? Sim::EMPTY_32
 							: BinarySearchUniqueCellId(
-								uniqueCellIdAny, 0u, N_nonEmptyCellsAny, cid_nbr | c_ns_haloCellIdBit);
+								uniqueCellIdAny, 0u, N_nonEmptyCellsAny, cid_nbr | Sim::CELL_ID_HALO);
 
 						if (s < N_queryCellSlots)
 						{
@@ -705,11 +721,12 @@ namespace GPU
 		const int cy = FloorToInt(y * c_ns_cellSizeInv);
 		const int cz = FloorToInt(z * c_ns_cellSizeInv);
 
-		// halo particles sort behind all owned ones, each part ordered by cell
-		// (empty IDs are cut below the halo bit, so owned particles outside the frame stay in front)
-		const uint64_t cellIdOwned = MapToCellId(cx, cy, cz);
-		cellId[i] = (c_ns_haloCellIdBit == 0u) ? cellIdOwned
-			: (((i >= N_owned) ? c_ns_haloCellIdBit : 0u) | (cellIdOwned & (c_ns_haloCellIdBit - 1u)));
+		// shift the flags down to the bits reached by this frame for radix sorting
+		// (the halo bit keeps every halo particle behind the owned ones)
+		const uint64_t cid = MapToCellId(cx, cy, cz);
+		const uint64_t flags = (cid & Sim::CELL_ID_OUT_OF_FRAME) | ((i >= N_owned) ? Sim::CELL_ID_HALO : 0u);
+		const uint32_t flagShift = Sim::N_MORTON_CELL_ID_BITS - c_ns_cellIdKeyFormat.N_spatialBits;
+		cellId[i] = (cid & (Sim::CELL_ID_OUT_OF_FRAME - 1u)) | (flags >> flagShift);
 		sortedParticleIdx[i] = i;
 	}
 
@@ -854,7 +871,7 @@ namespace GPU
 							const uint64_t cellId = MapToCellId(ox, oy, oz);
 
 							// stencil cells outside the frame hold no particles
-							if (cellId == Sim::EMPTY_64) { continue; }
+							if (cellId == Sim::CELL_ID_OUT_OF_FRAME) { continue; }
 
 							// rigid neighbor cell
 							const int cellR = BinarySearchUniqueCellId(
@@ -1044,7 +1061,7 @@ namespace GPU
 						const uint64_t cellId = MapToCellId(ox, oy, oz);
 
 						// stencil cells outside the frame hold no particles
-						if (cellId == Sim::EMPTY_64) { continue; }
+						if (cellId == Sim::CELL_ID_OUT_OF_FRAME) { continue; }
 
 						// rigid neighbor cell
 						const int cellR = BinarySearchUniqueCellId(
@@ -1132,12 +1149,12 @@ namespace GPU
 					const uint64_t cellId = MapToCellId(ox, oy, oz);
 
 					// stencil cells outside the frame hold no particles
-					if (cellId == Sim::EMPTY_64) { continue; }
+					if (cellId == Sim::CELL_ID_OUT_OF_FRAME) { continue; }
 
 					// owned and halo particles of a cell sit in separate cells, the halo ones marked by the halo bit
-					for (uint32_t part = 0; part < ((c_ns_haloCellIdBit != 0u) ? 2u : 1u); part++)
+					for (uint32_t part = 0; part < c_ns_cellIdKeyFormat.N_partitions; part++)
 					{
-						const uint64_t cellIdPart = (part == 0u) ? cellId : (cellId | c_ns_haloCellIdBit);
+						const uint64_t cellIdPart = (part == 0u) ? cellId : (cellId | Sim::CELL_ID_HALO);
 
 						// RF count neighbors
 						const int cellF = BinarySearchUniqueCellId(
@@ -1262,12 +1279,12 @@ namespace GPU
 					const uint64_t cellId = MapToCellId(ox, oy, oz);
 
 					// stencil cells outside the frame hold no particles
-					if (cellId == Sim::EMPTY_64) { continue; }
+					if (cellId == Sim::CELL_ID_OUT_OF_FRAME) { continue; }
 
 					// owned and halo particles of a cell sit in separate cells, the halo ones marked by the halo bit
-					for (uint32_t part = 0; part < ((c_ns_haloCellIdBit != 0u) ? 2u : 1u); part++)
+					for (uint32_t part = 0; part < c_ns_cellIdKeyFormat.N_partitions; part++)
 					{
-						const uint64_t cellIdPart = (part == 0u) ? cellId : (cellId | c_ns_haloCellIdBit);
+						const uint64_t cellIdPart = (part == 0u) ? cellId : (cellId | Sim::CELL_ID_HALO);
 
 						// RF fill neighbor list
 						const int cellF = BinarySearchUniqueCellId(

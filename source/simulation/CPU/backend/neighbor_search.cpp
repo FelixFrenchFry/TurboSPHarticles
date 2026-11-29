@@ -11,6 +11,7 @@
 #include <limits>
 #include <span>
 #include <spdlog/spdlog.h>
+#include <stdexcept>
 #include <string>
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_reduce.h>
@@ -399,17 +400,10 @@ namespace
 	using RadixDigitCounts = std::array<uint32_t, N_RADIX_SORT_BINS>;
 
 	// number of significant bits in the Morton cell IDs of a cell frame,
-	// plus one bit that keeps the empty cell ID above every valid one
-	uint32_t CellIdKeyBits(
-		const uint32_t N_dimX,
-		const uint32_t N_dimY,
-		const uint32_t N_dimZ)
+	// plus one bit that keeps the out-of-frame cell ID above every in-frame one
+	uint32_t CellIdKeyBits(const CellCoordFrame& frame) noexcept
 	{
-		const uint32_t N_dimMax = std::max(N_dimX, std::max(N_dimY, N_dimZ));
-		const uint32_t N_axisBits = (N_dimMax < 2)
-			? 1u : static_cast<uint32_t>(std::bit_width(N_dimMax - 1u));
-
-		return 3u * N_axisBits + 1u; // three interleaved axes plus the empty key bit
+		return MortonCellIdBits(frame) + 1u;
 	}
 
 	// sorts the particle permutation by cell ID using a stable LSD radix sort
@@ -434,8 +428,8 @@ namespace
 
 		const uint64_t N_chunks = (N + N_RADIX_SORT_CHUNK - 1) / N_RADIX_SORT_CHUNK;
 
-		// empty cell IDs sort behind every valid one without sorting all 64 bits
-		const uint64_t emptyKey = 1ull << (N_keyBits - 1u);
+		// out-of-frame cell IDs sort behind every in-frame one without sorting all 64 bits
+		const uint64_t outOfFrameKey = 1ull << (N_keyBits - 1u);
 
 		std::span<uint64_t> srcCellId = cellId;
 		std::span<uint32_t> srcOrder = particleOrder;
@@ -461,7 +455,7 @@ namespace
 
 						for (uint64_t i = beginIdx; i != endIdx; i++)
 						{
-							const uint64_t key = std::min(srcCellId[i], emptyKey);
+							const uint64_t key = std::min(srcCellId[i], outOfFrameKey);
 							counts[(key >> shift) & (N_RADIX_SORT_BINS - 1)]++;
 						}
 					}
@@ -526,7 +520,7 @@ namespace
 						for (uint64_t i = beginIdx; i != endIdx; i++)
 						{
 							const uint64_t cellIdValue = srcCellId[i];
-							const uint64_t key = std::min(cellIdValue, emptyKey);
+							const uint64_t key = std::min(cellIdValue, outOfFrameKey);
 							const uint32_t digit = static_cast<uint32_t>(
 								(key >> shift) & (N_RADIX_SORT_BINS - 1));
 							uint32_t& offsetInDigit = offsets[digit];
@@ -712,7 +706,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 						// particles outside the frame left the domain and stay out of the grid
 						cellIdF_[i] = IsInsideCellFrame(cx, cy, cz)
 							? MapToCellId_Morton(cx, cy, cz)
-							: EMPTY_64;
+							: CELL_ID_OUT_OF_FRAME;
 					}
 				},
 				tbb::auto_partitioner{}
@@ -733,7 +727,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 
 						cellIdB_[i] = IsInsideCellFrame(cx, cy, cz)
 							? MapToCellId_Morton(cx, cy, cz)
-							: EMPTY_64;
+							: CELL_ID_OUT_OF_FRAME;
 					}
 				},
 				tbb::auto_partitioner{}
@@ -760,7 +754,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 
 					cellIdR_[i] = IsInsideCellFrame(cx, cy, cz)
 						? MapToCellId_Morton(cx, cy, cz)
-						: EMPTY_64;
+						: CELL_ID_OUT_OF_FRAME;
 
 					particleOrderR_[i] = i;
 				}
@@ -770,7 +764,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 		SortParticleOrderByCellId(
 			cellIdR_, particleOrderR_, compactCellBuildScratch_.cellIds,
 			compactCellBuildScratch_.particleOrder, compactCellBuildScratch_.chunkData,
-			CellIdKeyBits(cellFrame_.N_dimX, cellFrame_.N_dimY, cellFrame_.N_dimZ));
+			CellIdKeyBits(cellFrame_));
 	}
 
 	// --- [ build compact cell list and fill in cell start indices ] ---------------------------------
@@ -800,9 +794,9 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 
 	// the frame's far corner has the largest in-frame cell ID
 	const uint64_t maxCellId =
-		SpreadBitsWithGaps_21to63(std::max(cellFrame_.N_dimX, 1u) - 1u)
-		| (SpreadBitsWithGaps_21to63(std::max(cellFrame_.N_dimY, 1u) - 1u) << 1)
-		| (SpreadBitsWithGaps_21to63(std::max(cellFrame_.N_dimZ, 1u) - 1u) << 2);
+		SpreadBitsWithGaps_20to60(std::max(cellFrame_.N_dimX, 1u) - 1u)
+		| (SpreadBitsWithGaps_20to60(std::max(cellFrame_.N_dimY, 1u) - 1u) << 1)
+		| (SpreadBitsWithGaps_20to60(std::max(cellFrame_.N_dimZ, 1u) - 1u) << 2);
 	const uint32_t N_cellIdBits = static_cast<uint32_t>(std::bit_width(maxCellId));
 	cellPrefixShift_ = N_cellIdBits > N_CELL_PREFIX_BITS ? N_cellIdBits - N_CELL_PREFIX_BITS : 0u;
 	N_cellPrefixBuckets_ = 1u << (N_cellIdBits - cellPrefixShift_);
@@ -891,15 +885,15 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
 	// nearby cells share range results through the current-query cache
 	for (int oz = czLo; oz <= czHi; oz++)
 	{
-		const uint64_t zCode = SpreadBitsWithGaps_21to63(
+		const uint64_t zCode = SpreadBitsWithGaps_20to60(
 			static_cast<uint32_t>(oz - frameOrigZ)) << 2;
 		for (int oy = cyLo; oy <= cyHi; oy++)
 		{
-			const uint64_t yzCode = zCode | (SpreadBitsWithGaps_21to63(
+			const uint64_t yzCode = zCode | (SpreadBitsWithGaps_20to60(
 				static_cast<uint32_t>(oy - frameOrigY)) << 1);
 			for (int ox = cxLo; ox <= cxHi; ox++)
 			{
-				const uint64_t cellId = yzCode | SpreadBitsWithGaps_21to63(
+				const uint64_t cellId = yzCode | SpreadBitsWithGaps_20to60(
 					static_cast<uint32_t>(ox - frameOrigX));
 
 				const CellRangeCache::Entry& cachedRanges = ResolveCellQueryRanges(
@@ -973,7 +967,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherChunkQueryRanges(
 		const uint64_t cellId = cellIdF_[i];
 
 		// particles that left the domain query no cells, the frame cannot address them
-		if (cellId == EMPTY_64) [[unlikely]] { continue; }
+		if (cellId == CELL_ID_OUT_OF_FRAME) [[unlikely]] { continue; }
 		if (cellId == previousCellId) { continue; }
 		previousCellId = cellId;
 
@@ -1659,8 +1653,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 	if (cellSizeChanged || cellQueryReachChanged) { cellFrameValid_ = false; }
 	UpdateCellFrame();
 
-	const uint32_t N_keyBits = CellIdKeyBits(
-		cellFrame_.N_dimX, cellFrame_.N_dimY, cellFrame_.N_dimZ);
+	const uint32_t N_keyBits = CellIdKeyBits(cellFrame_);
 
 	// build the exact compact-CLL cell IDs and particle permutation for fluid particles
 	cellIdF_.resize(N_F); // TODO: use own resize helpers?
@@ -1678,7 +1671,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 
 					cellIdF_[i] = IsInsideCellFrame(cx, cy, cz)
 						? MapToCellId_Morton(cx, cy, cz)
-						: EMPTY_64;
+						: CELL_ID_OUT_OF_FRAME;
 
 					particleOrderF_[i] = i;
 				}
@@ -1768,7 +1761,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 
 					cellIdB_[i] = IsInsideCellFrame(cx, cy, cz)
 						? MapToCellId_Morton(cx, cy, cz)
-						: EMPTY_64;
+						: CELL_ID_OUT_OF_FRAME;
 
 					particleOrderB_[i] = i;
 				}
@@ -1995,10 +1988,10 @@ void NeighborSearch_CellLinkedList_Compact_CPU::UpdateCellFrame()
 		frameMaxX, frameMaxY, frameMaxZ,
 		nextFrame))
 	{
-		SPDLOG_ERROR("Compact CLL cell frame exceeds the supported range [{}, {}, {}].",
-			N_dimX, N_dimY, N_dimZ);
-		assert(false);
-		return;
+		throw std::runtime_error(
+			"CPU compact CLL cell frame [" + std::to_string(N_dimX) + ", " + std::to_string(N_dimY)
+			+ ", " + std::to_string(N_dimZ) + "] exceeds the supported range (signed 32-bit coordinates and up to "
+			+ std::to_string(N_MAX_CELL_FRAME_AXIS_CELLS) + " cells per axis).");
 	}
 
 	cellFrame_ = nextFrame;
@@ -2043,22 +2036,22 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapToCellId_Morton(
 	const uint32_t ux = static_cast<uint32_t>(lx);
 	const uint32_t uy = static_cast<uint32_t>(ly);
 	const uint32_t uz = static_cast<uint32_t>(lz);
-	assert(ux < (1u << 21));
-	assert(uy < (1u << 21));
-	assert(uz < (1u << 21));
+	assert(ux < N_MAX_CELL_FRAME_AXIS_CELLS);
+	assert(uy < N_MAX_CELL_FRAME_AXIS_CELLS);
+	assert(uz < N_MAX_CELL_FRAME_AXIS_CELLS);
 
-	const uint64_t xx = SpreadBitsWithGaps_21to63(ux); // bits at pos 0,3,6,...
-	const uint64_t yy = SpreadBitsWithGaps_21to63(uy) << 1; // bits at pos 1,4,7,...
-	const uint64_t zz = SpreadBitsWithGaps_21to63(uz) << 2; // bits at pos 2,5,8,...
+	const uint64_t xx = SpreadBitsWithGaps_20to60(ux); // bits at pos 0,3,6,...
+	const uint64_t yy = SpreadBitsWithGaps_20to60(uy) << 1; // bits at pos 1,4,7,...
+	const uint64_t zz = SpreadBitsWithGaps_20to60(uz) << 2; // bits at pos 2,5,8,...
 
 	return xx | yy | zz; // interleaving for 3D Morton code
 }
 
-inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::SpreadBitsWithGaps_21to63(uint32_t v) noexcept
+inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::SpreadBitsWithGaps_20to60(uint32_t v) noexcept
 {
-	uint64_t x = static_cast<uint64_t>(v & 0x1fffffU); // lower 21 bits
+	uint64_t x = static_cast<uint64_t>(v & (N_MAX_CELL_FRAME_AXIS_CELLS - 1u));
 
-	// spread out lower 21 bits of v into lower 63 bits and fill gaps with zeros
+	// spread out lower 20 bits of v into lower 60 bits and fill gaps with zeros
 	// -> 000x00x00x00x00x...
 	x = (x | (x << 32)) & 0x1f00000000ffffULL;
 	x = (x | (x << 16)) & 0x1f0000ff0000ffULL;
@@ -2076,7 +2069,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::BuildCellPrefixStartIdx(
 	CellPrefixStartIdx& cellPrefixStartIdx) noexcept
 {
 	// cell k starts every bucket after the prefix of cell k - 1 up to its own prefix
-	// (the trailing out-of-frame cell (EMPTY_64) lies past the last built bucket, unreachable buckets stay unbuilt)
+	// (the trailing out-of-frame cell lies past the last built bucket, unreachable buckets stay unbuilt)
 	const uint64_t N_cells = uniqueCellIds.size();
 	const auto CellPrefix = [&](const uint64_t k) noexcept
 	{
