@@ -1817,25 +1817,39 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_StateUpdate);
 		}
 
-		// --- [ particle data re-ordering ] -----------------------------------------------------------
+		if (N_F_ > 0 || N_B_ > 0)
+		{
+			// --- [ particle data re-ordering ] -------------------------------------------------------
 
-		benchmarksTracker_.StartBench(Bench::BenchOp::ParticleData_Reordering);
-		neighborSearch_->DataReOrder_SolverStep(params);
-		// update the synchronization plan for the reordered storage
-		ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs();
-		benchmarksTracker_.StopBench(Bench::BenchOp::ParticleData_Reordering);
+			benchmarksTracker_.StartBench(Bench::BenchOp::ParticleData_Reordering);
+			neighborSearch_->DataReOrder_SolverStep(params);
+			// update the synchronization plan for the reordered storage
+			ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs();
+			benchmarksTracker_.StopBench(Bench::BenchOp::ParticleData_Reordering);
 
-		// --- [ neighbor search ] ----------------------------------------------------------------------
+			// --- [ neighbor search ] ------------------------------------------------------------------
 
-		benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Construction);
-		neighborSearch_->Construct(params);
-		benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Construction);
+			benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Construction);
+			neighborSearch_->Construct(params);
+			benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Construction);
 
-		benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Query);
-		neighborSearch_->Query_Count(params);
-		FinalizeNeighborLists_Count();
-		neighborSearch_->Query_Fill(params);
-		benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
+			benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Query);
+			neighborSearch_->Query_Count(params);
+			FinalizeNeighborLists_Count();
+			neighborSearch_->Query_Fill(params);
+			benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
+		}
+		else
+		{
+			// distributed rank without fluid and boundary particles, its rigid particles have no neighbors
+			N_totalFF_ = N_totalFB_ = N_totalFR_ = N_totalRF_ = N_totalRB_ = N_totalRR_ = 0;
+			N_packedFF_ = N_packedFB_ = N_packedFR_ = 0;
+			N_delta16FF_ = N_delta16FB_ = N_delta16FR_ = 0;
+			N_abs32FF_ = N_abs32FB_ = N_abs32FR_ = 0;
+			GPU::MemsetZero(d_nbrCountRF_.Data(), N_R_, stream_);
+			GPU::MemsetZero(d_nbrCountRB_.Data(), N_R_, stream_);
+			GPU::MemsetZero(d_nbrCountRR_.Data(), N_R_, stream_);
+		}
 
 		// --- [ density computations ] -----------------------------------------------------------------
 
