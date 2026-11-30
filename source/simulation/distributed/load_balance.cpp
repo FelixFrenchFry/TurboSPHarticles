@@ -178,15 +178,13 @@ bool LoadBalanceMgr::Configure(
 	return true;
 }
 
-bool LoadBalanceMgr::EvaluateLoadAndRebalance(
+bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	const RankLoadSample& localSample,
-	const DomainDecompRepartitionParticleInput& localParticleInput,
-	IDomainDecomp& domainDecomp,
 	const MpiContext& mpiContext,
-	bool& repartitioned,
+	bool& shouldRebalance,
 	std::string* failMsg)
 {
-	repartitioned = false;
+	shouldRebalance = false;
 	if (failMsg) { failMsg->clear(); }
 	if (!Enabled()) { return true; }
 
@@ -244,21 +242,21 @@ bool LoadBalanceMgr::EvaluateLoadAndRebalance(
 	};
 
 	// evaluate the trigger on root and broadcast its decision
-	int shouldRebalance = 0;
+	int rootDecision = 0;
 	if (mpiContext.IsRoot())
 	{
 		try
 		{
-			shouldRebalance = rebalanceTrigger_->ShouldRebalance(snapshot) ? 1 : 0;
+			rootDecision = rebalanceTrigger_->ShouldRebalance(snapshot) ? 1 : 0;
 		}
 		catch (const std::exception& ex)
 		{
 			if (failMsg) { *failMsg = ex.what(); }
-			shouldRebalance = -1;
+			rootDecision = -1;
 		}
 	}
-	mpiContext.BroadcastInt(shouldRebalance, mpiContext.RootRank());
-	if (shouldRebalance < 0)
+	mpiContext.BroadcastInt(rootDecision, mpiContext.RootRank());
+	if (rootDecision < 0)
 	{
 		if (failMsg && failMsg->empty())
 		{
@@ -266,7 +264,19 @@ bool LoadBalanceMgr::EvaluateLoadAndRebalance(
 		}
 		return false;
 	}
-	if (shouldRebalance == 0) { return true; }
+	shouldRebalance = rootDecision == 1;
+	return true;
+}
+
+bool LoadBalanceMgr::Rebalance(
+	const DomainDecompRepartitionParticleInput& localParticleInput,
+	IDomainDecomp& domainDecomp,
+	const MpiContext& mpiContext,
+	std::string* failMsg)
+{
+	if (failMsg) { failMsg->clear(); }
+	bool localOk = true;
+	const std::vector<double>& loadByRank = loadByRank_;
 
 	// build and combine the strategy-defined spatial particle profile
 	DomainDecompRepartitionProfile& profile = repartitionProfile_;
@@ -302,9 +312,7 @@ bool LoadBalanceMgr::EvaluateLoadAndRebalance(
 	}
 
 	// reduce the domain repartition result across ranks
-	const bool repartitionOk = mpiContext.AllTrue(localOk);
-	repartitioned = repartitionOk;
-	return repartitionOk;
+	return mpiContext.AllTrue(localOk);
 }
 
 Mem::MemUsage LoadBalanceMgr::GetScratchMemoryUsage() const

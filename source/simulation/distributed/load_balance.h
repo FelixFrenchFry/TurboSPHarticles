@@ -142,14 +142,18 @@ namespace Dist
 			const Sim::SimParams& params,
 			std::string* failMsg = nullptr);
 
-		// [ rank-reduced ] evaluates the local metric and broadcasts the trigger decision
-		// then builds a global particle profile and repartitions the domain when requested
-		bool EvaluateLoadAndRebalance(
+		// [ rank-reduced ] evaluates the local metric, gathers the rank loads, and broadcasts the trigger decision
+		bool EvaluateRebalanceTrigger(
 			const RankLoadSample& localSample,
+			const MpiContext& mpiContext,
+			bool& shouldRebalance,
+			std::string* failMsg = nullptr);
+
+		// [ rank-reduced ] builds a global particle profile and repartitions the domain with the latest gathered rank loads
+		bool Rebalance(
 			const DomainDecompRepartitionParticleInput& localParticleInput,
 			IDomainDecomp& domainDecomp,
 			const MpiContext& mpiContext,
-			bool& repartitioned,
 			std::string* failMsg = nullptr);
 
 		bool Enabled() const { return loadMetric_ != nullptr; }

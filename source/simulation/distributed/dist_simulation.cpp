@@ -1971,49 +1971,57 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 		.rankBackendStepTimeNs =
 			benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_RankBackendStep)
 	};
-	const Sync::FluidConstView particlesF =
-		distParticleBackend_->GetFluidParticleView();
-	const Sync::BoundaryConstView particlesB =
-		distParticleBackend_->GetBoundaryParticleView();
-	const Sync::ParticlePositionConstView particlesR =
-		distParticleBackend_->GetRigidParticleWorldPositionView();
-
-	const DomainDecompRepartitionParticleInput localParticleInput
-	{
-		.weightModel = simParams_.loadBalanceWeightModel,
-		.rank = mpiContext_.Rank(),
-		.fluid =
-		{
-			.x = particlesF.xPos.first(particleStateF_.N_owned),
-			.y = particlesF.yPos.first(particleStateF_.N_owned),
-			.z = particlesF.zPos.first(particleStateF_.N_owned)
-		},
-		.boundary =
-		{
-			.x = particlesB.xPos.first(particleStateB_.N_owned),
-			.y = particlesB.yPos.first(particleStateB_.N_owned),
-			.z = particlesB.zPos.first(particleStateB_.N_owned)
-		},
-		.rigid =
-		{
-			.x = particlesR.xPos.first(particleStateR_.N_owned),
-			.y = particlesR.yPos.first(particleStateR_.N_owned),
-			.z = particlesR.zPos.first(particleStateR_.N_owned)
-		}
-	};
-
 	std::string failMsg{};
-	bool repartitioned = false;
-	const bool ok = loadBalanceMgr_.EvaluateLoadAndRebalance(
+	bool shouldRebalance = false;
+	bool ok = loadBalanceMgr_.EvaluateRebalanceTrigger(
 		localSample,
-		localParticleInput,
-		*domainDecomp_,
 		mpiContext_,
-		repartitioned,
+		shouldRebalance,
 		&failMsg);
-	if (ok && repartitioned)
+
+	// particle positions are only pulled from the backend when the domain gets repartitioned
+	if (ok && shouldRebalance)
 	{
-		boundaryRedistributionRequired_ = true;
+		const Sync::FluidConstView particlesF =
+			distParticleBackend_->GetFluidParticleView();
+		const Sync::BoundaryConstView particlesB =
+			distParticleBackend_->GetBoundaryParticleView();
+		const Sync::ParticlePositionConstView particlesR =
+			distParticleBackend_->GetRigidParticleWorldPositionView();
+
+		const DomainDecompRepartitionParticleInput localParticleInput
+		{
+			.weightModel = simParams_.loadBalanceWeightModel,
+			.rank = mpiContext_.Rank(),
+			.fluid =
+			{
+				.x = particlesF.xPos.first(particleStateF_.N_owned),
+				.y = particlesF.yPos.first(particleStateF_.N_owned),
+				.z = particlesF.zPos.first(particleStateF_.N_owned)
+			},
+			.boundary =
+			{
+				.x = particlesB.xPos.first(particleStateB_.N_owned),
+				.y = particlesB.yPos.first(particleStateB_.N_owned),
+				.z = particlesB.zPos.first(particleStateB_.N_owned)
+			},
+			.rigid =
+			{
+				.x = particlesR.xPos.first(particleStateR_.N_owned),
+				.y = particlesR.yPos.first(particleStateR_.N_owned),
+				.z = particlesR.zPos.first(particleStateR_.N_owned)
+			}
+		};
+
+		ok = loadBalanceMgr_.Rebalance(
+			localParticleInput,
+			*domainDecomp_,
+			mpiContext_,
+			&failMsg);
+		if (ok)
+		{
+			boundaryRedistributionRequired_ = true;
+		}
 	}
 	if (!ok)
 	{
