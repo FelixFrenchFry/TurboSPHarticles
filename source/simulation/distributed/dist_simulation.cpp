@@ -1175,7 +1175,6 @@ void DistSimulationMgr::BuildGlobalSimState(Sync::UniversalSimState& globalSimSt
 void DistSimulationMgr::BuildRankLocalSimState(Sync::UniversalSimState&& globalSimState)
 {
 	// reset rank-local work buffers
-	outerLocalIdxsF_.clear();
 	rigidBodyForceTorque_ = {};
 
 	// keep owned particles first, then append halo particles
@@ -1454,17 +1453,6 @@ bool DistSimulationMgr::RunRankLocalBackendStartupCheck()
 		// first backend smoke test on compact [ owned ][ halo ] layout
 		simBackend_->ExecuteNeighborSearch(simParams_);
 
-		// classify the re-ordered owned particles for the startup synchronization plan
-		ClassifyOwnedFluidParticlesIntoInnerOuter(
-			particleStateF_, distParticleBackend_->GetFluidParticleView(), *domainDecomp_,
-			mpiContext_.Rank(), simParams_.distHaloRadius, &outerLocalIdxsF_);
-		ClassifyOwnedBoundaryParticlesIntoInnerOuter(
-			particleStateB_, distParticleBackend_->GetBoundaryParticleView(), *domainDecomp_,
-			mpiContext_.Rank(), simParams_.distHaloRadius);
-		ClassifyOwnedRigidParticlesIntoInnerOuter(
-			particleStateR_, distParticleBackend_->GetRigidParticleView(), localSimState_.rigidBodies,
-			*domainDecomp_, mpiContext_.Rank(), simParams_.distHaloRadius);
-
 		localSimState_.rigidBodies.ensureRigidBodyIdsPresent();
 		localSimState_.step = simStep_;
 		localSimState_.time = simTime_;
@@ -1489,9 +1477,8 @@ bool DistSimulationMgr::RebuildFluidSolverSyncPlan()
 	try
 	{
 		if (!fluidSolverSyncMgr_.Rebuild(
-			distParticleBackend_->GetFluidParticleView(),
+			*distParticleBackend_,
 			particleStateF_,
-			outerLocalIdxsF_,
 			*domainDecomp_,
 			simParams_.kernelRadius,
 			simParams_.distHaloMode,
@@ -1500,10 +1487,6 @@ bool DistSimulationMgr::RebuildFluidSolverSyncPlan()
 			&failMsg))
 		{
 			localOk = false;
-		}
-		else
-		{
-			distParticleBackend_->TakeFluidSolverSyncLocalIdxs(fluidSolverSyncMgr_);
 		}
 	}
 	catch (const std::exception& ex)
@@ -1783,12 +1766,8 @@ void DistSimulationMgr::FillDistributedMemoryRecord(
 {
 	Mem::Set(record, Mem::MemSpace::RAM, Mem::MemBucket::Dist_LocalState,
 		GetParticleMemoryUsage(localSimState_));
-	Mem::Set(record, Mem::MemSpace::RAM, Mem::MemBucket::Dist_ParticleMetadata,
-		Mem::MemUsageOf_Vector(outerLocalIdxsF_));
-
 	Mem::MemUsage exchangeBufferUsage =
 		Mem::Get(record, Mem::MemSpace::RAM, Mem::MemBucket::Dist_ExchangeBuffers);
-	Mem::Add(exchangeBufferUsage, particleRedistributionMgr_.GetExchangeBufferMemoryUsage());
 	Mem::Add(exchangeBufferUsage, fluidSolverSyncMgr_.GetExchangeBufferMemoryUsage());
 	Mem::Set(record, Mem::MemSpace::RAM, Mem::MemBucket::Dist_ExchangeBuffers, exchangeBufferUsage);
 
@@ -1892,9 +1871,6 @@ DistRankStepReport DistSimulationMgr::BuildRankStepReport(
 	report.N_maxDistLocalStateMemAllocBytes =
 		memoryTracker_->GetMem_Max_Alloc(
 			Mem::MemSpace::RAM, Mem::MemBucket::Dist_LocalState);
-	report.N_maxDistParticleMetadataMemAllocBytes =
-		memoryTracker_->GetMem_Max_Alloc(
-			Mem::MemSpace::RAM, Mem::MemBucket::Dist_ParticleMetadata);
 	report.N_maxDistExchangeBuffersMemAllocBytes =
 		memoryTracker_->GetMem_Max_Alloc(
 			Mem::MemSpace::RAM, Mem::MemBucket::Dist_ExchangeBuffers);
@@ -1904,7 +1880,6 @@ DistRankStepReport DistSimulationMgr::BuildRankStepReport(
 	report.N_maxTotalTrackedMemAllocBytes =
 		report.N_maxBackendMemAllocBytes +
 		report.N_maxDistLocalStateMemAllocBytes +
-		report.N_maxDistParticleMetadataMemAllocBytes +
 		report.N_maxDistExchangeBuffersMemAllocBytes +
 		report.N_maxDistMiscMemAllocBytes;
 
@@ -2113,7 +2088,6 @@ bool DistSimulationMgr::RedistributeRankLocalParticles(
 			particleStateF_,
 			particleStateB_,
 			particleStateR_,
-			outerLocalIdxsF_,
 			localSimState_.rigidBodies,
 			*domainDecomp_,
 			mpiContext_,
@@ -2186,7 +2160,6 @@ bool DistSimulationMgr::PrepareRankLocalBackendStep()
 		{
 			MarkTrace(Trace::TraceStage::Dist_BackendConfiguration);
 			configured = distParticleBackend_->ConfigureDistributedStep(
-				outerLocalIdxsF_,
 				fluidSolverSyncMgr_);
 		}
 		if (localOk && !configured)

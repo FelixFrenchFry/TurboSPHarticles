@@ -2,6 +2,8 @@
 
 // external
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -74,6 +76,93 @@ namespace
 			state.rigidBodies.iBodyInv22[bodyIdx] = 4.0f;
 		}
 		return state;
+	}
+
+	// writes particles of a host fluid block as one receive segment of a backend's fluid payload storage
+	void WriteFluidRecvSegment(
+		Sim::I_DistributedParticleBackend& backend,
+		const bool onDevice,
+		const uint32_t segmentIdx,
+		const Sync::FluidParticles& src,
+		const uint32_t begin,
+		const uint32_t N)
+	{
+		std::vector<uint64_t> ids(src.id.begin() + begin, src.id.begin() + begin + N);
+		std::vector<float> fields(Sim::N_FLUID_PAYLOAD_FIELDS * N);
+		for (uint32_t i = 0; i < N; i++)
+		{
+			fields[0 * N + i] = src.xPos[begin + i];
+			fields[1 * N + i] = src.yPos[begin + i];
+			fields[2 * N + i] = src.zPos[begin + i];
+			fields[3 * N + i] = src.xVel[begin + i];
+			fields[4 * N + i] = src.yVel[begin + i];
+			fields[5 * N + i] = src.zVel[begin + i];
+			fields[6 * N + i] = src.pressure[begin + i];
+		}
+
+		const Sim::PayloadSegmentBytes segment = backend.GetFluidRedistributionRecvSegment(segmentIdx);
+		ASSERT_EQ(segment.ids.size(), ids.size() * sizeof(uint64_t));
+		ASSERT_EQ(segment.fields.size(), fields.size() * sizeof(float));
+		const cudaMemcpyKind kind = onDevice ? cudaMemcpyHostToDevice : cudaMemcpyHostToHost;
+		ASSERT_EQ(cudaMemcpy(segment.ids.data(), ids.data(), segment.ids.size(), kind), cudaSuccess);
+		ASSERT_EQ(cudaMemcpy(segment.fields.data(), fields.data(), segment.fields.size(), kind), cudaSuccess);
+	}
+
+	// writes particles of a host boundary block as one receive segment of a backend's boundary payload storage
+	void WriteBoundaryRecvSegment(
+		Sim::I_DistributedParticleBackend& backend,
+		const bool onDevice,
+		const uint32_t segmentIdx,
+		const Sync::BoundaryParticles& src,
+		const uint32_t begin,
+		const uint32_t N)
+	{
+		std::vector<uint64_t> ids(src.id.begin() + begin, src.id.begin() + begin + N);
+		std::vector<float> fields(Sim::N_BOUNDARY_PAYLOAD_FIELDS * N);
+		for (uint32_t i = 0; i < N; i++)
+		{
+			fields[0 * N + i] = src.xPos[begin + i];
+			fields[1 * N + i] = src.yPos[begin + i];
+			fields[2 * N + i] = src.zPos[begin + i];
+			fields[3 * N + i] = src.volB[begin + i];
+			fields[4 * N + i] = src.psiB[begin + i];
+		}
+
+		const Sim::PayloadSegmentBytes segment = backend.GetBoundaryRedistributionRecvSegment(segmentIdx);
+		ASSERT_EQ(segment.ids.size(), ids.size() * sizeof(uint64_t));
+		ASSERT_EQ(segment.fields.size(), fields.size() * sizeof(float));
+		const cudaMemcpyKind kind = onDevice ? cudaMemcpyHostToDevice : cudaMemcpyHostToHost;
+		ASSERT_EQ(cudaMemcpy(segment.ids.data(), ids.data(), segment.ids.size(), kind), cudaSuccess);
+		ASSERT_EQ(cudaMemcpy(segment.fields.data(), fields.data(), segment.fields.size(), kind), cudaSuccess);
+	}
+
+	// writes particles of a host rigid block as one receive segment of a backend's rigid payload storage
+	void WriteRigidRecvSegment(
+		Sim::I_DistributedParticleBackend& backend,
+		const bool onDevice,
+		const uint32_t segmentIdx,
+		const Sync::RigidParticles& src,
+		const uint32_t begin,
+		const uint32_t N)
+	{
+		std::vector<uint64_t> ids(src.id.begin() + begin, src.id.begin() + begin + N);
+		std::vector<float> fields(Sim::N_RIGID_PAYLOAD_FIELDS * N);
+		for (uint32_t i = 0; i < N; i++)
+		{
+			fields[0 * N + i] = std::bit_cast<float>(src.bodyId[begin + i]);
+			fields[1 * N + i] = src.xPosRel[begin + i];
+			fields[2 * N + i] = src.yPosRel[begin + i];
+			fields[3 * N + i] = src.zPosRel[begin + i];
+			fields[4 * N + i] = src.volR[begin + i];
+			fields[5 * N + i] = src.psiR[begin + i];
+		}
+
+		const Sim::PayloadSegmentBytes segment = backend.GetRigidRedistributionRecvSegment(segmentIdx);
+		ASSERT_EQ(segment.ids.size(), ids.size() * sizeof(uint64_t));
+		ASSERT_EQ(segment.fields.size(), fields.size() * sizeof(float));
+		const cudaMemcpyKind kind = onDevice ? cudaMemcpyHostToDevice : cudaMemcpyHostToHost;
+		ASSERT_EQ(cudaMemcpy(segment.ids.data(), ids.data(), segment.ids.size(), kind), cudaSuccess);
+		ASSERT_EQ(cudaMemcpy(segment.fields.data(), fields.data(), segment.fields.size(), kind), cudaSuccess);
 	}
 
 	template<typename T>
@@ -318,7 +407,21 @@ namespace
 			appendedF.zVel[i] = -0.25f * static_cast<float>(i);
 			appendedF.pressure[i] = 10.0f + static_cast<float>(i);
 		}
-		const Sim::ParticleRedistributionMutation<Sync::FluidParticles> mutationF{ 8, 9, movesF, appendedF };
+		const Sim::FluidRedistributionMutation mutationF{ 8, 9, movesF };
+
+		// the first appended particle arrives as a migrated owner, the others as halos, without local halos
+		const std::array<std::span<const uint32_t>, 3> noSendSegments{};
+		const std::array<uint32_t, 2> N_recvSegments{ 1, 5 };
+		for (const bool onDevice : { false, true })
+		{
+			Sim::I_DistributedParticleBackend& backend = onDevice
+				? static_cast<Sim::I_DistributedParticleBackend&>(*backendGPU)
+				: static_cast<Sim::I_DistributedParticleBackend&>(*backendCPU);
+			backend.PackFluidRedistributionPayloads(noSendSegments);
+			backend.ReserveFluidRedistributionReceives(N_recvSegments);
+			ASSERT_NO_FATAL_FAILURE(WriteFluidRecvSegment(backend, onDevice, 0, appendedF, 0, 1));
+			ASSERT_NO_FATAL_FAILURE(WriteFluidRecvSegment(backend, onDevice, 1, appendedF, 1, 5));
+		}
 
 		// boundary: 2 of 3 retained, hole 0 filled from the old tail, 1 appended
 		const std::vector<Sync::ParticleCompactionMove> movesB{ { 0, 2 } };
@@ -328,7 +431,19 @@ namespace
 		appendedB.xPos[0] = 2.0f;
 		appendedB.volB[0] = 0.5f;
 		appendedB.psiB[0] = 500.0f;
-		const Sim::ParticleRedistributionMutation<Sync::BoundaryParticles> mutationB{ 2, 2, movesB, appendedB };
+		const Sim::BoundaryRedistributionMutation mutationB{ 2, 2, movesB };
+
+		// the appended boundary particle arrives as a halo
+		const std::array<uint32_t, 2> N_recvSegmentsB{ 0, 1 };
+		for (const bool onDevice : { false, true })
+		{
+			Sim::I_DistributedParticleBackend& backend = onDevice
+				? static_cast<Sim::I_DistributedParticleBackend&>(*backendGPU)
+				: static_cast<Sim::I_DistributedParticleBackend&>(*backendCPU);
+			backend.PackBoundaryRedistributionPayloads(noSendSegments);
+			backend.ReserveBoundaryRedistributionReceives(N_recvSegmentsB);
+			ASSERT_NO_FATAL_FAILURE(WriteBoundaryRecvSegment(backend, onDevice, 1, appendedB, 0, 1));
+		}
 
 		// rigid: 3 of 4 retained, hole 1 filled from the old tail, 1 appended to the second body
 		const std::vector<Sync::ParticleCompactionMove> movesR{ { 1, 3 } };
@@ -339,7 +454,19 @@ namespace
 		appendedR.xPosRel[0] = 1.75f;
 		appendedR.volR[0] = 1.0f;
 		appendedR.psiR[0] = 1000.0f;
-		const Sim::ParticleRedistributionMutation<Sync::RigidParticles> mutationR{ 3, 3, movesR, appendedR };
+		const Sim::RigidRedistributionMutation mutationR{ 3, 3, movesR };
+
+		// the appended rigid particle arrives as a halo
+		const std::array<uint32_t, 2> N_recvSegmentsR{ 0, 1 };
+		for (const bool onDevice : { false, true })
+		{
+			Sim::I_DistributedParticleBackend& backend = onDevice
+				? static_cast<Sim::I_DistributedParticleBackend&>(*backendGPU)
+				: static_cast<Sim::I_DistributedParticleBackend&>(*backendCPU);
+			backend.PackRigidRedistributionPayloads(noSendSegments);
+			backend.ReserveRigidRedistributionReceives(N_recvSegmentsR);
+			ASSERT_NO_FATAL_FAILURE(WriteRigidRecvSegment(backend, onDevice, 1, appendedR, 0, 1));
+		}
 
 		backendCPU->ApplyParticleRedistribution(mutationF, &mutationB, mutationR, params_);
 		backendGPU->ApplyParticleRedistribution(mutationF, &mutationB, mutationR, params_);
@@ -379,6 +506,8 @@ namespace
 		ASSERT_EQ(R_GPU.N_, 4u);
 		ExpectSameValues(R_GPU.id, std::vector<uint64_t>(R_CPU.id.begin(), R_CPU.id.end()));
 		ExpectSameValues(R_GPU.bodyId, std::vector<uint32_t>(R_CPU.bodyId.begin(), R_CPU.bodyId.end()));
+		EXPECT_EQ(R_GPU.id[3], 4000u);
+		EXPECT_EQ(R_GPU.bodyId[3], 1u);
 		ExpectSameValues(R_GPU.xPosRel, std::vector<float>(R_CPU.xPosRel.begin(), R_CPU.xPosRel.end()));
 		const auto worldR_CPU = backendCPU->GetRigidParticleWorldPositionView();
 		const auto worldR_GPU = backendGPU->GetRigidParticleWorldPositionView();

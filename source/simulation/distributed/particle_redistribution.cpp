@@ -2,236 +2,21 @@
 
 // external
 #include <algorithm>
-#include <atomic>
-#include <cmath>
 #include <limits>
 #include <span>
 #include <stdexcept>
 #include <utility>
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
 #include <tbb/parallel_sort.h>
 
 // internal
 #include "source/base/helpers.h"
 #include "source/base/parallel_checks.h"
-#include "parallel_utils.h"
 #include "particle_redistribution.h"
 #include "mpi_context.h"
 
 
 
 using namespace Dist;
-
-namespace
-{
-	uint32_t ParticleCapacityWithExtra(
-		const uint32_t N_particles,
-		const float extraAllocCapacityPct)
-	{
-		const uint64_t capacityTarget = Sim::CheckedCapacityWithSlack(
-			N_particles,
-			Base::ExtraPercent(N_particles, extraAllocCapacityPct),
-			Sim::MaxLocalParticleCount,
-			"Redistribution particle reserve");
-
-		return static_cast<uint32_t>(capacityTarget);
-	}
-
-	std::span<float> PayloadFieldValues(
-		std::vector<float>& fieldValues,
-		const uint32_t fieldIdx,
-		const uint32_t N_particles)
-	{
-		return
-		{
-			fieldValues.data() + static_cast<uint64_t>(fieldIdx) * N_particles,
-			N_particles
-		};
-	}
-
-	std::span<const float> PayloadFieldValues(
-		const std::vector<float>& fieldValues,
-		const uint32_t fieldIdx,
-		const uint32_t N_particles)
-	{
-		return
-		{
-			fieldValues.data() + static_cast<uint64_t>(fieldIdx) * N_particles,
-			N_particles
-		};
-	}
-
-	// checks a rebuilt particle ID range for duplicate global IDs
-	bool HasDuplicateParticleIdsInRange(
-		const std::span<const uint64_t> particleIds,
-		const uint32_t firstLocalIdx,
-		const uint32_t lastLocalIdx_Excl,
-		std::vector<uint64_t>& sortScratch,
-		const float extraAllocCapacityPct)
-	{
-		#if defined(_DEBUG)
-		ResizeVectorWithExtraCapacity(
-			sortScratch,
-			lastLocalIdx_Excl - firstLocalIdx,
-			extraAllocCapacityPct);
-		std::copy(
-			particleIds.begin() + firstLocalIdx,
-			particleIds.begin() + lastLocalIdx_Excl,
-			sortScratch.begin());
-
-		tbb::parallel_sort(sortScratch.begin(), sortScratch.end());
-		return Check::CountAdjacentViolations(
-			0,
-			static_cast<uint32_t>(sortScratch.size()),
-			[&](const uint32_t previousIdx, const uint32_t currentIdx)
-			{
-				return sortScratch[previousIdx] == sortScratch[currentIdx];
-			}) != 0;
-		#else
-		(void)particleIds;
-		(void)firstLocalIdx;
-		(void)lastLocalIdx_Excl;
-		(void)sortScratch;
-		(void)extraAllocCapacityPct;
-		return false;
-		#endif
-	}
-
-	#if defined(_DEBUG)
-	// checks that retained and appended particle IDs land inside the global particle range
-	// (retained particles are checked as part of the whole old owned prefix)
-	bool ValidatePreparedParticleIds(
-		const uint32_t N_oldOwned,
-		const std::span<const uint64_t> oldParticleIds,
-		const std::span<const uint64_t> appendedParticleIds,
-		const uint64_t N_global,
-		const char* const particleTypeName,
-		std::string* failMsg)
-	{
-		if (Check::CountViolations(0, N_oldOwned,
-			[&](const uint32_t oldLocalIdx)
-			{
-				return oldLocalIdx >= oldParticleIds.size() || oldParticleIds[oldLocalIdx] >= N_global;
-			}) != 0)
-		{
-			if (failMsg) { *failMsg = std::string("Invalid owned ") + particleTypeName + " particle ID."; }
-			return false;
-		}
-
-		if (Check::CountViolations(0, static_cast<uint32_t>(appendedParticleIds.size()),
-			[&](const uint32_t appendIdx)
-			{
-				return appendedParticleIds[appendIdx] >= N_global;
-			}) != 0)
-		{
-			if (failMsg)
-			{
-				*failMsg = std::string("Invalid migrated or halo ") + particleTypeName + " particle ID.";
-			}
-			return false;
-		}
-
-		return true;
-	}
-	#endif
-
-	// moves the per-particle flags of retained particles along with their compaction moves,
-	// so the retained prefix of the flags is indexed by new local index
-	void ApplyCompactionMovesToFlags(
-		const std::vector<Sync::ParticleCompactionMove>& compactionMoves,
-		std::vector<uint8_t>& flags_ByLocalIdx)
-	{
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, static_cast<uint32_t>(compactionMoves.size())),
-			[&](const tbb::blocked_range<uint32_t>& range)
-		{
-			for (uint32_t moveIdx = range.begin(); moveIdx != range.end(); moveIdx++)
-			{
-				const Sync::ParticleCompactionMove& move = compactionMoves[moveIdx];
-				flags_ByLocalIdx[move.newLocalIdx] = flags_ByLocalIdx[move.oldLocalIdx];
-			}
-		});
-	}
-
-	// gather one field of a particle block, reading the source at scattered local
-	// indices and writing the destination contiguously
-	template <typename DstValues, typename SrcValues>
-	void GatherParticleField(
-		DstValues& dstValues,
-		const SrcValues& srcValues,
-		const std::vector<uint32_t>& localIdxs,
-		const tbb::blocked_range<uint32_t>& blockRange)
-	{
-		for (uint32_t bufferIdx = blockRange.begin(); bufferIdx != blockRange.end(); bufferIdx++)
-		{
-			dstValues[bufferIdx] = srcValues[localIdxs[bufferIdx]];
-		}
-	}
-
-	// copy one field of a particle block into a contiguous destination range
-	template <typename DstValues, typename SrcValues>
-	void CopyParticleField(
-		DstValues& dstValues,
-		const SrcValues& srcValues,
-		const uint32_t dstBeginIdx,
-		const tbb::blocked_range<uint32_t>& blockRange)
-	{
-		std::copy(
-			srcValues.begin() + blockRange.begin(),
-			srcValues.begin() + blockRange.end(),
-			dstValues.begin() + dstBeginIdx + blockRange.begin());
-	}
-
-	// byte-sized payload helpers for chunked MPI transfers
-	template <typename T>
-	uint64_t CheckedByteSize(const uint64_t N_elements)
-	{
-		const uint64_t N_max = std::numeric_limits<uint64_t>::max() / sizeof(T);
-
-		if (N_elements > N_max)
-		{
-			throw std::runtime_error("Particle redistribution payload byte size exceeds uint64_t range.");
-		}
-
-		return static_cast<uint64_t>(N_elements) * sizeof(T);
-	}
-
-	template <typename T>
-	void QueueIRecvVector(
-		const MpiContext& mpiContext,
-		std::vector<T>& values,
-		const uint64_t N_elements,
-		const int peerRank,
-		const int tag,
-		std::vector<MPI_Request>& requests)
-	{
-		mpiContext.IRecvBytesChunked(
-			(N_elements == 0) ? nullptr : values.data(),
-			CheckedByteSize<T>(N_elements),
-			peerRank,
-			tag,
-			requests);
-	}
-
-	template <typename T>
-	void QueueISendVector(
-		const MpiContext& mpiContext,
-		const std::vector<T>& values,
-		const uint64_t N_elements,
-		const int peerRank,
-		const int tag,
-		std::vector<MPI_Request>& requests)
-	{
-		mpiContext.ISendBytesChunked(
-			(N_elements == 0) ? nullptr : values.data(),
-			CheckedByteSize<T>(N_elements),
-			peerRank,
-			tag,
-			requests);
-	}
-
-} // namespace anonymous
 
 uint64_t Dist::AggregateParticleTrafficCounts(
 	const std::span<const int> packedCounts,
@@ -261,181 +46,6 @@ uint64_t Dist::AggregateParticleTrafficCounts(
 	return total;
 }
 
-template <typename Payload>
-void ParticleRedistributionMgr::ExchangeBuffer<Payload>::Clear()
-{
-	N_particles_ = 0;
-}
-
-template <typename Payload>
-void ParticleRedistributionMgr::ExchangeBuffer<Payload>::Resize(
-	const uint32_t N)
-{
-	// grow reusable storage to the largest requested particle count
-	const uint64_t N_fieldValues = static_cast<uint64_t>(Payload::N_fields) * N;
-	Base::ResizeGrowScratchVector(particleIds_, N, exchangeBufferExtraAllocCapacityPct_);
-	if constexpr (Payload::hasBodyIds)
-	{
-		Base::ResizeGrowScratchVector(bodyIds_, N, exchangeBufferExtraAllocCapacityPct_);
-	}
-	Base::ResizeGrowScratchVector(fieldValues_, N_fieldValues, exchangeBufferExtraAllocCapacityPct_);
-
-	N_particles_ = N;
-}
-
-template <typename Payload>
-void ParticleRedistributionMgr::ExchangeBuffer<Payload>::SetBulkFromParticleView(
-	const typename Payload::ConstView& src,
-	const std::vector<uint32_t>& localIdxs)
-{
-	Resize(static_cast<uint32_t>(localIdxs.size()));
-	if (localIdxs.empty()) { return; }
-
-	const std::span<uint64_t> ids{ particleIds_.data(), N_particles_ };
-	const auto srcFields = Payload::Fields(src);
-
-	// gather particle fields sequentially within each parallel block
-	// TODO: use explicit SIMD similarly to sph_solver.cpp?
-	tbb::parallel_for(
-		tbb::blocked_range<uint32_t>(0, N_particles_, PARTICLE_GATHER_BLOCK_SIZE),
-		[&](const tbb::blocked_range<uint32_t>& blockRange)
-	{
-		GatherParticleField(ids, src.id, localIdxs, blockRange);
-		if constexpr (Payload::hasBodyIds)
-		{
-			const std::span<uint32_t> bodyIds{ bodyIds_.data(), N_particles_ };
-			GatherParticleField(bodyIds, src.bodyId, localIdxs, blockRange);
-		}
-
-		for (uint32_t fieldIdx = 0; fieldIdx != Payload::N_fields; fieldIdx++)
-		{
-			const std::span<float> dstValues =
-				PayloadFieldValues(fieldValues_, fieldIdx, N_particles_);
-			GatherParticleField(dstValues, srcFields[fieldIdx], localIdxs, blockRange);
-		}
-	});
-}
-
-template <typename Payload>
-void ParticleRedistributionMgr::ExchangeBuffer<Payload>::CopyBulkToLocalParticles(
-	typename Payload::Particles& dst,
-	const uint32_t dstBeginLocalIdx) const
-{
-	if (IsEmpty()) { return; }
-
-	const std::span<const uint64_t> ids{ particleIds_.data(), N_particles_ };
-	const auto dstFields = Payload::Fields(dst);
-
-	// copy particle fields sequentially within each parallel block
-	// TODO: use explicit SIMD similarly to sph_solver.cpp?
-	tbb::parallel_for(
-		tbb::blocked_range<uint32_t>(0, N_particles_, PARTICLE_GATHER_BLOCK_SIZE),
-		[&](const tbb::blocked_range<uint32_t>& blockRange)
-	{
-		CopyParticleField(dst.id, ids, dstBeginLocalIdx, blockRange);
-		if constexpr (Payload::hasBodyIds)
-		{
-			const std::span<const uint32_t> bodyIds{ bodyIds_.data(), N_particles_ };
-			CopyParticleField(dst.bodyId, bodyIds, dstBeginLocalIdx, blockRange);
-		}
-
-		for (uint32_t fieldIdx = 0; fieldIdx != Payload::N_fields; fieldIdx++)
-		{
-			const std::span<const float> srcValues =
-				PayloadFieldValues(fieldValues_, fieldIdx, N_particles_);
-			CopyParticleField(*dstFields[fieldIdx], srcValues, dstBeginLocalIdx, blockRange);
-		}
-	});
-}
-
-template <typename Payload>
-void ParticleRedistributionMgr::ExchangeBuffer<Payload>::QueueIRecvPayload(
-	const MpiContext& mpiContext,
-	const int peerRank,
-	const int tagBase,
-	std::vector<MPI_Request>& requests)
-{
-	if (IsEmpty()) { return; }
-
-	QueueIRecvVector(mpiContext, particleIds_, N_particles_, peerRank, tagBase + 2, requests);
-	if constexpr (Payload::hasBodyIds)
-	{
-		QueueIRecvVector(mpiContext, bodyIds_, N_particles_, peerRank, tagBase + 3, requests);
-	}
-	QueueIRecvVector(
-		mpiContext, fieldValues_,
-		static_cast<uint64_t>(Payload::N_fields) * N_particles_,
-		peerRank, tagBase + (Payload::hasBodyIds ? 4 : 3), requests);
-}
-
-template <typename Payload>
-void ParticleRedistributionMgr::ExchangeBuffer<Payload>::QueueISendPayload(
-	const MpiContext& mpiContext,
-	const int peerRank,
-	const int tagBase,
-	std::vector<MPI_Request>& requests) const
-{
-	if (IsEmpty()) { return; }
-
-	QueueISendVector(mpiContext, particleIds_, N_particles_, peerRank, tagBase + 2, requests);
-	if constexpr (Payload::hasBodyIds)
-	{
-		QueueISendVector(mpiContext, bodyIds_, N_particles_, peerRank, tagBase + 3, requests);
-	}
-	QueueISendVector(
-		mpiContext, fieldValues_,
-		static_cast<uint64_t>(Payload::N_fields) * N_particles_,
-		peerRank, tagBase + (Payload::hasBodyIds ? 4 : 3), requests);
-}
-
-template <typename Payload>
-int ParticleRedistributionMgr::ExchangeBuffer<Payload>::CheckedCount() const
-{
-	if (Size() > static_cast<uint32_t>(std::numeric_limits<int>::max()))
-	{
-		throw std::runtime_error(
-			std::string("Particle redistribution count exceeds MPI int range for ") +
-			Payload::particleTypeName + " particles.");
-	}
-
-	return static_cast<int>(Size());
-}
-
-template <typename Payload>
-Mem::MemUsage ParticleRedistributionMgr::ExchangeBuffer<Payload>::GetMemoryUsage() const
-{
-	Mem::MemUsage usage{};
-
-	Mem::Add(usage, Mem::MemUsageOf_Vector(particleIds_));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(bodyIds_));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(fieldValues_));
-
-	return usage;
-}
-
-Mem::MemUsage ParticleRedistributionMgr::GetExchangeBufferMemoryUsage() const
-{
-	Mem::MemUsage usage = Mem::MemUsageOf_Vector(rankBuffers_);
-
-	for (const RankBuffers& rankBuffers : rankBuffers_)
-	{
-		Mem::Add(usage, rankBuffers.sendOwnedParticlesF.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.recvOwnedParticlesF.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.sendHaloParticlesF.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.recvHaloParticlesF.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.sendOwnedParticlesB.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.recvOwnedParticlesB.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.sendOwnedParticlesR.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.recvOwnedParticlesR.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.sendHaloParticlesB.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.recvHaloParticlesB.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.sendHaloParticlesR.GetMemoryUsage());
-		Mem::Add(usage, rankBuffers.recvHaloParticlesR.GetMemoryUsage());
-	}
-
-	return usage;
-}
-
 Mem::MemUsage ParticleRedistributionMgr::GetScratchMemoryUsage() const
 {
 	Mem::MemUsage usage{};
@@ -453,70 +63,22 @@ Mem::MemUsage ParticleRedistributionMgr::GetScratchMemoryUsage() const
 	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.routeWriteOffsets_ByChunkBucket));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.routeTotals));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.ownerRank_ByOwnedIdx));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.isOuterOwned_ByLocalIdx));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.haloExtentAABB_ByRank));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(routes_.fluidIsOuterOwned_ByLocalIdx));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(routes_.boundaryIsOuterOwned_ByLocalIdx));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(routes_.rigidIsOuterOwned_ByLocalIdx));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(ownedClassificationWorkBuffers_.classCounts_ByChunkClass));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(ownedClassificationWorkBuffers_.classWriteOffsets_ByChunkClass));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(ownedClassificationWorkBuffers_.classTotals));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(sendCounts_));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(recvCounts_));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(compactionMovesF_));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(compactionMovesB_));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(compactionMovesR_));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(departingOldLocalIdxScratch_));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(migratedParticleIdScratch_));
-	Mem::Add(usage, GetParticleMemoryUsage(appendedParticlesF_));
-	Mem::Add(usage, GetParticleMemoryUsage(appendedParticlesB_));
-	Mem::Add(usage, GetParticleMemoryUsage(appendedParticlesR_));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(rebuiltOuterLocalIdxsF_));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(localIdxsF_BySendSegment_));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(N_particlesF_ByRecvSegment_));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(localIdxsB_BySendSegment_));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(N_particlesB_ByRecvSegment_));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(localIdxsR_BySendSegment_));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(N_particlesR_ByRecvSegment_));
 
 	return usage;
-}
-
-glm::vec3 ParticleRedistributionMgr::FluidPositionAtLocalIdx(
-	const Sync::FluidConstView& particles,
-	const uint32_t localIdx)
-{
-	return
-	{
-		particles.xPos[localIdx],
-		particles.yPos[localIdx],
-		particles.zPos[localIdx]
-	};
-}
-
-glm::vec3 ParticleRedistributionMgr::BoundaryPositionAtLocalIdx(
-	const Sync::BoundaryConstView& particles,
-	const uint32_t localIdx)
-{
-	return
-	{
-		particles.xPos[localIdx],
-		particles.yPos[localIdx],
-		particles.zPos[localIdx]
-	};
-}
-
-glm::vec3 ParticleRedistributionMgr::RigidPositionAtLocalIdx(
-	const Sync::RigidConstView& particles,
-	const Sync::RigidBodies& bodies,
-	const uint32_t localIdx)
-{
-	const uint32_t bodyIdx = particles.bodyId[localIdx];
-	const float x = particles.xPosRel[localIdx];
-	const float y = particles.yPosRel[localIdx];
-	const float z = particles.zPosRel[localIdx];
-	return
-	{
-		bodies.xCM[bodyIdx] + std::fmaf(bodies.a00[bodyIdx], x,
-			std::fmaf(bodies.a01[bodyIdx], y, bodies.a02[bodyIdx] * z)),
-		bodies.yCM[bodyIdx] + std::fmaf(bodies.a10[bodyIdx], x,
-			std::fmaf(bodies.a11[bodyIdx], y, bodies.a12[bodyIdx] * z)),
-		bodies.zCM[bodyIdx] + std::fmaf(bodies.a20[bodyIdx], x,
-			std::fmaf(bodies.a21[bodyIdx], y, bodies.a22[bodyIdx] * z))
-	};
 }
 
 bool ParticleRedistributionMgr::BuildCompactionMoves(
@@ -618,17 +180,13 @@ bool ParticleRedistributionMgr::BuildCompactionMoves(
 	return true;
 }
 
-bool ParticleRedistributionMgr::ValidateParticleViews(
+bool ParticleRedistributionMgr::ValidateFluidParticleView(
 	const Sync::FluidConstView& particlesF,
-	const Sync::BoundaryConstView& particlesB,
 	const DistParticleState& particleStateF,
-	const DistParticleState& particleStateB,
 	const uint64_t N_globalF,
-	const uint64_t N_globalB,
 	std::string* failMsg)
 {
 	const uint32_t N_localF = particlesF.N_;
-	const uint32_t N_localB = particlesB.N_;
 
 	// check that all fluid particle fields have the same size
 	const auto fluidSizeMatches = [N_localF](const auto& values)
@@ -657,6 +215,18 @@ bool ParticleRedistributionMgr::ValidateParticleViews(
 		return false;
 	}
 
+	// check that the particle layout matches the view (exhaustive in debug builds)
+	return particleStateF.IsValidLocalParticleState(particlesF.id, N_globalF, failMsg);
+}
+
+bool ParticleRedistributionMgr::ValidateBoundaryParticleView(
+	const Sync::BoundaryConstView& particlesB,
+	const DistParticleState& particleStateB,
+	const uint64_t N_globalB,
+	std::string* failMsg)
+{
+	const uint32_t N_localB = particlesB.N_;
+
 	// check that all boundary particle fields have the same size
 	const auto boundarySizeMatches = [N_localB](const auto& values)
 	{
@@ -673,13 +243,8 @@ bool ParticleRedistributionMgr::ValidateParticleViews(
 		return false;
 	}
 
-	// check that the particle layouts match the views (exhaustive in debug builds)
-	if (!particleStateF.IsValidLocalParticleState(
-		particlesF.id, N_globalF, failMsg)) { return false; }
-	if (!particleStateB.IsValidLocalParticleState(
-		particlesB.id, N_globalB, failMsg)) { return false; }
-
-	return true;
+	// check that the particle layout matches the view (exhaustive in debug builds)
+	return particleStateB.IsValidLocalParticleState(particlesB.id, N_globalB, failMsg);
 }
 
 void ParticleRedistributionMgr::ClearFluidRouteOutputs()
@@ -708,7 +273,6 @@ void ParticleRedistributionMgr::ClearRigidRouteOutputs()
 
 void ParticleRedistributionMgr::PrepareBuffers(const int N_ranks)
 {
-	rankBuffers_.resize(static_cast<uint64_t>(N_ranks));
 	routes_.ownedFluidLocalIdxs_ByDstRank.resize(static_cast<uint64_t>(N_ranks));
 	routes_.haloFluidLocalIdxs_ByDstRank.resize(static_cast<uint64_t>(N_ranks));
 	routes_.ownedBoundaryLocalIdxs_ByDstRank.resize(static_cast<uint64_t>(N_ranks));
@@ -716,118 +280,13 @@ void ParticleRedistributionMgr::PrepareBuffers(const int N_ranks)
 	routes_.ownedRigidLocalIdxs_ByDstRank.resize(static_cast<uint64_t>(N_ranks));
 	routes_.haloRigidLocalIdxs_ByDstRank.resize(static_cast<uint64_t>(N_ranks));
 
-	// reset the send and receive buffers between this rank and every other rank
-	for (int rank = 0; rank != N_ranks; rank++)
-	{
-		auto& rankBuffers = rankBuffers_[rank];
-		rankBuffers.sendOwnedParticlesF.Clear();
-		rankBuffers.recvOwnedParticlesF.Clear();
-		rankBuffers.sendHaloParticlesF.Clear();
-		rankBuffers.recvHaloParticlesF.Clear();
-		rankBuffers.sendOwnedParticlesB.Clear();
-		rankBuffers.recvOwnedParticlesB.Clear();
-		rankBuffers.sendHaloParticlesB.Clear();
-		rankBuffers.recvHaloParticlesB.Clear();
-		rankBuffers.sendOwnedParticlesR.Clear();
-		rankBuffers.recvOwnedParticlesR.Clear();
-		rankBuffers.sendHaloParticlesR.Clear();
-		rankBuffers.recvHaloParticlesR.Clear();
-		rankBuffers.N_sendOwnedF = 0;
-		rankBuffers.N_recvOwnedF = 0;
-		rankBuffers.N_sendHaloF = 0;
-		rankBuffers.N_recvHaloF = 0;
-		rankBuffers.N_sendOwnedB = 0;
-		rankBuffers.N_recvOwnedB = 0;
-		rankBuffers.N_sendHaloB = 0;
-		rankBuffers.N_recvHaloB = 0;
-		rankBuffers.N_sendOwnedR = 0;
-		rankBuffers.N_recvOwnedR = 0;
-		rankBuffers.N_sendHaloR = 0;
-		rankBuffers.N_recvHaloR = 0;
-	}
-
+	// reset the send and receive counts between this rank and every other rank
 	sendCounts_.assign(static_cast<uint64_t>(N_ranks) * PARTICLE_REDISTRIBUTION_LANE_COUNT, 0);
 	recvCounts_.clear();
 }
 
-bool ParticleRedistributionMgr::RouteOwnedFluidParticles(
-	const Sync::FluidConstView& particlesF,
-	const DistParticleState& particleStateF,
-	const IDomainDecomp& domainDecomp,
-	const int rank, const int N_ranks,
-	std::string* failMsg)
-{
-	return RouteOwnedParticleIndices_Parallel<false>(
-		particleStateF.N_owned, particlesF.N_,
-		[&](const uint32_t localIdx)
-		{
-			return FluidPositionAtLocalIdx(particlesF, localIdx);
-		},
-		{
-			.ownedLocalIdxs_ByDstRank = routes_.ownedFluidLocalIdxs_ByDstRank,
-			.haloLocalIdxs_ByDstRank = routes_.haloFluidLocalIdxs_ByDstRank,
-			.N_keptOwned = routes_.N_keptOwnedF,
-			.localHaloLocalIdxs = routes_.localHaloFluidLocalIdxs,
-			.isOuterOwned_ByLocalIdx = routes_.fluidIsOuterOwned_ByLocalIdx
-		},
-		routingWorkBuffers_, domainDecomp, rank, N_ranks,
-		scratchBufferExtraAllocCapacityPct_, "Fluid", failMsg);
-}
-
-bool ParticleRedistributionMgr::RouteOwnedBoundaryParticles(
-	const Sync::BoundaryConstView& particlesB,
-	const DistParticleState& particleStateB,
-	const IDomainDecomp& domainDecomp,
-	const int rank, const int N_ranks,
-	std::string* failMsg)
-{
-	return RouteOwnedParticleIndices_Parallel<false>(
-		particleStateB.N_owned, particlesB.N_,
-		[&](const uint32_t localIdx)
-		{
-			return BoundaryPositionAtLocalIdx(particlesB, localIdx);
-		},
-		{
-			.ownedLocalIdxs_ByDstRank = routes_.ownedBoundaryLocalIdxs_ByDstRank,
-			.haloLocalIdxs_ByDstRank = routes_.haloBoundaryLocalIdxs_ByDstRank,
-			.N_keptOwned = routes_.N_keptOwnedB,
-			.localHaloLocalIdxs = routes_.localHaloBoundaryLocalIdxs,
-			.isOuterOwned_ByLocalIdx = routes_.boundaryIsOuterOwned_ByLocalIdx
-		},
-		routingWorkBuffers_, domainDecomp, rank, N_ranks,
-		scratchBufferExtraAllocCapacityPct_, "Boundary", failMsg);
-}
-
-bool ParticleRedistributionMgr::RouteOwnedRigidParticles(
-	const Sync::RigidConstView& particlesR,
-	const Sync::RigidBodies& rigidBodies,
-	const DistParticleState& particleStateR,
-	const IDomainDecomp& domainDecomp,
-	const int rank, const int N_ranks,
-	std::string* failMsg)
-{
-	return RouteOwnedParticleIndices_Parallel<true>(
-		particleStateR.N_owned, particlesR.N_,
-		[&](const uint32_t localIdx)
-		{
-			return RigidPositionAtLocalIdx(particlesR, rigidBodies, localIdx);
-		},
-		{
-			.ownedLocalIdxs_ByDstRank = routes_.ownedRigidLocalIdxs_ByDstRank,
-			.haloLocalIdxs_ByDstRank = routes_.haloRigidLocalIdxs_ByDstRank,
-			.N_keptOwned = routes_.N_keptOwnedR,
-			.localHaloLocalIdxs = routes_.localHaloRigidLocalIdxs,
-			.isOuterOwned_ByLocalIdx = routes_.rigidIsOuterOwned_ByLocalIdx
-		},
-		routingWorkBuffers_, domainDecomp, rank, N_ranks,
-		scratchBufferExtraAllocCapacityPct_, "Rigid", failMsg);
-}
-
 bool ParticleRedistributionMgr::RouteOwnedParticles(
-	const Sync::FluidConstView& particlesF,
-	const Sync::BoundaryConstView& particlesB,
-	const Sync::RigidConstView& particlesR,
-	const Sync::RigidBodies& rigidBodies,
+	Sim::I_DistributedParticleBackend& distParticleBackend,
 	const DistParticleState& particleStateF,
 	const DistParticleState& particleStateB,
 	const DistParticleState& particleStateR,
@@ -849,56 +308,87 @@ bool ParticleRedistributionMgr::RouteOwnedParticles(
 	}
 
 	// route fluid migration and halos
-	{
-		if (!RouteOwnedFluidParticles(
-			particlesF, particleStateF,
-			domainDecomp, rank, N_ranks, failMsg))
+	if (!distParticleBackend.RouteOwnedFluidParticles(
+		domainDecomp, rank, N_ranks,
+		particleStateF.N_owned, particleStateF.N_owned + particleStateF.N_halo,
 		{
-			return false;
-		}
+			.ownedLocalIdxs_ByDstRank = routes_.ownedFluidLocalIdxs_ByDstRank,
+			.haloLocalIdxs_ByDstRank = routes_.haloFluidLocalIdxs_ByDstRank,
+			.N_keptOwned = routes_.N_keptOwnedF,
+			.localHaloLocalIdxs = routes_.localHaloFluidLocalIdxs
+		},
+		routingWorkBuffers_, scratchBufferExtraAllocCapacityPct_, failMsg))
+	{
+		return false;
 	}
 
 	// route boundary migration and halos
 	// (only if needed, since boundary particles are static)
-	if (redistributeParticlesB)
+	if (redistributeParticlesB &&
+		!distParticleBackend.RouteOwnedBoundaryParticles(
+			domainDecomp, rank, N_ranks,
+			particleStateB.N_owned, particleStateB.N_owned + particleStateB.N_halo,
+			{
+				.ownedLocalIdxs_ByDstRank = routes_.ownedBoundaryLocalIdxs_ByDstRank,
+				.haloLocalIdxs_ByDstRank = routes_.haloBoundaryLocalIdxs_ByDstRank,
+				.N_keptOwned = routes_.N_keptOwnedB,
+				.localHaloLocalIdxs = routes_.localHaloBoundaryLocalIdxs
+			},
+			routingWorkBuffers_, scratchBufferExtraAllocCapacityPct_, failMsg))
 	{
-		if (!RouteOwnedBoundaryParticles(
-			particlesB, particleStateB,
-			domainDecomp, rank, N_ranks, failMsg))
-		{
-			return false;
-		}
+		return false;
 	}
 
-	return RouteOwnedRigidParticles(
-		particlesR, rigidBodies, particleStateR,
-		domainDecomp, rank, N_ranks, failMsg);
+	// route rigid migration and halos
+	return distParticleBackend.RouteOwnedRigidParticles(
+		domainDecomp, rank, N_ranks,
+		particleStateR.N_owned, particleStateR.N_owned + particleStateR.N_halo,
+		{
+			.ownedLocalIdxs_ByDstRank = routes_.ownedRigidLocalIdxs_ByDstRank,
+			.haloLocalIdxs_ByDstRank = routes_.haloRigidLocalIdxs_ByDstRank,
+			.N_keptOwned = routes_.N_keptOwnedR,
+			.localHaloLocalIdxs = routes_.localHaloRigidLocalIdxs
+		},
+		routingWorkBuffers_, scratchBufferExtraAllocCapacityPct_, failMsg);
 }
 
 void ParticleRedistributionMgr::PackSendBuffers(
-	const Sync::FluidConstView& particlesF,
-	const Sync::BoundaryConstView& particlesB,
-	const Sync::RigidConstView& particlesR,
+	Sim::I_DistributedParticleBackend& distParticleBackend,
 	const bool redistributeParticlesB,
 	const int rank, const int N_ranks)
 {
+	const auto checkedCount = [](const uint64_t N, const char* particleTypeName)
+	{
+		if (N > static_cast<uint64_t>(std::numeric_limits<int>::max()))
+		{
+			throw std::runtime_error(
+				std::string("Particle redistribution count exceeds MPI int range for ") + particleTypeName + " particles.");
+		}
+		return static_cast<int>(N);
+	};
+
+	// the backend packs the send segments, per destination rank owned then halo, then the local halos
+	localIdxsF_BySendSegment_.assign(2 * static_cast<uint64_t>(N_ranks) + 1, {});
+	localIdxsB_BySendSegment_.assign(2 * static_cast<uint64_t>(N_ranks) + 1, {});
+	localIdxsR_BySendSegment_.assign(2 * static_cast<uint64_t>(N_ranks) + 1, {});
+
 	// build one compact send buffer per destination rank
 	for (int dstRank = 0; dstRank != N_ranks; dstRank++)
 	{
-		auto& rankBuffers = rankBuffers_[dstRank];
 		if (dstRank == rank) { continue; }
+
+		int* const sendCounts = sendCounts_.data() +
+			static_cast<uint64_t>(dstRank) * PARTICLE_REDISTRIBUTION_LANE_COUNT;
 
 		// fluid particles
 		const auto& ownedFluidLocalIdxs =
 			routes_.ownedFluidLocalIdxs_ByDstRank[dstRank];
 		const auto& haloFluidLocalIdxs =
 			routes_.haloFluidLocalIdxs_ByDstRank[dstRank];
-		rankBuffers.sendOwnedParticlesF.SetBulkFromParticleView(
-			particlesF, ownedFluidLocalIdxs);
-		rankBuffers.sendHaloParticlesF.SetBulkFromParticleView(
-			particlesF, haloFluidLocalIdxs);
-		rankBuffers.N_sendOwnedF = rankBuffers.sendOwnedParticlesF.CheckedCount();
-		rankBuffers.N_sendHaloF = rankBuffers.sendHaloParticlesF.CheckedCount();
+		localIdxsF_BySendSegment_[2 * static_cast<uint64_t>(dstRank)] = ownedFluidLocalIdxs;
+		localIdxsF_BySendSegment_[2 * static_cast<uint64_t>(dstRank) + 1] = haloFluidLocalIdxs;
+		sendCounts[PARTICLE_REDISTRIBUTION_LANE_OWNED_FLUID] = checkedCount(ownedFluidLocalIdxs.size(), "fluid");
+		sendCounts[PARTICLE_REDISTRIBUTION_LANE_HALO_FLUID] = checkedCount(haloFluidLocalIdxs.size(), "fluid");
 
 		// boundary particles
 		if (redistributeParticlesB) // (only if required)
@@ -907,12 +397,10 @@ void ParticleRedistributionMgr::PackSendBuffers(
 				routes_.ownedBoundaryLocalIdxs_ByDstRank[dstRank];
 			const auto& haloBoundaryLocalIdxs =
 				routes_.haloBoundaryLocalIdxs_ByDstRank[dstRank];
-			rankBuffers.sendOwnedParticlesB.SetBulkFromParticleView(
-				particlesB, ownedBoundaryLocalIdxs);
-			rankBuffers.sendHaloParticlesB.SetBulkFromParticleView(
-				particlesB, haloBoundaryLocalIdxs);
-			rankBuffers.N_sendOwnedB = rankBuffers.sendOwnedParticlesB.CheckedCount();
-			rankBuffers.N_sendHaloB = rankBuffers.sendHaloParticlesB.CheckedCount();
+			localIdxsB_BySendSegment_[2 * static_cast<uint64_t>(dstRank)] = ownedBoundaryLocalIdxs;
+			localIdxsB_BySendSegment_[2 * static_cast<uint64_t>(dstRank) + 1] = haloBoundaryLocalIdxs;
+			sendCounts[PARTICLE_REDISTRIBUTION_LANE_OWNED_BOUNDARY] = checkedCount(ownedBoundaryLocalIdxs.size(), "boundary");
+			sendCounts[PARTICLE_REDISTRIBUTION_LANE_HALO_BOUNDARY] = checkedCount(haloBoundaryLocalIdxs.size(), "boundary");
 		}
 
 		// rigid particles
@@ -920,34 +408,22 @@ void ParticleRedistributionMgr::PackSendBuffers(
 			routes_.ownedRigidLocalIdxs_ByDstRank[dstRank];
 		const auto& haloRigidLocalIdxs =
 			routes_.haloRigidLocalIdxs_ByDstRank[dstRank];
-		rankBuffers.sendOwnedParticlesR.SetBulkFromParticleView(
-			particlesR, ownedRigidLocalIdxs);
-		rankBuffers.sendHaloParticlesR.SetBulkFromParticleView(
-			particlesR, haloRigidLocalIdxs);
-		rankBuffers.N_sendOwnedR = rankBuffers.sendOwnedParticlesR.CheckedCount();
-		rankBuffers.N_sendHaloR = rankBuffers.sendHaloParticlesR.CheckedCount();
-
-		const uint64_t countBase = static_cast<uint64_t>(dstRank) * PARTICLE_REDISTRIBUTION_LANE_COUNT;
-		sendCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_OWNED_FLUID] =
-			rankBuffers.N_sendOwnedF;
-		sendCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_HALO_FLUID] =
-			rankBuffers.N_sendHaloF;
-		sendCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_OWNED_BOUNDARY] =
-			rankBuffers.N_sendOwnedB;
-		sendCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_HALO_BOUNDARY] =
-			rankBuffers.N_sendHaloB;
-		sendCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_OWNED_RIGID] =
-			rankBuffers.N_sendOwnedR;
-		sendCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_HALO_RIGID] =
-			rankBuffers.N_sendHaloR;
-
+		localIdxsR_BySendSegment_[2 * static_cast<uint64_t>(dstRank)] = ownedRigidLocalIdxs;
+		localIdxsR_BySendSegment_[2 * static_cast<uint64_t>(dstRank) + 1] = haloRigidLocalIdxs;
+		sendCounts[PARTICLE_REDISTRIBUTION_LANE_OWNED_RIGID] = checkedCount(ownedRigidLocalIdxs.size(), "rigid");
+		sendCounts[PARTICLE_REDISTRIBUTION_LANE_HALO_RIGID] = checkedCount(haloRigidLocalIdxs.size(), "rigid");
 	}
+
+	// gather the halos of particles migrating away that stay on this rank
+	localIdxsF_BySendSegment_.back() = routes_.localHaloFluidLocalIdxs;
+	distParticleBackend.PackFluidRedistributionPayloads(localIdxsF_BySendSegment_);
+	if (redistributeParticlesB)
+	{
+		localIdxsB_BySendSegment_.back() = routes_.localHaloBoundaryLocalIdxs;
+		distParticleBackend.PackBoundaryRedistributionPayloads(localIdxsB_BySendSegment_);
+	}
+	localIdxsR_BySendSegment_.back() = routes_.localHaloRigidLocalIdxs;
+	distParticleBackend.PackRigidRedistributionPayloads(localIdxsR_BySendSegment_);
 
 	// store aggregate traffic counts for diagnostics
 	redistStats_.N_sentOwnedF = Sim::CheckedLocalParticleCount(
@@ -977,6 +453,7 @@ void ParticleRedistributionMgr::PackSendBuffers(
 }
 
 bool ParticleRedistributionMgr::PrepareReceiveBuffers(
+	Sim::I_DistributedParticleBackend& distParticleBackend,
 	const int rank, const int N_ranks,
 	std::string* failMsg)
 {
@@ -1043,84 +520,90 @@ bool ParticleRedistributionMgr::PrepareReceiveBuffers(
 	redistStats_.N_recvHaloR = N_recvHaloR;
 
 	// configure one compact receive buffer per source rank
+	// (the backend sizes the receive segments, per source rank owned, then per source rank halo)
+	N_particlesF_ByRecvSegment_.assign(2 * static_cast<uint64_t>(N_ranks), 0);
+	N_particlesB_ByRecvSegment_.assign(2 * static_cast<uint64_t>(N_ranks), 0);
+	N_particlesR_ByRecvSegment_.assign(2 * static_cast<uint64_t>(N_ranks), 0);
 	for (int srcRank = 0; srcRank != N_ranks; srcRank++)
 	{
-		auto& rankBuffers = rankBuffers_[srcRank];
 		if (srcRank == rank) { continue; }
 
-		const uint64_t countBase = static_cast<uint64_t>(srcRank) * PARTICLE_REDISTRIBUTION_LANE_COUNT;
-		rankBuffers.N_recvOwnedF = recvCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_OWNED_FLUID];
-		rankBuffers.N_recvHaloF = recvCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_HALO_FLUID];
-		rankBuffers.N_recvOwnedB = recvCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_OWNED_BOUNDARY];
-		rankBuffers.N_recvHaloB = recvCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_HALO_BOUNDARY];
-		rankBuffers.N_recvOwnedR = recvCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_OWNED_RIGID];
-		rankBuffers.N_recvHaloR = recvCounts_[
-			countBase + PARTICLE_REDISTRIBUTION_LANE_HALO_RIGID];
-
-		if (rankBuffers.N_recvOwnedF < 0 ||
-			rankBuffers.N_recvHaloF < 0 ||
-			rankBuffers.N_recvOwnedB < 0 ||
-			rankBuffers.N_recvHaloB < 0 ||
-			rankBuffers.N_recvOwnedR < 0 ||
-			rankBuffers.N_recvHaloR < 0)
+		const int* const recvCounts = recvCounts_.data() +
+			static_cast<uint64_t>(srcRank) * PARTICLE_REDISTRIBUTION_LANE_COUNT;
+		for (int laneIdx = 0; laneIdx != PARTICLE_REDISTRIBUTION_LANE_COUNT; laneIdx++)
 		{
-			if (failMsg) { *failMsg = "Received particle count is negative."; }
-			return false;
+			if (recvCounts[laneIdx] < 0)
+			{
+				if (failMsg) { *failMsg = "Received particle count is negative."; }
+				return false;
+			}
 		}
 
-		rankBuffers.recvOwnedParticlesF.Resize(
-			static_cast<uint32_t>(rankBuffers.N_recvOwnedF));
-		rankBuffers.recvHaloParticlesF.Resize(
-			static_cast<uint32_t>(rankBuffers.N_recvHaloF));
-		rankBuffers.recvOwnedParticlesB.Resize(
-			static_cast<uint32_t>(rankBuffers.N_recvOwnedB));
-		rankBuffers.recvHaloParticlesB.Resize(
-			static_cast<uint32_t>(rankBuffers.N_recvHaloB));
-		rankBuffers.recvOwnedParticlesR.Resize(
-			static_cast<uint32_t>(rankBuffers.N_recvOwnedR));
-		rankBuffers.recvHaloParticlesR.Resize(
-			static_cast<uint32_t>(rankBuffers.N_recvHaloR));
-
+		N_particlesF_ByRecvSegment_[srcRank] =
+			static_cast<uint32_t>(recvCounts[PARTICLE_REDISTRIBUTION_LANE_OWNED_FLUID]);
+		N_particlesF_ByRecvSegment_[N_ranks + srcRank] =
+			static_cast<uint32_t>(recvCounts[PARTICLE_REDISTRIBUTION_LANE_HALO_FLUID]);
+		N_particlesB_ByRecvSegment_[srcRank] =
+			static_cast<uint32_t>(recvCounts[PARTICLE_REDISTRIBUTION_LANE_OWNED_BOUNDARY]);
+		N_particlesB_ByRecvSegment_[N_ranks + srcRank] =
+			static_cast<uint32_t>(recvCounts[PARTICLE_REDISTRIBUTION_LANE_HALO_BOUNDARY]);
+		N_particlesR_ByRecvSegment_[srcRank] =
+			static_cast<uint32_t>(recvCounts[PARTICLE_REDISTRIBUTION_LANE_OWNED_RIGID]);
+		N_particlesR_ByRecvSegment_[N_ranks + srcRank] =
+			static_cast<uint32_t>(recvCounts[PARTICLE_REDISTRIBUTION_LANE_HALO_RIGID]);
 	}
+	distParticleBackend.ReserveFluidRedistributionReceives(N_particlesF_ByRecvSegment_);
+	distParticleBackend.ReserveBoundaryRedistributionReceives(N_particlesB_ByRecvSegment_);
+	distParticleBackend.ReserveRigidRedistributionReceives(N_particlesR_ByRecvSegment_);
 
 	return true;
 }
 
 void ParticleRedistributionMgr::ExchangePayloads(
+	Sim::I_DistributedParticleBackend& distParticleBackend,
+	const bool redistributeParticlesB,
 	const int rank, const int N_ranks,
 	const MpiContext& mpiContext)
 {
 	std::vector<MPI_Request> requests;
+
+	// the payload segments live in the backend, each sent as its ids and its payload fields
+	const auto queueIRecvSegment = [&](const Sim::PayloadSegmentBytes segment, const int srcRank, const int tagBase)
+	{
+		if (segment.ids.empty()) { return; }
+		mpiContext.IRecvBytesChunked(segment.ids.data(), segment.ids.size(), srcRank, tagBase + 2, requests);
+		mpiContext.IRecvBytesChunked(segment.fields.data(), segment.fields.size(), srcRank, tagBase + 3, requests);
+	};
+	const auto queueISendSegment = [&](const Sim::PayloadSegmentBytes segment, const int dstRank, const int tagBase)
+	{
+		if (segment.ids.empty()) { return; }
+		mpiContext.ISendBytesChunked(segment.ids.data(), segment.ids.size(), dstRank, tagBase + 2, requests);
+		mpiContext.ISendBytesChunked(segment.fields.data(), segment.fields.size(), dstRank, tagBase + 3, requests);
+	};
 
 	// post receives before matching sends
 	for (int srcRank = 0; srcRank != N_ranks; srcRank++)
 	{
 		if (srcRank == rank) { continue; }
 
-		auto& rankBuffers = rankBuffers_[srcRank];
-		rankBuffers.recvOwnedParticlesF.QueueIRecvPayload(
-			mpiContext, srcRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_FLUID,
-			requests);
-		rankBuffers.recvHaloParticlesF.QueueIRecvPayload(
-			mpiContext, srcRank, PARTICLE_REDISTRIBUTION_TAG_HALO_FLUID,
-			requests);
-		rankBuffers.recvOwnedParticlesB.QueueIRecvPayload(
-			mpiContext, srcRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_BOUNDARY,
-			requests);
-		rankBuffers.recvHaloParticlesB.QueueIRecvPayload(
-			mpiContext, srcRank, PARTICLE_REDISTRIBUTION_TAG_HALO_BOUNDARY,
-			requests);
-		rankBuffers.recvOwnedParticlesR.QueueIRecvPayload(
-			mpiContext, srcRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_RIGID,
-			requests);
-		rankBuffers.recvHaloParticlesR.QueueIRecvPayload(
-			mpiContext, srcRank, PARTICLE_REDISTRIBUTION_TAG_HALO_RIGID,
-			requests);
+		queueIRecvSegment(
+			distParticleBackend.GetFluidRedistributionRecvSegment(static_cast<uint32_t>(srcRank)),
+			srcRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_FLUID);
+		queueIRecvSegment(
+			distParticleBackend.GetFluidRedistributionRecvSegment(static_cast<uint32_t>(N_ranks + srcRank)),
+			srcRank, PARTICLE_REDISTRIBUTION_TAG_HALO_FLUID);
+		queueIRecvSegment(
+			distParticleBackend.GetBoundaryRedistributionRecvSegment(static_cast<uint32_t>(srcRank)),
+			srcRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_BOUNDARY);
+		queueIRecvSegment(
+			distParticleBackend.GetBoundaryRedistributionRecvSegment(static_cast<uint32_t>(N_ranks + srcRank)),
+			srcRank, PARTICLE_REDISTRIBUTION_TAG_HALO_BOUNDARY);
+		queueIRecvSegment(
+			distParticleBackend.GetRigidRedistributionRecvSegment(static_cast<uint32_t>(srcRank)),
+			srcRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_RIGID);
+		queueIRecvSegment(
+			distParticleBackend.GetRigidRedistributionRecvSegment(static_cast<uint32_t>(N_ranks + srcRank)),
+			srcRank, PARTICLE_REDISTRIBUTION_TAG_HALO_RIGID);
 	}
 
 	// post sends for all six payload lanes
@@ -1128,215 +611,66 @@ void ParticleRedistributionMgr::ExchangePayloads(
 	{
 		if (dstRank == rank) { continue; }
 
-		const auto& rankBuffers = rankBuffers_[dstRank];
-		rankBuffers.sendOwnedParticlesF.QueueISendPayload(
-			mpiContext, dstRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_FLUID,
-			requests);
-		rankBuffers.sendHaloParticlesF.QueueISendPayload(
-			mpiContext, dstRank, PARTICLE_REDISTRIBUTION_TAG_HALO_FLUID,
-			requests);
-		rankBuffers.sendOwnedParticlesB.QueueISendPayload(
-			mpiContext, dstRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_BOUNDARY,
-			requests);
-		rankBuffers.sendHaloParticlesB.QueueISendPayload(
-			mpiContext, dstRank, PARTICLE_REDISTRIBUTION_TAG_HALO_BOUNDARY,
-			requests);
-		rankBuffers.sendOwnedParticlesR.QueueISendPayload(
-			mpiContext, dstRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_RIGID,
-			requests);
-		rankBuffers.sendHaloParticlesR.QueueISendPayload(
-			mpiContext, dstRank, PARTICLE_REDISTRIBUTION_TAG_HALO_RIGID,
-			requests);
+		queueISendSegment(
+			distParticleBackend.GetFluidRedistributionSendSegment(static_cast<uint32_t>(2 * dstRank)),
+			dstRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_FLUID);
+		queueISendSegment(
+			distParticleBackend.GetFluidRedistributionSendSegment(static_cast<uint32_t>(2 * dstRank + 1)),
+			dstRank, PARTICLE_REDISTRIBUTION_TAG_HALO_FLUID);
+		if (redistributeParticlesB)
+		{
+			queueISendSegment(
+				distParticleBackend.GetBoundaryRedistributionSendSegment(static_cast<uint32_t>(2 * dstRank)),
+				dstRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_BOUNDARY);
+			queueISendSegment(
+				distParticleBackend.GetBoundaryRedistributionSendSegment(static_cast<uint32_t>(2 * dstRank + 1)),
+				dstRank, PARTICLE_REDISTRIBUTION_TAG_HALO_BOUNDARY);
+		}
+		queueISendSegment(
+			distParticleBackend.GetRigidRedistributionSendSegment(static_cast<uint32_t>(2 * dstRank)),
+			dstRank, PARTICLE_REDISTRIBUTION_TAG_OWNED_RIGID);
+		queueISendSegment(
+			distParticleBackend.GetRigidRedistributionSendSegment(static_cast<uint32_t>(2 * dstRank + 1)),
+			dstRank, PARTICLE_REDISTRIBUTION_TAG_HALO_RIGID);
 	}
 
 	mpiContext.WaitAll(requests, "particle redistribution payloads");
 }
 
-// prepare retained compaction, appended particles, and matching metadata of one species
-template <typename Payload, typename CountOuterParticles>
-bool ParticleRedistributionMgr::PrepareParticleMutation(
-	const typename Payload::ConstView& oldParticles,
+bool ParticleRedistributionMgr::PrepareBackendAppendedParticleMutation(
 	const uint32_t N_oldOwned,
+	const uint32_t N_oldLocal,
 	const uint32_t N_retained,
 	const std::vector<std::vector<uint32_t>>& ownedLocalIdxs_ByDstRank,
-	const std::vector<uint32_t>& localHaloLocalIdxs,
-	ExchangeBuffer<Payload> RankBuffers::* const recvOwnedParticles,
-	ExchangeBuffer<Payload> RankBuffers::* const recvHaloParticles,
+	const uint64_t N_localHalo,
 	const uint32_t N_recvOwned,
 	const uint64_t N_recvHalo,
-	const Sync::RigidBodies& rigidBodies,
-	const uint64_t N_global,
 	std::vector<Sync::ParticleCompactionMove>& compactionMoves,
-	typename Payload::Particles& appendedParticles,
 	DistParticleState& rebuiltParticleState,
-	CountOuterParticles&& countOuterParticles,
 	std::string* failMsg)
 {
 	// size the rebuilt layout from the validated receive totals
 	const uint64_t N_owned_U64 = Sim::CheckedParticleAdd(N_retained, N_recvOwned, "Owned particle count");
-	const uint64_t N_halo_U64 = Sim::CheckedParticleAdd(localHaloLocalIdxs.size(), N_recvHalo, "Halo particle count");
+	const uint64_t N_halo_U64 = Sim::CheckedParticleAdd(N_localHalo, N_recvHalo, "Halo particle count");
 	const uint32_t N_local = Sim::CheckedCombinedLocalParticleCount(
 		N_owned_U64, N_halo_U64, "Local particle count");
-	const uint32_t N_owned = static_cast<uint32_t>(N_owned_U64);
-	const uint32_t N_halo = static_cast<uint32_t>(N_halo_U64);
-	const uint32_t N_appended = N_local - N_retained;
 	if (!BuildCompactionMoves(
-		N_oldOwned, oldParticles.N_, N_retained,
+		N_oldOwned, N_oldLocal, N_retained,
 		ownedLocalIdxs_ByDstRank, compactionMoves, failMsg))
 	{
 		return false;
 	}
-	rebuiltParticleState = { .N_owned = N_owned, .N_halo = N_halo };
 
-	// only the IDs, body IDs, and payload fields are reserved and sized
-	// (the omitted fluid fields are re-written by the following solver step before being read)
-	const auto appendedFields = Payload::Fields(appendedParticles);
-	if (appendedParticles.id.capacity() < N_appended)
-	{
-		const uint32_t N_capacity = ParticleCapacityWithExtra(
-			N_appended, scratchBufferExtraAllocCapacityPct_);
-		appendedParticles.id.reserve(N_capacity);
-		if constexpr (Payload::hasBodyIds) { appendedParticles.bodyId.reserve(N_capacity); }
-		for (std::vector<float>* values : appendedFields) { values->reserve(N_capacity); }
-	}
-	appendedParticles.N_ = N_appended;
-	appendedParticles.id.resize(N_appended);
-	if constexpr (Payload::hasBodyIds) { appendedParticles.bodyId.resize(N_appended, Sync::InvalidRigidBodyId); }
-	for (std::vector<float>* values : appendedFields) { values->resize(N_appended); }
-
-	uint32_t appendLocalIdx = 0;
-
-	// append owned particles migrated from other ranks
-	for (const RankBuffers& rankBuffers : rankBuffers_)
-	{
-		const auto& recvParticles = rankBuffers.*recvOwnedParticles;
-		recvParticles.CopyBulkToLocalParticles(appendedParticles, appendLocalIdx);
-		appendLocalIdx += recvParticles.Size();
-	}
-
-	// check that no two ranks migrated the same owned particle into this rank
-	if (HasDuplicateParticleIdsInRange(
-		appendedParticles.id, 0, appendLocalIdx,
-		migratedParticleIdScratch_,
-		scratchBufferExtraAllocCapacityPct_))
-	{
-		if (failMsg)
-		{
-			*failMsg = std::string("Duplicate migrated ") + Payload::particleTypeName + " particle ID.";
-		}
-		return false;
-	}
-
-	// append halos created locally from particles migrating away
-	// TODO: use explicit SIMD for particle field gathers similarly to sph_solver.cpp?
-	{
-		const uint32_t N_localHalo = static_cast<uint32_t>(localHaloLocalIdxs.size());
-		const uint32_t haloAppendLocalIdxBase = appendLocalIdx;
-		const auto srcFields = Payload::Fields(oldParticles);
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, N_localHalo, PARTICLE_GATHER_BLOCK_SIZE),
-			[&](const tbb::blocked_range<uint32_t>& blockRange)
-		{
-			std::span<uint64_t> ids{ appendedParticles.id.data() + haloAppendLocalIdxBase, N_localHalo };
-			GatherParticleField(ids, oldParticles.id, localHaloLocalIdxs, blockRange);
-			if constexpr (Payload::hasBodyIds)
-			{
-				std::span<uint32_t> bodyIds{ appendedParticles.bodyId.data() + haloAppendLocalIdxBase, N_localHalo };
-				GatherParticleField(bodyIds, oldParticles.bodyId, localHaloLocalIdxs, blockRange);
-			}
-
-			for (uint32_t fieldIdx = 0; fieldIdx != Payload::N_fields; fieldIdx++)
-			{
-				std::span<float> dstValues{ appendedFields[fieldIdx]->data() + haloAppendLocalIdxBase, N_localHalo };
-				GatherParticleField(dstValues, srcFields[fieldIdx], localHaloLocalIdxs, blockRange);
-			}
-		});
-		appendLocalIdx += N_localHalo;
-	}
-
-	// append halo particles received from other ranks
-	for (const RankBuffers& rankBuffers : rankBuffers_)
-	{
-		const auto& recvParticles = rankBuffers.*recvHaloParticles;
-		recvParticles.CopyBulkToLocalParticles(appendedParticles, appendLocalIdx);
-		appendLocalIdx += recvParticles.Size();
-	}
-
-	// validate rebuilt counts (and particle IDs in debug builds)
-	if (appendLocalIdx != N_appended)
-	{
-		if (failMsg)
-		{
-			*failMsg = std::string("Prepared ") + Payload::particleTypeName +
-				" particle mutation count is inconsistent.";
-		}
-		return false;
-	}
-	#if defined(_DEBUG)
-	if (!ValidatePreparedParticleIds(
-		N_oldOwned,
-		oldParticles.id,
-		appendedParticles.id,
-		N_global,
-		Payload::particleTypeName,
-		failMsg))
-	{
-		return false;
-	}
-	#endif
-
-	// validate rigid particle IDs and body attachments across the rebuilt layout
-	if constexpr (Payload::hasBodyIds)
-	{
-		const auto appendedView = appendedParticles.constView();
-		#if defined(_DEBUG)
-		ResizeVectorWithExtraCapacity(migratedParticleIdScratch_, N_local, scratchBufferExtraAllocCapacityPct_);
-		#endif
-		for (uint32_t localIdx = 0; localIdx != N_local; localIdx++)
-		{
-			const bool retained = localIdx < N_retained;
-			const auto& src = retained ? oldParticles : appendedView;
-			const uint32_t srcLocalIdx = retained
-				? Sync::RetainedOldLocalIdx(compactionMoves, localIdx) : localIdx - N_retained;
-			const uint32_t bodyIdx = src.bodyId[srcLocalIdx];
-			if (src.id[srcLocalIdx] >= N_global)
-			{
-				if (failMsg) { *failMsg = "Invalid prepared rigid particle ID."; }
-				return false;
-			}
-			if (bodyIdx >= rigidBodies.N_)
-			{
-				if (failMsg) { *failMsg = "Invalid local rigid body index."; }
-				return false;
-			}
-			#if defined(_DEBUG)
-			migratedParticleIdScratch_[localIdx] = src.id[srcLocalIdx];
-			#endif
-		}
-	}
-	else
-	{
-		(void)rigidBodies;
-		(void)N_global;
-	}
-
-	// classify the rebuilt owned prefix
-	rebuiltParticleState.N_outer = countOuterParticles(N_owned, N_retained);
-
-	#if defined(_DEBUG)
-	if constexpr (Payload::hasBodyIds)
-	{
-		if (!rebuiltParticleState.IsValidLocalParticleState(migratedParticleIdScratch_, N_global, failMsg))
-		{
-			return false;
-		}
-	}
-	#endif
+	// fluid outer particles are listed with the solver sync lists, boundary and rigid ones are not tracked
+	rebuiltParticleState = {
+		.N_owned = static_cast<uint32_t>(N_owned_U64),
+		.N_halo = static_cast<uint32_t>(N_halo_U64) };
 
 	return rebuiltParticleState.IsValidLocalParticleLayout(N_local, failMsg);
 }
 
 bool ParticleRedistributionMgr::BuildExchangeRoutes(
+	Sim::I_DistributedParticleBackend& distParticleBackend,
 	const Sync::FluidConstView& particlesF,
 	const Sync::BoundaryConstView& particlesB,
 	const Sync::RigidConstView& particlesR,
@@ -1358,14 +692,17 @@ bool ParticleRedistributionMgr::BuildExchangeRoutes(
 			if (failMsg) { *failMsg = "Particle redistribution rank is out of range."; }
 			return false;
 		}
-		if (!ValidateParticleViews(
-			particlesF, particlesB,
-			particleStateF, particleStateB,
-			N_globalF, N_globalB, failMsg))
+		// the particle views are pulled in debug builds only, the backend checks their layouts while routing
+		#if defined(_DEBUG)
+		if (!ValidateFluidParticleView(particlesF, particleStateF, N_globalF, failMsg))
 		{
 			return false;
 		}
-
+		if (redistributeParticlesB &&
+			!ValidateBoundaryParticleView(particlesB, particleStateB, N_globalB, failMsg))
+		{
+			return false;
+		}
 		if (!particleStateR.IsValidLocalParticleState(particlesR.id, N_globalR, failMsg))
 		{
 			return false;
@@ -1374,6 +711,15 @@ bool ParticleRedistributionMgr::BuildExchangeRoutes(
 		{
 			return false;
 		}
+		#else
+		(void)particlesF;
+		(void)particlesB;
+		(void)particlesR;
+		(void)rigidBodies;
+		(void)N_globalF;
+		(void)N_globalB;
+		(void)N_globalR;
+		#endif
 
 		PrepareBuffers(N_ranks);
 	}
@@ -1381,7 +727,7 @@ bool ParticleRedistributionMgr::BuildExchangeRoutes(
 	try
 	{
 		const bool routesValid = RouteOwnedParticles(
-			particlesF, particlesB, particlesR, rigidBodies,
+			distParticleBackend,
 			particleStateF, particleStateB, particleStateR,
 			domainDecomp, redistributeParticlesB,
 			rank, N_ranks, failMsg);
@@ -1407,7 +753,6 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 	DistParticleState& particleStateF,
 	DistParticleState& particleStateB,
 	DistParticleState& particleStateR,
-	std::vector<uint32_t>& outerLocalIdxsF,
 	const Sync::RigidBodies& rigidBodies,
 	const IDomainDecomp& domainDecomp,
 	const MpiContext& mpiContext,
@@ -1433,17 +778,19 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		return mpiContext.AllTrue(value);
 	};
 
-	// build exchange routes directly from backend particle views
+	// build exchange routes through the backend, which routes and gathers the particles itself
 	try
 	{
 		{
+			#if defined(_DEBUG)
 			particlesF = distParticleBackend.GetFluidParticleView();
-			particlesB = distParticleBackend.GetBoundaryParticleView();
+			if (redistributeParticlesB) { particlesB = distParticleBackend.GetBoundaryParticleView(); }
 			particlesR = distParticleBackend.GetRigidParticleView();
+			#endif
 		}
 
 		localOk = BuildExchangeRoutes(
-			particlesF, particlesB, particlesR, rigidBodies,
+			distParticleBackend, particlesF, particlesB, particlesR, rigidBodies,
 			particleStateF, particleStateB, particleStateR,
 			domainDecomp, redistributeParticlesB,
 			rank, N_ranks, N_globalF, N_globalB, N_globalR, failMsg);
@@ -1452,7 +799,7 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		if (localOk)
 		{
 			PackSendBuffers(
-				particlesF, particlesB, particlesR,
+				distParticleBackend,
 				redistributeParticlesB,
 				rank, N_ranks);
 		}
@@ -1472,7 +819,7 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		mpiContext.AllToAllInts(
 			sendCounts_, recvCounts_,
 			PARTICLE_REDISTRIBUTION_LANE_COUNT);
-		localOk = PrepareReceiveBuffers(rank, N_ranks, failMsg);
+		localOk = PrepareReceiveBuffers(distParticleBackend, rank, N_ranks, failMsg);
 	}
 	catch (const std::exception& ex)
 	{
@@ -1483,68 +830,33 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 
 	// transfer migration and halo payloads together
 	{
-		ExchangePayloads(rank, N_ranks, mpiContext);
+		ExchangePayloads(distParticleBackend, redistributeParticlesB, rank, N_ranks, mpiContext);
 	}
 
 	// prepare retained compaction, appended storage, and matching metadata
 	// (backend mutation starts only after every rank completes this preparation)
 	try
 	{
-		const float haloRadius = simParams.distHaloRadius;
-		localOk = PrepareParticleMutation<FluidPayload>(
-			particlesF, particleStateF.N_owned,
-			routes_.N_keptOwnedF, routes_.ownedFluidLocalIdxs_ByDstRank, routes_.localHaloFluidLocalIdxs,
-			&RankBuffers::recvOwnedParticlesF, &RankBuffers::recvHaloParticlesF,
+		localOk = PrepareBackendAppendedParticleMutation(
+			particleStateF.N_owned, particleStateF.N_owned + particleStateF.N_halo, routes_.N_keptOwnedF,
+			routes_.ownedFluidLocalIdxs_ByDstRank, routes_.localHaloFluidLocalIdxs.size(),
 			redistStats_.N_recvOwnedF, redistStats_.N_recvHaloF,
-			rigidBodies, N_globalF,
-			compactionMovesF_, appendedParticlesF_, rebuiltParticleStateF_,
-			[&](const uint32_t N_owned, const uint32_t N_retained)
-			{
-				// routing already flagged retained outer particles
-				ApplyCompactionMovesToFlags(compactionMovesF_, routes_.fluidIsOuterOwned_ByLocalIdx);
-				return CollectPreparedOuterFluidLocalIdxs(
-					N_owned, N_retained, routes_.fluidIsOuterOwned_ByLocalIdx,
-					appendedParticlesF_.constView(), domainDecomp, rank, haloRadius,
-					ownedClassificationWorkBuffers_, rebuiltOuterLocalIdxsF_,
-					scratchBufferExtraAllocCapacityPct_);
-			},
-			failMsg);
+			compactionMovesF_, rebuiltParticleStateF_, failMsg);
 		if (localOk && redistributeParticlesB)
 		{
-			localOk = PrepareParticleMutation<BoundaryPayload>(
-				particlesB, particleStateB.N_owned,
-				routes_.N_keptOwnedB, routes_.ownedBoundaryLocalIdxs_ByDstRank, routes_.localHaloBoundaryLocalIdxs,
-				&RankBuffers::recvOwnedParticlesB, &RankBuffers::recvHaloParticlesB,
+			localOk = PrepareBackendAppendedParticleMutation(
+				particleStateB.N_owned, particleStateB.N_owned + particleStateB.N_halo, routes_.N_keptOwnedB,
+				routes_.ownedBoundaryLocalIdxs_ByDstRank, routes_.localHaloBoundaryLocalIdxs.size(),
 				redistStats_.N_recvOwnedB, redistStats_.N_recvHaloB,
-				rigidBodies, N_globalB,
-				compactionMovesB_, appendedParticlesB_, rebuiltParticleStateB_,
-				[&](const uint32_t N_owned, const uint32_t N_retained)
-				{
-					// routing already flagged retained outer particles
-					ApplyCompactionMovesToFlags(compactionMovesB_, routes_.boundaryIsOuterOwned_ByLocalIdx);
-					return CountPreparedOuterBoundaryParticles(
-						N_owned, N_retained, routes_.boundaryIsOuterOwned_ByLocalIdx,
-						appendedParticlesB_.constView(), domainDecomp, rank, haloRadius);
-				},
-				failMsg);
+				compactionMovesB_, rebuiltParticleStateB_, failMsg);
 		}
 		if (localOk)
 		{
-			localOk = PrepareParticleMutation<RigidPayload>(
-				particlesR, particleStateR.N_owned,
-				routes_.N_keptOwnedR, routes_.ownedRigidLocalIdxs_ByDstRank, routes_.localHaloRigidLocalIdxs,
-				&RankBuffers::recvOwnedParticlesR, &RankBuffers::recvHaloParticlesR,
+			localOk = PrepareBackendAppendedParticleMutation(
+				particleStateR.N_owned, particleStateR.N_owned + particleStateR.N_halo, routes_.N_keptOwnedR,
+				routes_.ownedRigidLocalIdxs_ByDstRank, routes_.localHaloRigidLocalIdxs.size(),
 				redistStats_.N_recvOwnedR, redistStats_.N_recvHaloR,
-				rigidBodies, N_globalR,
-				compactionMovesR_, appendedParticlesR_, rebuiltParticleStateR_,
-				[&](const uint32_t N_owned, const uint32_t N_retained)
-				{
-					return CountPreparedOuterRigidParticles(
-						N_owned, N_retained, compactionMovesR_,
-						particlesR, appendedParticlesR_.constView(), rigidBodies,
-						domainDecomp, rank, haloRadius);
-				},
-				failMsg);
+				compactionMovesR_, rebuiltParticleStateR_, failMsg);
 		}
 	}
 	catch (const std::exception& ex)
@@ -1557,21 +869,18 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 	// apply prepared fluid, boundary, and rigid mutations
 	try
 	{
-		const Sim::ParticleRedistributionMutation<Sync::FluidParticles> mutationF{
+		const Sim::FluidRedistributionMutation mutationF{
 			.N_retained = routes_.N_keptOwnedF,
 			.N_owned = rebuiltParticleStateF_.N_owned,
-			.compactionMoves = compactionMovesF_,
-			.appendedParticles = appendedParticlesF_ };
-		const Sim::ParticleRedistributionMutation<Sync::BoundaryParticles> mutationB{
+			.compactionMoves = compactionMovesF_ };
+		const Sim::BoundaryRedistributionMutation mutationB{
 			.N_retained = routes_.N_keptOwnedB,
 			.N_owned = rebuiltParticleStateB_.N_owned,
-			.compactionMoves = compactionMovesB_,
-			.appendedParticles = appendedParticlesB_ };
-		const Sim::ParticleRedistributionMutation<Sync::RigidParticles> mutationR{
+			.compactionMoves = compactionMovesB_ };
+		const Sim::RigidRedistributionMutation mutationR{
 			.N_retained = routes_.N_keptOwnedR,
 			.N_owned = rebuiltParticleStateR_.N_owned,
-			.compactionMoves = compactionMovesR_,
-			.appendedParticles = appendedParticlesR_ };
+			.compactionMoves = compactionMovesR_ };
 		distParticleBackend.ApplyParticleRedistribution(
 			mutationF,
 			redistributeParticlesB ? &mutationB : nullptr,
@@ -1587,7 +896,6 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 
 	// publish matching metadata only after every backend mutation succeeded
 	std::swap(particleStateF, rebuiltParticleStateF_);
-	std::swap(outerLocalIdxsF, rebuiltOuterLocalIdxsF_);
 	if (redistributeParticlesB)
 	{
 		std::swap(particleStateB, rebuiltParticleStateB_);

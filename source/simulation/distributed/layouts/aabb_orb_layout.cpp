@@ -346,32 +346,21 @@ int AABBOrbLayout::OwnerRank(const glm::vec3& position) const
 	return nodes_[nodeIdx].rankBegin;
 }
 
-bool AABBOrbLayout::IsInnerOwnedParticle(
-	const int rank,
-	const glm::vec3& position,
-	const float haloRadius) const
+void AABBOrbLayout::FillOwnerLookupData(DomainDecompLookupData& data) const
 {
-	// inner particle queries require the radius used to build the halo bounds
-	if (std::max(0.0f, haloRadius) != haloRadius_)
+	data.orbNodes.resize(nodes_.size());
+	for (uint64_t nodeIdx = 0; nodeIdx != nodes_.size(); nodeIdx++)
 	{
-		throw std::runtime_error(
-			"AABBOrbLayout inner particle query radius does not match the build halo radius.");
-	}
-
-	if (OwnerRank(position) != rank) { return false; }
-
-	const AABBRankSubdomain& localSubdomain = Subdomain(rank);
-
-	for (const int neighborRank : localSubdomain.neighborRanks)
-	{
-		// outer owned particles are needed by at least one neighbor rank
-		if (Subdomain(neighborRank).haloBounds.Contains(position))
+		const AABBOrbNode& node = nodes_[nodeIdx];
+		data.orbNodes[nodeIdx] =
 		{
-			return false;
-		}
+			.rankBegin = node.rankBegin,
+			.lowerNode = node.lowerNode,
+			.upperNode = node.upperNode,
+			.splitAxis = node.splitAxis,
+			.splitPosition = node.splitPosition
+		};
 	}
-
-	return true;
 }
 
 const std::vector<int>& AABBOrbLayout::NeighborRanks(const int rank) const

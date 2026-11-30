@@ -9,6 +9,7 @@
 
 // internal
 #include "source/base/enum_hub.h"
+#include "domain_decomp_lookup.h"
 #include "domain_geometry.h"
 
 
@@ -63,11 +64,6 @@ namespace Dist
 		// owner query used for migration and local classification
 		virtual int OwnerRank(const glm::vec3& position) const = 0;
 
-		virtual bool IsInnerOwnedParticle(
-			int rank,
-			const glm::vec3& position,
-			float haloRadius) const = 0;
-
 		virtual const std::vector<int>& NeighborRanks(int rank) const = 0;
 
 		// bounded rank extents for diagnostics, particle halos extend past outer global faces
@@ -86,9 +82,18 @@ namespace Dist
 			const DomainDecompRepartitionProfile& profile,
 			std::span<const double> loadByRank,
 			Base::LoadBalanceWeightModel weightModel) = 0;
+
+		// copies the owner lookup, halo extents, and neighbor ranks into plain arrays
+		virtual void FillLookupData(DomainDecompLookupData& data) const = 0;
 	};
 
 	// domain decomp factory
 	std::unique_ptr<IDomainDecomp> MakeDomainDecomp(Base::DomainDecompMethod method);
+
+	// fills the halo extents and neighbor ranks of every rank, shared by all decomp strategies
+	void FillHaloLookupData(
+		const IDomainDecomp& domainDecomp,
+		int N_ranks,
+		DomainDecompLookupData& data);
 
 } // namespace Dist

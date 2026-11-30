@@ -70,7 +70,6 @@ namespace Mem
 		Neighbors_ListStorageR,         // data structures used for the storage of references involving rigid particles
 
 		Dist_LocalState,                // backend-agnostic rank-local owned + halo particle state
-		Dist_ParticleMetadata,          // distributed ownership/classification/index-map metadata
 		Dist_ExchangeBuffers,           // persistent distributed send/receive/aggregation buffers
 		Dist_Misc,                      // reusable distributed rebuild/export scratches and other misc buffers
 
@@ -210,14 +209,6 @@ namespace Mem
 				.tip =
 				"Memory used/allocated by backend-agnostic rank-local owned and\n"
 				"halo particle arrays"
-			},
-			{
-				.bucket = MemBucket::Dist_ParticleMetadata,
-				.type = Base::ParticleType::Fluid,
-				.name = "dist particle metadata",
-				.tip =
-				"Memory used/allocated by distributed particle class lists and\n"
-				"local/global index maps"
 			},
 			{
 				.bucket = MemBucket::Dist_ExchangeBuffers,

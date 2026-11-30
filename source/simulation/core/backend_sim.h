@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 // internal
@@ -34,6 +35,16 @@ namespace Sync
 
 } // namespace Sync
 #endif
+
+namespace Dist
+{
+	class IDomainDecomp;
+	struct ParticleRouteOutputs;
+	struct ParticleRoutingWorkBuffers;
+	struct FluidSolverSyncListInput;
+	struct FluidSolverSyncListOutput;
+
+} // namespace Dist
 
 namespace Sim
 {
@@ -84,13 +95,6 @@ namespace Sim
 
 		virtual ~I_DistributedFluidSolverSync() = default;
 
-		// hands the send and receive local index lists of the latest plan over by swapping storage
-		// (peer-major in the local layout the plan was built on, the receiver keeps them valid across re-orders)
-		virtual void SwapFluidSyncLocalIdxs(
-			Base::DistHaloMode haloExtent,
-			std::vector<uint32_t>& sendLocalIdxs,
-			std::vector<uint32_t>& recvLocalIdxs) = 0;
-
 		// split owner-to-halo exchange of per-particle payloads packed in the order of the index lists
 		// (payloads stay untouched until the exchange ends, and may be device memory under CUDA-aware MPI)
 		virtual void BeginFluidHaloExchange(
@@ -116,14 +120,47 @@ namespace Sim
 		return nbrCountFB > 0 || nbrCountFR > 0 || nbrCountFF < nbrCountThreshold;
 	}
 
-	// compaction moves and appended particles of one species, validated by the caller before the backend applies them
-	template <typename Particles>
-	struct ParticleRedistributionMutation
+	// fluid compaction moves, the backend appends the received payloads and the local halos itself
+	struct FluidRedistributionMutation
 	{
 		uint32_t N_retained = 0;
 		uint32_t N_owned = 0;
 		std::span<const Sync::ParticleCompactionMove> compactionMoves;
-		const Particles& appendedParticles;
+	};
+
+	// boundary compaction moves, the backend appends the received payloads and the local halos itself
+	struct BoundaryRedistributionMutation
+	{
+		uint32_t N_retained = 0;
+		uint32_t N_owned = 0;
+		std::span<const Sync::ParticleCompactionMove> compactionMoves;
+	};
+
+	// rigid compaction moves, the backend appends the received payloads and the local halos itself
+	struct RigidRedistributionMutation
+	{
+		uint32_t N_retained = 0;
+		uint32_t N_owned = 0;
+		std::span<const Sync::ParticleCompactionMove> compactionMoves;
+	};
+
+	// payload fields of migrated or halo fluid particles, in packed order x, y, z, xVel, yVel, zVel, pressure
+	// (the fields velPred, accPress, sourceTerm, diagElem, and density are omitted,
+	// because the following solver step re-writes them before reading them)
+	inline constexpr uint32_t N_FLUID_PAYLOAD_FIELDS = 7;
+
+	// payload fields of migrated or halo boundary particles, in packed order x, y, z, volB, psiB
+	inline constexpr uint32_t N_BOUNDARY_PAYLOAD_FIELDS = 5;
+
+	// payload fields of migrated or halo rigid particles, in packed order bodyId (as uint32 bits), xPosRel, yPosRel, zPosRel, volR, psiR
+	inline constexpr uint32_t N_RIGID_PAYLOAD_FIELDS = 6;
+
+	// byte ranges of one payload segment, its ids then its payload field blocks
+	// (device memory on the GPU, handed to CUDA-aware MPI)
+	struct PayloadSegmentBytes
+	{
+		std::span<std::byte> ids;
+		std::span<std::byte> fields;
 	};
 
 	// optional backend capability for distributed execution (particle exchange between ranks and rank-local work)
@@ -139,12 +176,64 @@ namespace Sim
 		virtual Sync::RigidConstView GetRigidParticleView() const = 0;
 		virtual Sync::ParticlePositionConstView GetRigidParticleWorldPositionView() const = 0;
 
+		// fluid routing and redistribution payload calls
+		// (routes keep the owned index order within each destination, halos of this rank go to the local halo route)
+		virtual bool RouteOwnedFluidParticles(
+			const Dist::IDomainDecomp& domainDecomp,
+			int rank, int N_ranks,
+			uint32_t N_ownedF, uint32_t N_localF,
+			const Dist::ParticleRouteOutputs& outputs,
+			Dist::ParticleRoutingWorkBuffers& workBuffers,
+			float extraAllocCapacityPct,
+			std::string* failMsg) = 0;
+		virtual void PackFluidRedistributionPayloads(
+			std::span<const std::span<const uint32_t>> localIdxs_BySegment) = 0;
+		virtual void ReserveFluidRedistributionReceives(
+			std::span<const uint32_t> N_particles_BySegment) = 0;
+		virtual PayloadSegmentBytes GetFluidRedistributionSendSegment(uint32_t segmentIdx) = 0;
+		virtual PayloadSegmentBytes GetFluidRedistributionRecvSegment(uint32_t segmentIdx) = 0;
+
+		// boundary routing and redistribution payload calls
+		// (used when boundary particles redistribute)
+		virtual bool RouteOwnedBoundaryParticles(
+			const Dist::IDomainDecomp& domainDecomp,
+			int rank, int N_ranks,
+			uint32_t N_ownedB, uint32_t N_localB,
+			const Dist::ParticleRouteOutputs& outputs,
+			Dist::ParticleRoutingWorkBuffers& workBuffers,
+			float extraAllocCapacityPct,
+			std::string* failMsg) = 0;
+		virtual void PackBoundaryRedistributionPayloads(
+			std::span<const std::span<const uint32_t>> localIdxs_BySegment) = 0;
+		virtual void ReserveBoundaryRedistributionReceives(
+			std::span<const uint32_t> N_particles_BySegment) = 0;
+		virtual PayloadSegmentBytes GetBoundaryRedistributionSendSegment(uint32_t segmentIdx) = 0;
+		virtual PayloadSegmentBytes GetBoundaryRedistributionRecvSegment(uint32_t segmentIdx) = 0;
+
+		// rigid routing and redistribution payload calls
+		// (routed by the rigid world positions)
+		virtual bool RouteOwnedRigidParticles(
+			const Dist::IDomainDecomp& domainDecomp,
+			int rank, int N_ranks,
+			uint32_t N_ownedR, uint32_t N_localR,
+			const Dist::ParticleRouteOutputs& outputs,
+			Dist::ParticleRoutingWorkBuffers& workBuffers,
+			float extraAllocCapacityPct,
+			std::string* failMsg) = 0;
+		virtual void PackRigidRedistributionPayloads(
+			std::span<const std::span<const uint32_t>> localIdxs_BySegment) = 0;
+		virtual void ReserveRigidRedistributionReceives(
+			std::span<const uint32_t> N_particles_BySegment) = 0;
+		virtual PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t segmentIdx) = 0;
+		virtual PayloadSegmentBytes GetRigidRedistributionRecvSegment(uint32_t segmentIdx) = 0;
+
 		// compacts retained particles in place through the compaction moves and appends migration + halo particles
 		// (appended fluid particles carry only id, positions, velocities, and pressure, boundary particles stay put without mutationB)
+		// (appends the payloads of the pack, reserve, and exchange calls of the same redistribution)
 		virtual void ApplyParticleRedistribution(
-			const ParticleRedistributionMutation<Sync::FluidParticles>& mutationF,
-			const ParticleRedistributionMutation<Sync::BoundaryParticles>* mutationB,
-			const ParticleRedistributionMutation<Sync::RigidParticles>& mutationR,
+			const FluidRedistributionMutation& mutationF,
+			const BoundaryRedistributionMutation* mutationB,
+			const RigidRedistributionMutation& mutationR,
 			const SimParams& params) = 0;
 
 		// copies/applies only dynamic rigid-body state used by distributed synchronization
@@ -157,15 +246,16 @@ namespace Sim
 			uint32_t N_ownedB,
 			uint32_t N_ownedR) = 0;
 
-		// takes over the send and receive local index lists of a freshly rebuilt fluid solver sync plan
-		virtual void TakeFluidSolverSyncLocalIdxs(
-			I_DistributedFluidSolverSync& distributedFluidSolverSync) = 0;
+		// builds the outer fluid list and the peer-major solver sync send and receive lists of the current layout,
+		// sorted by global ID within each peer slice (the backend keeps them valid across re-orders)
+		virtual bool BuildFluidSolverSyncLists(
+			const Dist::FluidSolverSyncListInput& input,
+			Dist::FluidSolverSyncListOutput& output,
+			std::string* failMsg) = 0;
 
-		// configures rank-authoritative particle work for distributed execution
-		// (the outer index list must be strictly ascending in the current local layout)
+		// configures rank-authoritative particle work for distributed execution from the latest solver sync lists
 		// (with DoubleHalo, the single-halo receive list adds the first halo layer to the pressure acceleration)
 		virtual bool ConfigureDistributedStep(
-			const std::vector<uint32_t>& outerLocalIdxsF,
 			I_DistributedFluidSolverSync& distributedFluidSolverSync) = 0;
 
 		// packs the owned particles into an export snapshot, with near-surface flags of halos taken from their owners

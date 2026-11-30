@@ -244,33 +244,10 @@ int AABBSlabLayout::OwnerRank(const glm::vec3& position) const
 	return std::clamp(ownerRank, 0, N_ranks - 1);
 }
 
-bool AABBSlabLayout::IsInnerOwnedParticle(
-	const int rank,
-	const glm::vec3& position,
-	const float haloRadius) const
+void AABBSlabLayout::FillOwnerLookupData(DomainDecompLookupData& data) const
 {
-	// stored halo bounds already expand each subdomain by the build halo radius,
-	// so they only answer this query for the radius used to build the decomp
-	if (std::max(0.0f, haloRadius) != haloRadius_)
-	{
-		throw std::runtime_error(
-			"AABBSlabLayout inner particle query radius does not match the build halo radius.");
-	}
-
-	if (OwnerRank(position) != rank) { return false; }
-
-	const AABBRankSubdomain& localSubdomain = Subdomain(rank);
-
-	for (const int neighborRank : localSubdomain.neighborRanks)
-	{
-		// outer owned particles are needed by at least one neighbor rank
-		if (Subdomain(neighborRank).haloBounds.Contains(position))
-		{
-			return false;
-		}
-	}
-
-	return true;
+	data.splitAxis = splitAxis_;
+	data.splitPositions = splitPositions_;
 }
 
 const std::vector<int>& AABBSlabLayout::NeighborRanks(const int rank) const

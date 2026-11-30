@@ -94,7 +94,6 @@ namespace Dist
 
 		uint64_t N_maxBackendMemAllocBytes = 0;
 		uint64_t N_maxDistLocalStateMemAllocBytes = 0;
-		uint64_t N_maxDistParticleMetadataMemAllocBytes = 0;
 		uint64_t N_maxDistExchangeBuffersMemAllocBytes = 0;
 		uint64_t N_maxDistMiscMemAllocBytes = 0;
 		uint64_t N_maxTotalTrackedMemAllocBytes = 0;

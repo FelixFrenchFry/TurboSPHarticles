@@ -96,16 +96,11 @@ namespace
 		auto& mpi = *mpiContext;
 		auto& backend = *simBackend.GetDistributedParticleBackend();
 		ASSERT_TRUE(mpi.AllTrue(backend.ConfigureDistributedParticleLayout(fluidState.N_owned, 0, 0)));
-		const auto fluid = backend.GetFluidParticleView();
-		std::vector<uint32_t> outerLocalIdxs;
-		Dist::ClassifyOwnedFluidParticlesIntoInnerOuter(
-			fluidState, fluid, decomp, mpi.Rank(), params.distHaloRadius, &outerLocalIdxs);
 
 		std::string failMsg;
-		ASSERT_TRUE(mpi.AllTrue(sync.Rebuild(fluid, fluidState, outerLocalIdxs, decomp,
+		ASSERT_TRUE(mpi.AllTrue(sync.Rebuild(backend, fluidState, decomp,
 			params.kernelRadius, params.distHaloMode, N_global, mpi, &failMsg))) << failMsg;
-		backend.TakeFluidSolverSyncLocalIdxs(sync);
-		ASSERT_TRUE(mpi.AllTrue(backend.ConfigureDistributedStep(outerLocalIdxs, sync)));
+		ASSERT_TRUE(mpi.AllTrue(backend.ConfigureDistributedStep(sync)));
 		simBackend.ExecuteFullSimStep(params, 1);
 	}
 
@@ -304,6 +299,7 @@ namespace
 			fluid.xVel[i] = velocity.x;
 			fluid.yVel[i] = velocity.y;
 			fluid.zVel[i] = velocity.z;
+			fluid.pressure[i] = 50.0f + value;
 
 			boundary.id[i] = id;
 			boundary.xPos[i] = position.x;
@@ -336,12 +332,28 @@ namespace
 		ASSERT_EQ(std::vector<uint64_t>(actualIds.begin(), actualIds.end()), expectedIds);
 	}
 
+	class ParticleRedistributionTests : public testing::TestWithParam<Base::BackendType> {};
+
 	// checks retained owners, migrated owners, and both sources of halos for every species
-	TEST(ParticleRedistributionTests, PreservesFieldsAcrossMigrationAndHaloExchange)
+	TEST_P(ParticleRedistributionTests, PreservesFieldsAcrossMigrationAndHaloExchange)
 	{
 		auto& mpi = *mpiContext;
 		const int rank = mpi.Rank();
 		SCOPED_TRACE(rank);
+		const auto backendType = GetParam();
+		if (backendType == Base::BackendType::GPU)
+		{
+#ifdef TURBOSPHARTICLES_WITH_CUDA
+			if (!Dist::MpiAcceptsCudaDeviceMemory())
+			{
+				GTEST_SKIP() << "MPI is not CUDA-aware";
+			}
+			ASSERT_TRUE(mpiContext->AllTrue(Dist::SelectNodeLocalCudaDevice(*mpiContext)));
+#else
+			GTEST_SKIP() << "Built without CUDA";
+#endif
+		}
+
 		const auto params = MakeParams(Base::DistHaloMode::SingleHalo);
 		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Slabs);
 		decomp->Build({ slabBounds, params.distHaloRadius, N_ranks });
@@ -353,28 +365,31 @@ namespace
 		const std::array<std::vector<uint64_t>, N_ranks> expectedIds{ {
 			{ 2, 1, 3, 0, 4 }, { 5, 4, 0, 3, 1, 6 }, { 6, 5 }
 		} };
-		const std::array<std::vector<uint32_t>, N_ranks> expectedOuterLocalIdxs{ {
-			{ 1, 2 }, { 0, 1, 2 }, { 0 }
-		} };
+		const std::array<uint32_t, N_ranks> expectedOuterCounts{ 2, 3, 1 };
 
 		auto state = MakeRedistributionState(initialIds[rank]);
 		const auto rigidBodies = state.rigidBodies;
 		const uint32_t N_owned = state.particlesF.N_;
 		constexpr uint64_t N_global = redistributionPositions.size();
 		Bench::BenchmarksTracker benchmarks(params);
-		Sim::SimBackend_CPU backend(benchmarks);
-		backend.SetSimDomainBounds(slabBounds.min, slabBounds.max);
-		backend.PullFromUniversalSimState(state, params);
+		const auto simBackend = Sim::MakeSimBackend(backendType, benchmarks);
+		simBackend->SetSimDomainBounds(slabBounds.min, slabBounds.max);
+		simBackend->PullFromUniversalSimState(state, params);
+		auto& backend = *simBackend->GetDistributedParticleBackend();
 		Dist::DistParticleState fluidState, boundaryState, rigidState;
 		fluidState.N_owned = N_owned;
 		boundaryState.N_owned = N_owned;
 		rigidState.N_owned = N_owned;
 		Dist::ParticleRedistributionMgr redistribution;
-		std::vector<uint32_t> outerLocalIdxs;
 		std::string failMsg;
 		ASSERT_TRUE(redistribution.RedistributeParticles(
-			backend, fluidState, boundaryState, rigidState, outerLocalIdxs, rigidBodies, *decomp, mpi,
+			backend, fluidState, boundaryState, rigidState, rigidBodies, *decomp, mpi,
 			params, true, N_global, N_global, N_global, &failMsg)) << failMsg;
+
+		// the outer fluid particles are counted with the solver sync lists
+		Dist::FluidSolverSyncMgr sync;
+		ASSERT_TRUE(mpi.AllTrue(sync.Rebuild(backend, fluidState, *decomp, params.kernelRadius,
+			params.distHaloMode, N_global, mpi, &failMsg))) << failMsg;
 
 		const auto& stats = redistribution.GetStats();
 		const uint32_t N_recvOwned = rank < 2 ? 1u : 0u;
@@ -385,18 +400,18 @@ namespace
 		EXPECT_EQ(stats.N_recvHaloF, N_recvHalo);
 		EXPECT_EQ(stats.N_recvHaloB, N_recvHalo);
 		EXPECT_EQ(stats.N_recvHaloR, N_recvHalo);
-		EXPECT_EQ(outerLocalIdxs, expectedOuterLocalIdxs[rank]);
 
 		const auto actualF = backend.GetFluidParticleView();
 		const auto actualB = backend.GetBoundaryParticleView();
 		const auto actualR = backend.GetRigidParticleView();
-		const uint32_t N_outer = static_cast<uint32_t>(expectedOuterLocalIdxs[rank].size());
+		const uint32_t N_outer = expectedOuterCounts[rank];
 		ASSERT_NO_FATAL_FAILURE(ExpectRedistributedLayout(
 			"fluid", fluidState, actualF.N_, actualF.id, expectedIds[rank], N_owned, N_outer));
+		// boundary and rigid outer particles are not tracked
 		ASSERT_NO_FATAL_FAILURE(ExpectRedistributedLayout(
-			"boundary", boundaryState, actualB.N_, actualB.id, expectedIds[rank], N_owned, N_outer));
+			"boundary", boundaryState, actualB.N_, actualB.id, expectedIds[rank], N_owned, 0));
 		ASSERT_NO_FATAL_FAILURE(ExpectRedistributedLayout(
-			"rigid", rigidState, actualR.N_, actualR.id, expectedIds[rank], N_owned, N_outer));
+			"rigid", rigidState, actualR.N_, actualR.id, expectedIds[rank], N_owned, 0));
 
 		for (uint32_t i = 0; i < actualF.N_; i++)
 		{
@@ -410,6 +425,7 @@ namespace
 			EXPECT_EQ(actualF.xVel[i], velocity.x);
 			EXPECT_EQ(actualF.yVel[i], velocity.y);
 			EXPECT_EQ(actualF.zVel[i], velocity.z);
+			EXPECT_EQ(actualF.pressure[i], 50.0f + static_cast<float>(id));
 
 			EXPECT_EQ(actualB.xPos[i], position.x);
 			EXPECT_EQ(actualB.yPos[i], position.y);
@@ -427,6 +443,13 @@ namespace
 		}
 	}
 
+	INSTANTIATE_TEST_SUITE_P(Backends, ParticleRedistributionTests,
+		testing::Values(Base::BackendType::CPU, Base::BackendType::GPU),
+		[](const testing::TestParamInfo<Base::BackendType>& info)
+		{
+			return Base::ToCString(info.param);
+		});
+
 	// provides malformed backend views through the public redistribution entry point
 	class RigidRedistributionTestBackend final : public Sim::I_DistributedParticleBackend
 	{
@@ -438,10 +461,56 @@ namespace
 		Sync::BoundaryConstView GetBoundaryParticleView() const override { return {}; }
 		Sync::RigidConstView GetRigidParticleView() const override { return rigidView_; }
 		Sync::ParticlePositionConstView GetRigidParticleWorldPositionView() const override { return {}; }
+		bool RouteOwnedFluidParticles(
+			const Dist::IDomainDecomp& domainDecomp, const int rank, const int N_ranks,
+			const uint32_t N_ownedF, const uint32_t N_localF,
+			const Dist::ParticleRouteOutputs& outputs, Dist::ParticleRoutingWorkBuffers& workBuffers,
+			const float extraAllocCapacityPct, std::string* failMsg) override
+		{
+			// no fluid particles, so the routes stay empty
+			return Dist::RouteOwnedParticleIndices_Parallel<false>(
+				N_ownedF, N_localF, [](const uint32_t) { return glm::vec3(0.0f); },
+				outputs, workBuffers, domainDecomp, rank, N_ranks, extraAllocCapacityPct, "Fluid", failMsg);
+		}
+		void PackFluidRedistributionPayloads(std::span<const std::span<const uint32_t>>) override {}
+		void ReserveFluidRedistributionReceives(std::span<const uint32_t>) override {}
+		Sim::PayloadSegmentBytes GetFluidRedistributionSendSegment(uint32_t) override { return {}; }
+		Sim::PayloadSegmentBytes GetFluidRedistributionRecvSegment(uint32_t) override { return {}; }
+		bool RouteOwnedBoundaryParticles(
+			const Dist::IDomainDecomp&, int, int, uint32_t, uint32_t,
+			const Dist::ParticleRouteOutputs&, Dist::ParticleRoutingWorkBuffers&, float, std::string*) override
+		{
+			ADD_FAILURE() << "Boundary particles do not redistribute in this test";
+			return false;
+		}
+		void PackBoundaryRedistributionPayloads(std::span<const std::span<const uint32_t>>) override {}
+		void ReserveBoundaryRedistributionReceives(std::span<const uint32_t>) override {}
+		Sim::PayloadSegmentBytes GetBoundaryRedistributionSendSegment(uint32_t) override { return {}; }
+		Sim::PayloadSegmentBytes GetBoundaryRedistributionRecvSegment(uint32_t) override { return {}; }
+		bool RouteOwnedRigidParticles(
+			const Dist::IDomainDecomp& domainDecomp, const int rank, const int N_ranks,
+			const uint32_t N_ownedR, const uint32_t N_localR,
+			const Dist::ParticleRouteOutputs& outputs, Dist::ParticleRoutingWorkBuffers& workBuffers,
+			const float extraAllocCapacityPct, std::string* failMsg) override
+		{
+			// only the ranks without rigid particles hold a valid view
+			if (N_ownedR != 0)
+			{
+				ADD_FAILURE() << "Malformed rigid particle view reached backend routing";
+				return false;
+			}
+			return Dist::RouteOwnedParticleIndices_Parallel<true>(
+				N_ownedR, N_localR, [](const uint32_t) { return glm::vec3(0.0f); },
+				outputs, workBuffers, domainDecomp, rank, N_ranks, extraAllocCapacityPct, "Rigid", failMsg);
+		}
+		void PackRigidRedistributionPayloads(std::span<const std::span<const uint32_t>>) override {}
+		void ReserveRigidRedistributionReceives(std::span<const uint32_t>) override {}
+		Sim::PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t) override { return {}; }
+		Sim::PayloadSegmentBytes GetRigidRedistributionRecvSegment(uint32_t) override { return {}; }
 		void ApplyParticleRedistribution(
-			const Sim::ParticleRedistributionMutation<Sync::FluidParticles>&,
-			const Sim::ParticleRedistributionMutation<Sync::BoundaryParticles>*,
-			const Sim::ParticleRedistributionMutation<Sync::RigidParticles>&,
+			const Sim::FluidRedistributionMutation&,
+			const Sim::BoundaryRedistributionMutation*,
+			const Sim::RigidRedistributionMutation&,
 			const Sim::SimParams&) override
 		{
 			ADD_FAILURE() << "Malformed rigid particle view reached backend mutation";
@@ -449,9 +518,12 @@ namespace
 		void CopyRigidBodyStateTo(Sync::RigidBodies&) const override {}
 		bool ApplyRigidBodyStateFrom(const Sync::RigidBodies&) override { return false; }
 		bool ConfigureDistributedParticleLayout(uint32_t, uint32_t, uint32_t) override { return false; }
-		void TakeFluidSolverSyncLocalIdxs(Sim::I_DistributedFluidSolverSync&) override {}
-		bool ConfigureDistributedStep(
-			const std::vector<uint32_t>&, Sim::I_DistributedFluidSolverSync&) override
+		bool BuildFluidSolverSyncLists(
+			const Dist::FluidSolverSyncListInput&, Dist::FluidSolverSyncListOutput&, std::string*) override
+		{
+			return false;
+		}
+		bool ConfigureDistributedStep(Sim::I_DistributedFluidSolverSync&) override
 		{
 			return false;
 		}
@@ -472,6 +544,7 @@ namespace
 		InvalidBodyIndex
 	};
 
+	// the manager checks the rigid view in debug builds only
 	void ExpectRigidRedistributionFailure(const RigidViewFault fault)
 	{
 		auto& mpi = *mpiContext;
@@ -507,10 +580,9 @@ namespace
 		Dist::ParticleRedistributionMgr redistribution;
 		Dist::DistParticleState fluidState, boundaryState, rigidState;
 		rigidState.N_owned = rigid.N_;
-		std::vector<uint32_t> outerLocalIdxs;
 		std::string failMsg;
 		EXPECT_FALSE(redistribution.RedistributeParticles(
-			backend, fluidState, boundaryState, rigidState, outerLocalIdxs, bodies, *decomp, mpi,
+			backend, fluidState, boundaryState, rigidState, bodies, *decomp, mpi,
 			params, false, 0, 0, 1, &failMsg));
 		if (rank == 0) { EXPECT_FALSE(failMsg.empty()); }
 		EXPECT_EQ(redistribution.GetStats().N_recvHaloR, 0u);
@@ -519,12 +591,18 @@ namespace
 	// a truncated body-ID span must fail before exchanging halos or mutating the backend
 	TEST(RigidRedistributionTests, RejectsShortBodyIdViewBeforeHaloExchange)
 	{
+		#if !defined(_DEBUG)
+		GTEST_SKIP() << "The rigid view is checked in debug builds only";
+		#endif
 		ExpectRigidRedistributionFailure(RigidViewFault::ShortBodyIds);
 	}
 
 	// an out-of-range body index must fail before exchanging halos or mutating the backend
 	TEST(RigidRedistributionTests, RejectsOutOfRangeBodyIndexBeforeHaloExchange)
 	{
+		#if !defined(_DEBUG)
+		GTEST_SKIP() << "The rigid view is checked in debug builds only";
+		#endif
 		ExpectRigidRedistributionFailure(RigidViewFault::InvalidBodyIndex);
 	}
 }

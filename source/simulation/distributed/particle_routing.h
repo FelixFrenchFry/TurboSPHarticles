@@ -40,6 +40,10 @@ namespace Dist
 		// destinations decided by the counting pass, indexed by position in the owned index list
 		std::vector<uint16_t> ownerRank_ByOwnedIdx;
 
+		// set when any neighbor needs the particle as halo data, indexed by local particle index
+		// (only owned entries carry a value)
+		std::vector<uint8_t> isOuterOwned_ByLocalIdx;
+
 		// rank halo bounds re-read by the halo destination test of every routed particle
 		std::vector<AABB> haloExtentAABB_ByRank;
 	};
@@ -50,7 +54,6 @@ namespace Dist
 		std::vector<std::vector<uint32_t>>& haloLocalIdxs_ByDstRank;
 		uint32_t& N_keptOwned;
 		std::vector<uint32_t>& localHaloLocalIdxs;
-		std::vector<uint8_t>& isOuterOwned_ByLocalIdx;
 	};
 
 	template <typename T>
@@ -125,10 +128,9 @@ namespace Dist
 			N_owned,
 			extraAllocCapacityPct);
 
-		// used to skip halo checks for inner particles and retained for later classification
-		// indexed by local particle index (only owned entries carry a value)
-		auto& isOuterOwned_ByLocalIdx = outputs.isOuterOwned_ByLocalIdx;
-		ResizeVectorWithExtraCapacity(
+		// used to skip halo checks for inner particles in the scatter pass
+		auto& isOuterOwned_ByLocalIdx = workBuffers.isOuterOwned_ByLocalIdx;
+		Base::ResizeGrowScratchVector(
 			isOuterOwned_ByLocalIdx,
 			N_local,
 			extraAllocCapacityPct);

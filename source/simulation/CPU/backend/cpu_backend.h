@@ -12,6 +12,7 @@
 #include "source/eval/bench/benchmarks.h"
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/parameters_sim.h"
+#include "source/simulation/distributed/fluid_solver_sync_lists.h"
 #include "neighbor_lists.h"
 #include "rigid_solver.h"
 
@@ -69,10 +70,55 @@ namespace Sim
 		Sync::RigidConstView GetRigidParticleView() const override;
 		Sync::ParticlePositionConstView GetRigidParticleWorldPositionView() const override;
 
+		bool RouteOwnedFluidParticles(
+			const Dist::IDomainDecomp& domainDecomp,
+			int rank, int N_ranks,
+			uint32_t N_ownedF, uint32_t N_localF,
+			const Dist::ParticleRouteOutputs& outputs,
+			Dist::ParticleRoutingWorkBuffers& workBuffers,
+			float extraAllocCapacityPct,
+			std::string* failMsg) override;
+		void PackFluidRedistributionPayloads(
+			std::span<const std::span<const uint32_t>> localIdxs_BySegment) override;
+		void ReserveFluidRedistributionReceives(
+			std::span<const uint32_t> N_particles_BySegment) override;
+		PayloadSegmentBytes GetFluidRedistributionSendSegment(uint32_t segmentIdx) override;
+		PayloadSegmentBytes GetFluidRedistributionRecvSegment(uint32_t segmentIdx) override;
+
+		bool RouteOwnedBoundaryParticles(
+			const Dist::IDomainDecomp& domainDecomp,
+			int rank, int N_ranks,
+			uint32_t N_ownedB, uint32_t N_localB,
+			const Dist::ParticleRouteOutputs& outputs,
+			Dist::ParticleRoutingWorkBuffers& workBuffers,
+			float extraAllocCapacityPct,
+			std::string* failMsg) override;
+		void PackBoundaryRedistributionPayloads(
+			std::span<const std::span<const uint32_t>> localIdxs_BySegment) override;
+		void ReserveBoundaryRedistributionReceives(
+			std::span<const uint32_t> N_particles_BySegment) override;
+		PayloadSegmentBytes GetBoundaryRedistributionSendSegment(uint32_t segmentIdx) override;
+		PayloadSegmentBytes GetBoundaryRedistributionRecvSegment(uint32_t segmentIdx) override;
+
+		bool RouteOwnedRigidParticles(
+			const Dist::IDomainDecomp& domainDecomp,
+			int rank, int N_ranks,
+			uint32_t N_ownedR, uint32_t N_localR,
+			const Dist::ParticleRouteOutputs& outputs,
+			Dist::ParticleRoutingWorkBuffers& workBuffers,
+			float extraAllocCapacityPct,
+			std::string* failMsg) override;
+		void PackRigidRedistributionPayloads(
+			std::span<const std::span<const uint32_t>> localIdxs_BySegment) override;
+		void ReserveRigidRedistributionReceives(
+			std::span<const uint32_t> N_particles_BySegment) override;
+		PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t segmentIdx) override;
+		PayloadSegmentBytes GetRigidRedistributionRecvSegment(uint32_t segmentIdx) override;
+
 		void ApplyParticleRedistribution(
-			const ParticleRedistributionMutation<Sync::FluidParticles>& mutationF,
-			const ParticleRedistributionMutation<Sync::BoundaryParticles>* mutationB,
-			const ParticleRedistributionMutation<Sync::RigidParticles>& mutationR,
+			const FluidRedistributionMutation& mutationF,
+			const BoundaryRedistributionMutation* mutationB,
+			const RigidRedistributionMutation& mutationR,
 			const SimParams& params) override;
 
 		void CopyRigidBodyStateTo(Sync::RigidBodies& rigidBodies) const override;
@@ -91,13 +137,14 @@ namespace Sim
 			uint32_t N_ownedB,
 			uint32_t N_ownedR) override;
 
-		// takes over the peer-major send and receive local index lists of the rebuilt solver sync plan
-		void TakeFluidSolverSyncLocalIdxs(
-			I_DistributedFluidSolverSync& distributedFluidSolverSync) override;
+		// builds the outer list and the peer-major solver sync send and receive lists of the current layout
+		bool BuildFluidSolverSyncLists(
+			const Dist::FluidSolverSyncListInput& input,
+			Dist::FluidSolverSyncListOutput& output,
+			std::string* failMsg) override;
 
 		// configures rank-authoritative particle work for one distributed step
 		bool ConfigureDistributedStep(
-			const std::vector<uint32_t>& outerLocalIdxsF,
 			I_DistributedFluidSolverSync& distributedFluidSolverSync) override;
 
 		// classifies local fluid particles against the export near-surface threshold
@@ -340,6 +387,27 @@ namespace Sim
 		// peer-major send and receive local index lists of the solver sync plan per halo extent (single, double)
 		std::array<std::vector<uint32_t>, 2> solverSyncSendLocalIdxsF_;
 		std::array<std::vector<uint32_t>, 2> solverSyncRecvLocalIdxsF_;
+		Dist::FluidSolverSyncListWorkBuffers solverSyncListWorkBuffers_;
+		// fluid redistribution payloads, segment after segment, each one's ids then its payload field blocks
+		// (segment begins count particles, a segment's fields start at N_FLUID_PAYLOAD_FIELDS times its begin)
+		std::vector<uint64_t> redistSendIdsF_;
+		std::vector<float> redistSendFieldsF_;
+		std::vector<uint64_t> redistSendSegmentBeginsF_{ 0 };
+		std::vector<uint64_t> redistRecvIdsF_;
+		std::vector<float> redistRecvFieldsF_;
+		std::vector<uint64_t> redistRecvSegmentBeginsF_{ 0 };
+		std::vector<uint64_t> redistSendIdsB_;
+		std::vector<float> redistSendFieldsB_;
+		std::vector<uint64_t> redistSendSegmentBeginsB_{ 0 };
+		std::vector<uint64_t> redistRecvIdsB_;
+		std::vector<float> redistRecvFieldsB_;
+		std::vector<uint64_t> redistRecvSegmentBeginsB_{ 0 };
+		std::vector<uint64_t> redistSendIdsR_;
+		std::vector<float> redistSendFieldsR_;
+		std::vector<uint64_t> redistSendSegmentBeginsR_{ 0 };
+		std::vector<uint64_t> redistRecvIdsR_;
+		std::vector<float> redistRecvFieldsR_;
+		std::vector<uint64_t> redistRecvSegmentBeginsR_{ 0 };
 		// packed payloads and target fields of the pending solver sync exchange
 		std::vector<float> solverSyncSendPayloadF_;
 		std::vector<float> solverSyncRecvPayloadF_;

@@ -35,7 +35,10 @@ gtest_discover_tests(TSP_Tests
 )
 
 if(ENABLE_MPI AND MPIEXEC_EXECUTABLE)
-    add_executable(TSP_MPI_Tests "integration/fluid_halo_exchange.cpp")
+    add_executable(TSP_MPI_Tests
+        "integration/domain_decomp_lookup_gpu.cpp"
+        "integration/fluid_halo_exchange.cpp"
+    )
     target_link_libraries(TSP_MPI_Tests PRIVATE TSP_D GTest::gtest)
 
     if(ENABLE_CUDA)

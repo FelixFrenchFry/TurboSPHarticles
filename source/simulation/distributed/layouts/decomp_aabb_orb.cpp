@@ -223,14 +223,6 @@ int Decomp_AABB_Orb::OwnerRank(const glm::vec3& position) const
 	return orbLayout_.OwnerRank(position);
 }
 
-bool Decomp_AABB_Orb::IsInnerOwnedParticle(
-	const int rank,
-	const glm::vec3& position,
-	const float haloRadius) const
-{
-	return orbLayout_.IsInnerOwnedParticle(rank, position, haloRadius);
-}
-
 const std::vector<int>& Decomp_AABB_Orb::NeighborRanks(const int rank) const
 {
 	return orbLayout_.NeighborRanks(rank);
@@ -422,4 +414,12 @@ void Decomp_AABB_Orb::Repartition(
 
 	// rebuild owned and halo extents from new splits
 	orbLayout_.Rebuild(nodes);
+}
+
+void Decomp_AABB_Orb::FillLookupData(DomainDecompLookupData& data) const
+{
+	data = {};
+	data.method = Base::DomainDecompMethod::AABB_Orb;
+	orbLayout_.FillOwnerLookupData(data);
+	FillHaloLookupData(*this, orbLayout_.RankCount(), data);
 }

@@ -3,6 +3,7 @@
 // external
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <glm/exponential.hpp>
 #include <glm/vec3.hpp>
@@ -17,6 +18,7 @@
 #include "source/base/helpers.h"
 #include "source/base/parallel_checks.h"
 #include "source/simulation/CPU/simd.h"
+#include "source/simulation/distributed/particle_routing.h"
 #include "cpu_backend.h"
 #include "neighbor_lists.h"
 #include "neighbor_search.h"
@@ -29,6 +31,38 @@ using namespace Sim;
 
 namespace
 {
+	// prefixes the particle counts of consecutive payload segments
+	template <typename SizeAt>
+	void SetPayloadSegmentBegins(
+		std::vector<uint64_t>& segmentBegins,
+		const uint64_t N_segments,
+		const SizeAt& sizeAt)
+	{
+		segmentBegins.resize(N_segments + 1);
+		segmentBegins[0] = 0;
+		for (uint64_t segmentIdx = 0; segmentIdx != N_segments; segmentIdx++)
+		{
+			segmentBegins[segmentIdx + 1] = segmentBegins[segmentIdx] + sizeAt(segmentIdx);
+		}
+	}
+
+	// byte ranges of one payload segment stored segment after segment, its ids then its field blocks
+	PayloadSegmentBytes PayloadSegmentBytesAt(
+		std::vector<uint64_t>& ids,
+		std::vector<float>& fields,
+		const std::vector<uint64_t>& segmentBegins,
+		const uint32_t N_fields,
+		const uint32_t segmentIdx)
+	{
+		const uint64_t segmentBegin = segmentBegins[segmentIdx];
+		const uint64_t N = segmentBegins[segmentIdx + 1] - segmentBegin;
+		return
+		{
+			.ids = std::as_writable_bytes(std::span(ids.data() + segmentBegin, N)),
+			.fields = std::as_writable_bytes(std::span(fields.data() + N_fields * segmentBegin, N_fields * N))
+		};
+	}
+
 	constexpr float RigidOrthonormalEps = 1e-12f;
 
 	float Dot3(
@@ -90,20 +124,6 @@ namespace
 			const Sync::ParticleCompactionMove& move = compactionMoves[moveIdx];
 			copyParticleOldToNew(move.oldLocalIdx, move.newLocalIdx);
 		}
-	}
-
-	// copies one field of a particle block behind the retained prefix of the storage
-	template <typename DstValues, typename SrcValues>
-	void AppendParticleField(
-		DstValues& dstValues,
-		const SrcValues& srcValues,
-		const uint32_t appendBegin,
-		const tbb::blocked_range<uint32_t>& blockRange)
-	{
-		std::copy(
-			srcValues.begin() + blockRange.begin(),
-			srcValues.begin() + blockRange.end(),
-			dstValues.begin() + appendBegin + blockRange.begin());
 	}
 
 	// reserves capacity for a particle field, plus extra X% to avoid repeated reallocations during growth
@@ -476,10 +496,268 @@ Sync::ParticlePositionConstView SimBackend_CPU::GetRigidParticleWorldPositionVie
 	return { xPosR_, yPosR_, zPosR_ };
 }
 
+bool SimBackend_CPU::RouteOwnedFluidParticles(
+	const Dist::IDomainDecomp& domainDecomp,
+	const int rank, const int N_ranks,
+	const uint32_t N_ownedF, const uint32_t N_localF,
+	const Dist::ParticleRouteOutputs& outputs,
+	Dist::ParticleRoutingWorkBuffers& workBuffers,
+	const float extraAllocCapacityPct,
+	std::string* failMsg)
+{
+	if (N_localF != N_F_ || N_ownedF > N_localF)
+	{
+		if (failMsg) { *failMsg = "Fluid particle layout does not match the backend fluid particle count."; }
+		return false;
+	}
+
+	return Dist::RouteOwnedParticleIndices_Parallel<false>(
+		N_ownedF, N_F_,
+		[&](const uint32_t localIdx)
+		{
+			return glm::vec3(xPosF_[localIdx], yPosF_[localIdx], zPosF_[localIdx]);
+		},
+		outputs, workBuffers, domainDecomp, rank, N_ranks,
+		extraAllocCapacityPct, "Fluid", failMsg);
+}
+
+void SimBackend_CPU::PackFluidRedistributionPayloads(
+	const std::span<const std::span<const uint32_t>> localIdxs_BySegment)
+{
+	const uint64_t N_segments = localIdxs_BySegment.size();
+	SetPayloadSegmentBegins(redistSendSegmentBeginsF_, N_segments,
+		[&](const uint64_t segmentIdx) { return localIdxs_BySegment[segmentIdx].size(); });
+	const uint64_t N_total = redistSendSegmentBeginsF_.back();
+	Base::ResizeScratchVector(redistSendIdsF_, N_total, particleFieldExtraAllocCapacityPct_);
+	Base::ResizeScratchVector(redistSendFieldsF_, N_FLUID_PAYLOAD_FIELDS * N_total, particleFieldExtraAllocCapacityPct_);
+
+	// gather every segment, ids first, then one block per payload field
+	for (uint64_t segmentIdx = 0; segmentIdx != N_segments; segmentIdx++)
+	{
+		const std::span<const uint32_t> localIdxs = localIdxs_BySegment[segmentIdx];
+		const uint64_t N = localIdxs.size();
+		const uint64_t segmentBegin = redistSendSegmentBeginsF_[segmentIdx];
+		uint64_t* const ids = redistSendIdsF_.data() + segmentBegin;
+		float* const fields = redistSendFieldsF_.data() + N_FLUID_PAYLOAD_FIELDS * segmentBegin;
+		tbb::parallel_for(
+			tbb::blocked_range<uint64_t>(0, N),
+			[&](const tbb::blocked_range<uint64_t>& range)
+		{
+			for (uint64_t bufferIdx = range.begin(); bufferIdx != range.end(); bufferIdx++)
+			{
+				const uint32_t localIdx = localIdxs[bufferIdx];
+				ids[bufferIdx] = idF_[localIdx];
+				fields[0 * N + bufferIdx] = xPosF_[localIdx];
+				fields[1 * N + bufferIdx] = yPosF_[localIdx];
+				fields[2 * N + bufferIdx] = zPosF_[localIdx];
+				fields[3 * N + bufferIdx] = xVelF_[localIdx];
+				fields[4 * N + bufferIdx] = yVelF_[localIdx];
+				fields[5 * N + bufferIdx] = zVelF_[localIdx];
+				fields[6 * N + bufferIdx] = pressureF_[localIdx];
+			}
+		});
+	}
+}
+
+void SimBackend_CPU::ReserveFluidRedistributionReceives(
+	const std::span<const uint32_t> N_particles_BySegment)
+{
+	SetPayloadSegmentBegins(redistRecvSegmentBeginsF_, N_particles_BySegment.size(),
+		[&](const uint64_t segmentIdx) { return N_particles_BySegment[segmentIdx]; });
+	const uint64_t N_total = redistRecvSegmentBeginsF_.back();
+	Base::ResizeScratchVector(redistRecvIdsF_, N_total, particleFieldExtraAllocCapacityPct_);
+	Base::ResizeScratchVector(redistRecvFieldsF_, N_FLUID_PAYLOAD_FIELDS * N_total, particleFieldExtraAllocCapacityPct_);
+}
+
+PayloadSegmentBytes SimBackend_CPU::GetFluidRedistributionSendSegment(
+	const uint32_t segmentIdx)
+{
+	return PayloadSegmentBytesAt(
+		redistSendIdsF_, redistSendFieldsF_, redistSendSegmentBeginsF_, N_FLUID_PAYLOAD_FIELDS, segmentIdx);
+}
+
+PayloadSegmentBytes SimBackend_CPU::GetFluidRedistributionRecvSegment(
+	const uint32_t segmentIdx)
+{
+	return PayloadSegmentBytesAt(
+		redistRecvIdsF_, redistRecvFieldsF_, redistRecvSegmentBeginsF_, N_FLUID_PAYLOAD_FIELDS, segmentIdx);
+}
+
+bool SimBackend_CPU::RouteOwnedBoundaryParticles(
+	const Dist::IDomainDecomp& domainDecomp,
+	const int rank, const int N_ranks,
+	const uint32_t N_ownedB, const uint32_t N_localB,
+	const Dist::ParticleRouteOutputs& outputs,
+	Dist::ParticleRoutingWorkBuffers& workBuffers,
+	const float extraAllocCapacityPct,
+	std::string* failMsg)
+{
+	if (N_localB != N_B_ || N_ownedB > N_localB)
+	{
+		if (failMsg) { *failMsg = "Boundary particle layout does not match the backend boundary particle count."; }
+		return false;
+	}
+
+	return Dist::RouteOwnedParticleIndices_Parallel<false>(
+		N_ownedB, N_B_,
+		[&](const uint32_t localIdx)
+		{
+			return glm::vec3(xPosB_[localIdx], yPosB_[localIdx], zPosB_[localIdx]);
+		},
+		outputs, workBuffers, domainDecomp, rank, N_ranks,
+		extraAllocCapacityPct, "Boundary", failMsg);
+}
+
+void SimBackend_CPU::PackBoundaryRedistributionPayloads(
+	const std::span<const std::span<const uint32_t>> localIdxs_BySegment)
+{
+	const uint64_t N_segments = localIdxs_BySegment.size();
+	SetPayloadSegmentBegins(redistSendSegmentBeginsB_, N_segments,
+		[&](const uint64_t segmentIdx) { return localIdxs_BySegment[segmentIdx].size(); });
+	const uint64_t N_total = redistSendSegmentBeginsB_.back();
+	Base::ResizeScratchVector(redistSendIdsB_, N_total, particleFieldExtraAllocCapacityPct_);
+	Base::ResizeScratchVector(redistSendFieldsB_, N_BOUNDARY_PAYLOAD_FIELDS * N_total, particleFieldExtraAllocCapacityPct_);
+
+	// gather every segment, ids first, then one block per payload field
+	for (uint64_t segmentIdx = 0; segmentIdx != N_segments; segmentIdx++)
+	{
+		const std::span<const uint32_t> localIdxs = localIdxs_BySegment[segmentIdx];
+		const uint64_t N = localIdxs.size();
+		const uint64_t segmentBegin = redistSendSegmentBeginsB_[segmentIdx];
+		uint64_t* const ids = redistSendIdsB_.data() + segmentBegin;
+		float* const fields = redistSendFieldsB_.data() + N_BOUNDARY_PAYLOAD_FIELDS * segmentBegin;
+		tbb::parallel_for(
+			tbb::blocked_range<uint64_t>(0, N),
+			[&](const tbb::blocked_range<uint64_t>& range)
+		{
+			for (uint64_t bufferIdx = range.begin(); bufferIdx != range.end(); bufferIdx++)
+			{
+				const uint32_t localIdx = localIdxs[bufferIdx];
+				ids[bufferIdx] = idB_[localIdx];
+				fields[0 * N + bufferIdx] = xPosB_[localIdx];
+				fields[1 * N + bufferIdx] = yPosB_[localIdx];
+				fields[2 * N + bufferIdx] = zPosB_[localIdx];
+				fields[3 * N + bufferIdx] = volB_[localIdx];
+				fields[4 * N + bufferIdx] = psiB_[localIdx];
+			}
+		});
+	}
+}
+
+void SimBackend_CPU::ReserveBoundaryRedistributionReceives(
+	const std::span<const uint32_t> N_particles_BySegment)
+{
+	SetPayloadSegmentBegins(redistRecvSegmentBeginsB_, N_particles_BySegment.size(),
+		[&](const uint64_t segmentIdx) { return N_particles_BySegment[segmentIdx]; });
+	const uint64_t N_total = redistRecvSegmentBeginsB_.back();
+	Base::ResizeScratchVector(redistRecvIdsB_, N_total, particleFieldExtraAllocCapacityPct_);
+	Base::ResizeScratchVector(redistRecvFieldsB_, N_BOUNDARY_PAYLOAD_FIELDS * N_total, particleFieldExtraAllocCapacityPct_);
+}
+
+PayloadSegmentBytes SimBackend_CPU::GetBoundaryRedistributionSendSegment(
+	const uint32_t segmentIdx)
+{
+	return PayloadSegmentBytesAt(
+		redistSendIdsB_, redistSendFieldsB_, redistSendSegmentBeginsB_, N_BOUNDARY_PAYLOAD_FIELDS, segmentIdx);
+}
+
+PayloadSegmentBytes SimBackend_CPU::GetBoundaryRedistributionRecvSegment(
+	const uint32_t segmentIdx)
+{
+	return PayloadSegmentBytesAt(
+		redistRecvIdsB_, redistRecvFieldsB_, redistRecvSegmentBeginsB_, N_BOUNDARY_PAYLOAD_FIELDS, segmentIdx);
+}
+
+bool SimBackend_CPU::RouteOwnedRigidParticles(
+	const Dist::IDomainDecomp& domainDecomp,
+	const int rank, const int N_ranks,
+	const uint32_t N_ownedR, const uint32_t N_localR,
+	const Dist::ParticleRouteOutputs& outputs,
+	Dist::ParticleRoutingWorkBuffers& workBuffers,
+	const float extraAllocCapacityPct,
+	std::string* failMsg)
+{
+	if (N_localR != N_R_ || N_ownedR > N_localR)
+	{
+		if (failMsg) { *failMsg = "Rigid particle layout does not match the backend rigid particle count."; }
+		return false;
+	}
+
+	return Dist::RouteOwnedParticleIndices_Parallel<true>(
+		N_ownedR, N_R_,
+		[&](const uint32_t localIdx)
+		{
+			return glm::vec3(xPosR_[localIdx], yPosR_[localIdx], zPosR_[localIdx]);
+		},
+		outputs, workBuffers, domainDecomp, rank, N_ranks,
+		extraAllocCapacityPct, "Rigid", failMsg);
+}
+
+void SimBackend_CPU::PackRigidRedistributionPayloads(
+	const std::span<const std::span<const uint32_t>> localIdxs_BySegment)
+{
+	const uint64_t N_segments = localIdxs_BySegment.size();
+	SetPayloadSegmentBegins(redistSendSegmentBeginsR_, N_segments,
+		[&](const uint64_t segmentIdx) { return localIdxs_BySegment[segmentIdx].size(); });
+	const uint64_t N_total = redistSendSegmentBeginsR_.back();
+	Base::ResizeScratchVector(redistSendIdsR_, N_total, particleFieldExtraAllocCapacityPct_);
+	Base::ResizeScratchVector(redistSendFieldsR_, N_RIGID_PAYLOAD_FIELDS * N_total, particleFieldExtraAllocCapacityPct_);
+
+	// gather every segment, ids first, then one block per payload field (the body IDs as uint32 bits)
+	for (uint64_t segmentIdx = 0; segmentIdx != N_segments; segmentIdx++)
+	{
+		const std::span<const uint32_t> localIdxs = localIdxs_BySegment[segmentIdx];
+		const uint64_t N = localIdxs.size();
+		const uint64_t segmentBegin = redistSendSegmentBeginsR_[segmentIdx];
+		uint64_t* const ids = redistSendIdsR_.data() + segmentBegin;
+		float* const fields = redistSendFieldsR_.data() + N_RIGID_PAYLOAD_FIELDS * segmentBegin;
+		tbb::parallel_for(
+			tbb::blocked_range<uint64_t>(0, N),
+			[&](const tbb::blocked_range<uint64_t>& range)
+		{
+			for (uint64_t bufferIdx = range.begin(); bufferIdx != range.end(); bufferIdx++)
+			{
+				const uint32_t localIdx = localIdxs[bufferIdx];
+				ids[bufferIdx] = idR_[localIdx];
+				fields[0 * N + bufferIdx] = std::bit_cast<float>(bodyIdR_[localIdx]);
+				fields[1 * N + bufferIdx] = xPosRelR_[localIdx];
+				fields[2 * N + bufferIdx] = yPosRelR_[localIdx];
+				fields[3 * N + bufferIdx] = zPosRelR_[localIdx];
+				fields[4 * N + bufferIdx] = volR_[localIdx];
+				fields[5 * N + bufferIdx] = psiR_[localIdx];
+			}
+		});
+	}
+}
+
+void SimBackend_CPU::ReserveRigidRedistributionReceives(
+	const std::span<const uint32_t> N_particles_BySegment)
+{
+	SetPayloadSegmentBegins(redistRecvSegmentBeginsR_, N_particles_BySegment.size(),
+		[&](const uint64_t segmentIdx) { return N_particles_BySegment[segmentIdx]; });
+	const uint64_t N_total = redistRecvSegmentBeginsR_.back();
+	Base::ResizeScratchVector(redistRecvIdsR_, N_total, particleFieldExtraAllocCapacityPct_);
+	Base::ResizeScratchVector(redistRecvFieldsR_, N_RIGID_PAYLOAD_FIELDS * N_total, particleFieldExtraAllocCapacityPct_);
+}
+
+PayloadSegmentBytes SimBackend_CPU::GetRigidRedistributionSendSegment(
+	const uint32_t segmentIdx)
+{
+	return PayloadSegmentBytesAt(
+		redistSendIdsR_, redistSendFieldsR_, redistSendSegmentBeginsR_, N_RIGID_PAYLOAD_FIELDS, segmentIdx);
+}
+
+PayloadSegmentBytes SimBackend_CPU::GetRigidRedistributionRecvSegment(
+	const uint32_t segmentIdx)
+{
+	return PayloadSegmentBytesAt(
+		redistRecvIdsR_, redistRecvFieldsR_, redistRecvSegmentBeginsR_, N_RIGID_PAYLOAD_FIELDS, segmentIdx);
+}
+
 void SimBackend_CPU::ApplyParticleRedistribution(
-	const ParticleRedistributionMutation<Sync::FluidParticles>& mutationF,
-	const ParticleRedistributionMutation<Sync::BoundaryParticles>* mutationB,
-	const ParticleRedistributionMutation<Sync::RigidParticles>& mutationR,
+	const FluidRedistributionMutation& mutationF,
+	const BoundaryRedistributionMutation* mutationB,
+	const RigidRedistributionMutation& mutationR,
 	const SimParams& params)
 {
 	const bool redistributeParticlesB = mutationB != nullptr;
@@ -488,11 +766,42 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 		throw std::runtime_error(
 			"Particle redistribution without boundary mutation requires a configured particle layout.");
 	}
-	const uint32_t N_finalF = mutationF.N_retained + mutationF.appendedParticles.N_;
+	if (redistSendSegmentBeginsF_.size() < 2 || redistSendSegmentBeginsR_.size() < 2 ||
+		(redistributeParticlesB && redistSendSegmentBeginsB_.size() < 2))
+	{
+		throw std::runtime_error("Particle redistribution payloads have to be packed before the mutation.");
+	}
+	// received owners fill the first half of the receive segments, the local halos the last send segment
+	const uint64_t N_recvSegmentsF = redistRecvSegmentBeginsF_.size() - 1;
+	const uint64_t N_recvOwnedF = redistRecvSegmentBeginsF_[N_recvSegmentsF / 2];
+	const uint64_t N_localHaloF = redistSendSegmentBeginsF_.back() - redistSendSegmentBeginsF_[redistSendSegmentBeginsF_.size() - 2];
+	if (mutationF.N_owned != mutationF.N_retained + N_recvOwnedF)
+	{
+		throw std::runtime_error("Fluid redistribution mutation does not match the received fluid payloads.");
+	}
+	const uint32_t N_finalF = static_cast<uint32_t>(
+		mutationF.N_retained + redistRecvSegmentBeginsF_.back() + N_localHaloF);
+	const uint64_t N_recvSegmentsB = redistRecvSegmentBeginsB_.size() - 1;
+	const uint64_t N_recvOwnedB = redistRecvSegmentBeginsB_[N_recvSegmentsB / 2];
+	const uint64_t N_localHaloB = redistributeParticlesB
+		? redistSendSegmentBeginsB_.back() - redistSendSegmentBeginsB_[redistSendSegmentBeginsB_.size() - 2]
+		: 0;
+	if (redistributeParticlesB && mutationB->N_owned != mutationB->N_retained + N_recvOwnedB)
+	{
+		throw std::runtime_error("Boundary redistribution mutation does not match the received boundary payloads.");
+	}
 	const uint32_t N_finalB = redistributeParticlesB
-		? mutationB->N_retained + mutationB->appendedParticles.N_
+		? static_cast<uint32_t>(mutationB->N_retained + redistRecvSegmentBeginsB_.back() + N_localHaloB)
 		: N_B_;
-	const uint32_t N_finalR = mutationR.N_retained + mutationR.appendedParticles.N_;
+	const uint64_t N_recvSegmentsR = redistRecvSegmentBeginsR_.size() - 1;
+	const uint64_t N_recvOwnedR = redistRecvSegmentBeginsR_[N_recvSegmentsR / 2];
+	const uint64_t N_localHaloR = redistSendSegmentBeginsR_.back() - redistSendSegmentBeginsR_[redistSendSegmentBeginsR_.size() - 2];
+	if (mutationR.N_owned != mutationR.N_retained + N_recvOwnedR)
+	{
+		throw std::runtime_error("Rigid redistribution mutation does not match the received rigid payloads.");
+	}
+	const uint32_t N_finalR = static_cast<uint32_t>(
+		mutationR.N_retained + redistRecvSegmentBeginsR_.back() + N_localHaloR);
 
 	// reserve all required field capacity before compacting particles in place,
 	// so subsequent resize calls can then use this capacity without reallocating
@@ -680,68 +989,140 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 	yForceR_.resize(N_R_);
 	zForceR_.resize(N_R_);
 
-	// append migrated and halo fluid particles after the retained prefix to complete the new local layout
+	// append received owners, local halos, and received halos after the retained fluid prefix
 	// (index blocks processed in parallel, and fields sequentially within each block)
-	const uint32_t fluidAppendBegin = mutationF.N_retained;
-	tbb::parallel_for(
-		tbb::blocked_range<uint32_t>(0, mutationF.appendedParticles.N_, particleAppendBlockSize_),
-		[&](const tbb::blocked_range<uint32_t>& blockRange)
+	uint64_t fluidAppendLocalIdx = mutationF.N_retained;
+	const auto appendFluidPayloadSegment = [&](const uint64_t* ids, const float* fields, const uint64_t N)
+	{
+		const uint64_t appendBegin = fluidAppendLocalIdx;
+		tbb::parallel_for(
+			tbb::blocked_range<uint64_t>(0, N, particleAppendBlockSize_),
+			[&](const tbb::blocked_range<uint64_t>& blockRange)
+			{
+				for (uint64_t bufferIdx = blockRange.begin(); bufferIdx != blockRange.end(); bufferIdx++)
+				{
+					const uint64_t localIdx = appendBegin + bufferIdx;
+					idF_[localIdx] = ids[bufferIdx];
+					xPosF_[localIdx] = fields[0 * N + bufferIdx];
+					yPosF_[localIdx] = fields[1 * N + bufferIdx];
+					zPosF_[localIdx] = fields[2 * N + bufferIdx];
+					xVelF_[localIdx] = fields[3 * N + bufferIdx];
+					yVelF_[localIdx] = fields[4 * N + bufferIdx];
+					zVelF_[localIdx] = fields[5 * N + bufferIdx];
+					pressureF_[localIdx] = fields[6 * N + bufferIdx];
+				}
+			},
+			tbb::auto_partitioner{});
+		fluidAppendLocalIdx += N;
+	};
+	const auto appendFluidRecvSegments = [&](const uint64_t beginSegmentIdx, const uint64_t endSegmentIdx)
+	{
+		for (uint64_t segmentIdx = beginSegmentIdx; segmentIdx != endSegmentIdx; segmentIdx++)
 		{
-			const Sync::FluidParticles& src = mutationF.appendedParticles;
-
-			AppendParticleField(idF_, src.id, fluidAppendBegin, blockRange);
-			AppendParticleField(xPosF_, src.xPos, fluidAppendBegin, blockRange);
-			AppendParticleField(yPosF_, src.yPos, fluidAppendBegin, blockRange);
-			AppendParticleField(zPosF_, src.zPos, fluidAppendBegin, blockRange);
-			AppendParticleField(xVelF_, src.xVel, fluidAppendBegin, blockRange);
-			AppendParticleField(yVelF_, src.yVel, fluidAppendBegin, blockRange);
-			AppendParticleField(zVelF_, src.zVel, fluidAppendBegin, blockRange);
-			AppendParticleField(pressureF_, src.pressure, fluidAppendBegin, blockRange);
-
-			// the fields velPred, accPress, sourceTerm, diagElem, and density are omitted,
-			// because the following solver step re-writes them before reading them
-			// TODO: keep it like this or copy them too, if solver step behavior changes?
-		},
-		tbb::auto_partitioner{});
+			const uint64_t segmentBegin = redistRecvSegmentBeginsF_[segmentIdx];
+			appendFluidPayloadSegment(
+				redistRecvIdsF_.data() + segmentBegin,
+				redistRecvFieldsF_.data() + N_FLUID_PAYLOAD_FIELDS * segmentBegin,
+				redistRecvSegmentBeginsF_[segmentIdx + 1] - segmentBegin);
+		}
+	};
+	const uint64_t localHaloBeginF = redistSendSegmentBeginsF_[redistSendSegmentBeginsF_.size() - 2];
+	appendFluidRecvSegments(0, N_recvSegmentsF / 2);
+	appendFluidPayloadSegment(
+		redistSendIdsF_.data() + localHaloBeginF,
+		redistSendFieldsF_.data() + N_FLUID_PAYLOAD_FIELDS * localHaloBeginF,
+		N_localHaloF);
+	appendFluidRecvSegments(N_recvSegmentsF / 2, N_recvSegmentsF);
 
 	if (redistributeParticlesB)
 	{
-		// append migrated and halo boundary particles after the retained prefix to complete the new local layout
+		// append received owners, local halos, and received halos after the retained boundary prefix
 		// (index blocks processed in parallel, and fields sequentially within each block)
-		const uint32_t boundaryAppendBegin = mutationB->N_retained;
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, mutationB->appendedParticles.N_, particleAppendBlockSize_),
-			[&](const tbb::blocked_range<uint32_t>& blockRange)
+		uint64_t boundaryAppendLocalIdx = mutationB->N_retained;
+		const auto appendBoundaryPayloadSegment = [&](const uint64_t* ids, const float* fields, const uint64_t N)
+		{
+			const uint64_t appendBegin = boundaryAppendLocalIdx;
+			tbb::parallel_for(
+				tbb::blocked_range<uint64_t>(0, N, particleAppendBlockSize_),
+				[&](const tbb::blocked_range<uint64_t>& blockRange)
+				{
+					for (uint64_t bufferIdx = blockRange.begin(); bufferIdx != blockRange.end(); bufferIdx++)
+					{
+						const uint64_t localIdx = appendBegin + bufferIdx;
+						idB_[localIdx] = ids[bufferIdx];
+						xPosB_[localIdx] = fields[0 * N + bufferIdx];
+						yPosB_[localIdx] = fields[1 * N + bufferIdx];
+						zPosB_[localIdx] = fields[2 * N + bufferIdx];
+						volB_[localIdx] = fields[3 * N + bufferIdx];
+						psiB_[localIdx] = fields[4 * N + bufferIdx];
+					}
+				},
+				tbb::auto_partitioner{});
+			boundaryAppendLocalIdx += N;
+		};
+		const auto appendBoundaryRecvSegments = [&](const uint64_t beginSegmentIdx, const uint64_t endSegmentIdx)
+		{
+			for (uint64_t segmentIdx = beginSegmentIdx; segmentIdx != endSegmentIdx; segmentIdx++)
 			{
-				const Sync::BoundaryParticles& src = mutationB->appendedParticles;
-
-				AppendParticleField(idB_, src.id, boundaryAppendBegin, blockRange);
-				AppendParticleField(xPosB_, src.xPos, boundaryAppendBegin, blockRange);
-				AppendParticleField(yPosB_, src.yPos, boundaryAppendBegin, blockRange);
-				AppendParticleField(zPosB_, src.zPos, boundaryAppendBegin, blockRange);
-				AppendParticleField(volB_, src.volB, boundaryAppendBegin, blockRange);
-				AppendParticleField(psiB_, src.psiB, boundaryAppendBegin, blockRange);
-			},
-			tbb::auto_partitioner{});
+				const uint64_t segmentBegin = redistRecvSegmentBeginsB_[segmentIdx];
+				appendBoundaryPayloadSegment(
+					redistRecvIdsB_.data() + segmentBegin,
+					redistRecvFieldsB_.data() + N_BOUNDARY_PAYLOAD_FIELDS * segmentBegin,
+					redistRecvSegmentBeginsB_[segmentIdx + 1] - segmentBegin);
+			}
+		};
+		const uint64_t localHaloBeginB = redistSendSegmentBeginsB_[redistSendSegmentBeginsB_.size() - 2];
+		appendBoundaryRecvSegments(0, N_recvSegmentsB / 2);
+		appendBoundaryPayloadSegment(
+			redistSendIdsB_.data() + localHaloBeginB,
+			redistSendFieldsB_.data() + N_BOUNDARY_PAYLOAD_FIELDS * localHaloBeginB,
+			N_localHaloB);
+		appendBoundaryRecvSegments(N_recvSegmentsB / 2, N_recvSegmentsB);
 	}
 
-	// append migrated owners and halos after the retained rigid prefix
-	const uint32_t rigidAppendBegin = mutationR.N_retained;
-	tbb::parallel_for(
-		tbb::blocked_range<uint32_t>(0, mutationR.appendedParticles.N_, particleAppendBlockSize_),
-		[&](const tbb::blocked_range<uint32_t>& blockRange)
+	// append received owners, local halos, and received halos after the retained rigid prefix
+	// (index blocks processed in parallel, and fields sequentially within each block)
+	uint64_t rigidAppendLocalIdx = mutationR.N_retained;
+	const auto appendRigidPayloadSegment = [&](const uint64_t* ids, const float* fields, const uint64_t N)
+	{
+		const uint64_t appendBegin = rigidAppendLocalIdx;
+		tbb::parallel_for(
+			tbb::blocked_range<uint64_t>(0, N, particleAppendBlockSize_),
+			[&](const tbb::blocked_range<uint64_t>& blockRange)
+			{
+				for (uint64_t bufferIdx = blockRange.begin(); bufferIdx != blockRange.end(); bufferIdx++)
+				{
+					const uint64_t localIdx = appendBegin + bufferIdx;
+					idR_[localIdx] = ids[bufferIdx];
+					bodyIdR_[localIdx] = std::bit_cast<uint32_t>(fields[0 * N + bufferIdx]);
+					xPosRelR_[localIdx] = fields[1 * N + bufferIdx];
+					yPosRelR_[localIdx] = fields[2 * N + bufferIdx];
+					zPosRelR_[localIdx] = fields[3 * N + bufferIdx];
+					volR_[localIdx] = fields[4 * N + bufferIdx];
+					psiR_[localIdx] = fields[5 * N + bufferIdx];
+				}
+			},
+			tbb::auto_partitioner{});
+		rigidAppendLocalIdx += N;
+	};
+	const auto appendRigidRecvSegments = [&](const uint64_t beginSegmentIdx, const uint64_t endSegmentIdx)
+	{
+		for (uint64_t segmentIdx = beginSegmentIdx; segmentIdx != endSegmentIdx; segmentIdx++)
 		{
-			const Sync::RigidParticles& src = mutationR.appendedParticles;
-
-			AppendParticleField(idR_, src.id, rigidAppendBegin, blockRange);
-			AppendParticleField(bodyIdR_, src.bodyId, rigidAppendBegin, blockRange);
-			AppendParticleField(xPosRelR_, src.xPosRel, rigidAppendBegin, blockRange);
-			AppendParticleField(yPosRelR_, src.yPosRel, rigidAppendBegin, blockRange);
-			AppendParticleField(zPosRelR_, src.zPosRel, rigidAppendBegin, blockRange);
-			AppendParticleField(volR_, src.volR, rigidAppendBegin, blockRange);
-			AppendParticleField(psiR_, src.psiR, rigidAppendBegin, blockRange);
-		},
-		tbb::auto_partitioner{});
+			const uint64_t segmentBegin = redistRecvSegmentBeginsR_[segmentIdx];
+			appendRigidPayloadSegment(
+				redistRecvIdsR_.data() + segmentBegin,
+				redistRecvFieldsR_.data() + N_RIGID_PAYLOAD_FIELDS * segmentBegin,
+				redistRecvSegmentBeginsR_[segmentIdx + 1] - segmentBegin);
+		}
+	};
+	const uint64_t localHaloBeginR = redistSendSegmentBeginsR_[redistSendSegmentBeginsR_.size() - 2];
+	appendRigidRecvSegments(0, N_recvSegmentsR / 2);
+	appendRigidPayloadSegment(
+		redistSendIdsR_.data() + localHaloBeginR,
+		redistSendFieldsR_.data() + N_RIGID_PAYLOAD_FIELDS * localHaloBeginR,
+		N_localHaloR);
+	appendRigidRecvSegments(N_recvSegmentsR / 2, N_recvSegmentsR);
 
 	particleOffsetsR_ByBody_.clear();
 	particleLocalIdxsR_ByBody_.clear();
@@ -1253,6 +1634,32 @@ void SimBackend_CPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_Vector(solverSyncSendLocalIdxsF_[1]));
 		Add(usage, MemUsageOf_Vector(solverSyncRecvLocalIdxsF_[0]));
 		Add(usage, MemUsageOf_Vector(solverSyncRecvLocalIdxsF_[1]));
+		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.sendCounts_ByChunkBucket));
+		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.sendWriteOffsets_ByChunkBucket));
+		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.sendTotals));
+		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.recvCounts_ByChunkBucket));
+		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.recvWriteOffsets_ByChunkBucket));
+		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.recvTotals));
+		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.recvPeerIdx_ByHaloIdx));
+		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.peerIdxSortScratch));
+		Add(usage, MemUsageOf_Vector(redistSendIdsF_));
+		Add(usage, MemUsageOf_Vector(redistSendFieldsF_));
+		Add(usage, MemUsageOf_Vector(redistSendSegmentBeginsF_));
+		Add(usage, MemUsageOf_Vector(redistRecvIdsF_));
+		Add(usage, MemUsageOf_Vector(redistRecvFieldsF_));
+		Add(usage, MemUsageOf_Vector(redistRecvSegmentBeginsF_));
+		Add(usage, MemUsageOf_Vector(redistSendIdsB_));
+		Add(usage, MemUsageOf_Vector(redistSendFieldsB_));
+		Add(usage, MemUsageOf_Vector(redistSendSegmentBeginsB_));
+		Add(usage, MemUsageOf_Vector(redistRecvIdsB_));
+		Add(usage, MemUsageOf_Vector(redistRecvFieldsB_));
+		Add(usage, MemUsageOf_Vector(redistRecvSegmentBeginsB_));
+		Add(usage, MemUsageOf_Vector(redistSendIdsR_));
+		Add(usage, MemUsageOf_Vector(redistSendFieldsR_));
+		Add(usage, MemUsageOf_Vector(redistSendSegmentBeginsR_));
+		Add(usage, MemUsageOf_Vector(redistRecvIdsR_));
+		Add(usage, MemUsageOf_Vector(redistRecvFieldsR_));
+		Add(usage, MemUsageOf_Vector(redistRecvSegmentBeginsR_));
 		Add(usage, MemUsageOf_Vector(xPosRelWorldR_));
 		Add(usage, MemUsageOf_Vector(yPosRelWorldR_));
 		Add(usage, MemUsageOf_Vector(zPosRelWorldR_));
@@ -1657,21 +2064,26 @@ bool SimBackend_CPU::ConfigureDistributedParticleLayout(
 	return true;
 }
 
-void SimBackend_CPU::TakeFluidSolverSyncLocalIdxs(
-	I_DistributedFluidSolverSync& distributedFluidSolverSync)
+bool SimBackend_CPU::BuildFluidSolverSyncLists(
+	const Dist::FluidSolverSyncListInput& input,
+	Dist::FluidSolverSyncListOutput& output,
+	std::string* failMsg)
 {
-	for (const Base::DistHaloMode haloExtent :
-		{ Base::DistHaloMode::SingleHalo, Base::DistHaloMode::DoubleHalo })
+	if (input.N_localF != N_F_ || input.N_ownedF > input.N_localF)
 	{
-		distributedFluidSolverSync.SwapFluidSyncLocalIdxs(
-			haloExtent,
-			solverSyncSendLocalIdxsF_[Base::GetIdx(haloExtent)],
-			solverSyncRecvLocalIdxsF_[Base::GetIdx(haloExtent)]);
+		if (failMsg) { *failMsg = "Fluid particle layout does not match the backend fluid particle count."; }
+		return false;
 	}
+
+	const bool built = Dist::BuildFluidSolverSyncLists_Parallel(
+		input, idF_, xPosF_, yPosF_, zPosF_,
+		outerFluidParticleLocalIdxs_, solverSyncSendLocalIdxsF_, solverSyncRecvLocalIdxsF_,
+		output.peerSlices, solverSyncListWorkBuffers_, failMsg);
+	output.N_outerF = static_cast<uint32_t>(outerFluidParticleLocalIdxs_.size());
+	return built;
 }
 
 bool SimBackend_CPU::ConfigureDistributedStep(
-	const std::vector<uint32_t>& outerLocalIdxsF,
 	I_DistributedFluidSolverSync& distributedFluidSolverSync)
 {
 	if (!useDistributedParticleLayout_)
@@ -1680,38 +2092,6 @@ bool SimBackend_CPU::ConfigureDistributedStep(
 		return false;
 	}
 
-	#if defined(_DEBUG)
-	// outer list range and order checks (debug builds only)
-	const uint32_t N_outerF = static_cast<uint32_t>(outerLocalIdxsF.size());
-	const auto isInvalidOuterIdx = [&](const uint32_t outerIdx)
-	{
-		return outerLocalIdxsF[outerIdx] >= N_ownedF_;
-	};
-	if (Check::CountViolations(0, N_outerF, isInvalidOuterIdx) != 0)
-	{
-		const uint32_t outerIdx = Check::FindFirstViolation(0, N_outerF, isInvalidOuterIdx);
-		SPDLOG_ERROR(
-			"Invalid outer fluid particle local index {}.",
-			outerLocalIdxsF[outerIdx]);
-		return false;
-	}
-
-	const auto isNotAscendingOuterIdx = [&](const uint32_t outerIdx)
-	{
-		return outerLocalIdxsF[outerIdx - 1] >= outerLocalIdxsF[outerIdx];
-	};
-	if (Check::CountViolations(1, N_outerF, isNotAscendingOuterIdx) != 0)
-	{
-		const uint32_t outerIdx = Check::FindFirstViolation(1, N_outerF, isNotAscendingOuterIdx);
-		SPDLOG_ERROR(
-			"Outer fluid particle local indices must be strictly ascending "
-			"(outerIdx={}, localIdx={}, previousLocalIdx={}).",
-			outerIdx, outerLocalIdxsF[outerIdx], outerLocalIdxsF[outerIdx - 1]);
-		return false;
-	}
-	#endif
-
-	outerFluidParticleLocalIdxs_ = outerLocalIdxsF;
 	distributedFluidSolverSync_ = &distributedFluidSolverSync;
 	useDistributedStepWork_ = true;
 	integrateRigidBodies_ = false;

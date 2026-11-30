@@ -1,0 +1,233 @@
+// domain_decomp_lookup_gpu.cpp
+
+// external
+#include <cmath>
+#include <cstdint>
+#include <glm/vec3.hpp>
+#include <gtest/gtest.h>
+#include <limits>
+#include <random>
+#include <span>
+#include <vector>
+
+// internal
+#include "source/simulation/distributed/domain_decomp.h"
+#ifdef TURBOSPHARTICLES_WITH_CUDA
+#include "source/simulation/GPU/backend/distributed_kernels.cuh"
+#include "source/simulation/GPU/backend/gpu_backend.h"
+#include "source/simulation/GPU/gpu_utils.h"
+#endif
+
+
+
+#ifdef TURBOSPHARTICLES_WITH_CUDA
+namespace
+{
+	const Dist::AABB globalBounds{ { 0.0f, 0.0f, 0.0f }, { 2.0f, 1.0f, 1.5f } };
+	constexpr float haloRadius = 0.05f;
+
+	struct ParticleRoute
+	{
+		int ownerRank = -1;
+		uint32_t N_haloDsts = 0;
+	};
+
+	// the host routing decision the device lookup has to reproduce
+	ParticleRoute RouteOnHost(const Dist::IDomainDecomp& decomp, const int N_ranks, const glm::vec3& position)
+	{
+		const int ownerRank = decomp.OwnerRank(position);
+		if (ownerRank < 0 || ownerRank >= N_ranks) { return {}; }
+
+		uint32_t N_haloDsts = 0;
+		for (const int haloRank : decomp.NeighborRanks(ownerRank))
+		{
+			if (decomp.HaloExtentAABB(haloRank).Contains(position)) { N_haloDsts++; }
+		}
+		return { ownerRank, N_haloDsts };
+	}
+
+	// random positions around the global domain, positions on every wall and halo face, and non-finite ones
+	std::vector<glm::vec3> MakeTestPositions(const Dist::DomainDecompLookupData& data)
+	{
+		std::mt19937 rng(1234);
+		std::uniform_real_distribution<float> unit(-0.2f, 1.2f);
+		const glm::vec3 extents = globalBounds.max - globalBounds.min;
+		const auto randomPosition = [&]()
+		{
+			return globalBounds.min + extents * glm::vec3(unit(rng), unit(rng), unit(rng));
+		};
+
+		std::vector<glm::vec3> positions;
+		for (int i = 0; i < 20000; i++) { positions.push_back(randomPosition()); }
+
+		// exact coordinates on one axis, random on the others
+		const auto addOnAxis = [&](const int axis, const float coordinate)
+		{
+			for (int i = 0; i < 8; i++)
+			{
+				glm::vec3 position = randomPosition();
+				position[axis] = coordinate;
+				positions.push_back(position);
+			}
+		};
+		for (const float splitPosition : data.splitPositions) { addOnAxis(data.splitAxis, splitPosition); }
+		for (const float splitPosition : data.xSplitPositions) { addOnAxis(0, splitPosition); }
+		for (const float splitPosition : data.zSplitPositions) { addOnAxis(2, splitPosition); }
+		for (const Dist::DomainDecompLookupOrbNode& node : data.orbNodes)
+		{
+			if (node.lowerNode >= 0) { addOnAxis(node.splitAxis, node.splitPosition); }
+		}
+		for (const Dist::AABB& bounds : data.haloExtentAABB_ByRank)
+		{
+			for (int axis = 0; axis < 3; axis++)
+			{
+				addOnAxis(axis, bounds.min[axis]);
+				addOnAxis(axis, bounds.max[axis]);
+			}
+		}
+
+		for (int axis = 0; axis < 3; axis++)
+		{
+			for (const float value : {
+				std::numeric_limits<float>::quiet_NaN(),
+				std::numeric_limits<float>::infinity(),
+				-std::numeric_limits<float>::infinity() })
+			{
+				glm::vec3 position = randomPosition();
+				position[axis] = value;
+				positions.push_back(position);
+			}
+		}
+		return positions;
+	}
+
+	void ExpectDeviceRoutesMatchHost(const Dist::IDomainDecomp& decomp, const int N_ranks)
+	{
+		Dist::DomainDecompLookupData data;
+		decomp.FillLookupData(data);
+		ASSERT_EQ(data.N_ranks, N_ranks);
+
+		const std::vector<glm::vec3> positions = MakeTestPositions(data);
+		const uint32_t N = static_cast<uint32_t>(positions.size());
+		std::vector<float> xPos(N), yPos(N), zPos(N);
+		for (uint32_t i = 0; i < N; i++)
+		{
+			xPos[i] = positions[i].x;
+			yPos[i] = positions[i].y;
+			zPos[i] = positions[i].z;
+		}
+
+		const cudaStream_t stream = nullptr;
+		Sim::DeviceBuffer<float> d_xPos, d_yPos, d_zPos;
+		Sim::DeviceBuffer<int> d_ownerRank;
+		Sim::DeviceBuffer<uint32_t> d_haloDstCount;
+		d_xPos.Resize(N);
+		d_yPos.Resize(N);
+		d_zPos.Resize(N);
+		d_ownerRank.Resize(N);
+		d_haloDstCount.Resize(N);
+		GPU::Copy_HostToDevice(d_xPos.Data(), xPos.data(), N, stream);
+		GPU::Copy_HostToDevice(d_yPos.Data(), yPos.data(), N, stream);
+		GPU::Copy_HostToDevice(d_zPos.Data(), zPos.data(), N, stream);
+
+		Sim::DomainDecompLookupDeviceData lookup;
+		GPU::Launch_ClassifyOwnedParticleRoutes(
+			lookup.Upload(data, stream),
+			d_xPos.Data(), d_yPos.Data(), d_zPos.Data(), N, stream,
+			d_ownerRank.Data(), d_haloDstCount.Data());
+
+		std::vector<int> ownerRank(N);
+		std::vector<uint32_t> haloDstCount(N);
+		GPU::Copy_DeviceToHost(ownerRank.data(), d_ownerRank.Data(), N, stream);
+		GPU::Copy_DeviceToHost(haloDstCount.data(), d_haloDstCount.Data(), N, stream);
+		GPU::StreamSync(stream);
+
+		uint32_t N_mismatches = 0;
+		for (uint32_t i = 0; i < N && N_mismatches < 10; i++)
+		{
+			const ParticleRoute expected = RouteOnHost(decomp, N_ranks, positions[i]);
+			const bool matches =
+				ownerRank[i] == expected.ownerRank &&
+				haloDstCount[i] == expected.N_haloDsts;
+			if (!matches)
+			{
+				N_mismatches++;
+				ADD_FAILURE() << "position " << i << " (" << positions[i].x << ", " << positions[i].y << ", "
+					<< positions[i].z << "): host owner " << expected.ownerRank << " with "
+					<< expected.N_haloDsts << " halo ranks, device owner " << ownerRank[i] << " with "
+					<< haloDstCount[i] << " halo ranks";
+			}
+		}
+	}
+
+	// skewed profile, so the repartitioned walls move away from the uniform ones
+	void RepartitionSkewed(Dist::IDomainDecomp& decomp, const int N_ranks)
+	{
+		std::mt19937 rng(5678);
+		std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+		const glm::vec3 extents = globalBounds.max - globalBounds.min;
+		std::vector<float> xPos(50000), yPos(50000), zPos(50000);
+		for (uint64_t i = 0; i < xPos.size(); i++)
+		{
+			const float u = unit(rng), v = unit(rng), w = unit(rng);
+			xPos[i] = globalBounds.min.x + extents.x * u * u * u;
+			yPos[i] = globalBounds.min.y + extents.y * v;
+			zPos[i] = globalBounds.min.z + extents.z * w * w;
+		}
+
+		const Dist::DomainDecompRepartitionParticleInput input
+		{
+			.weightModel = Base::LoadBalanceWeightModel::OwnedParticleCount,
+			.rank = 0,
+			.fluid = { .x = xPos, .y = yPos, .z = zPos },
+			.boundary = {},
+			.rigid = {}
+		};
+		Dist::DomainDecompRepartitionProfile profile;
+		decomp.BuildRepartitionProfile(input, profile);
+
+		const std::vector<double> loadByRank(static_cast<uint64_t>(N_ranks), 1.0);
+		decomp.Repartition(profile, loadByRank, Base::LoadBalanceWeightModel::OwnedParticleCount);
+	}
+
+	struct DomainDecompLookupCase
+	{
+		Base::DomainDecompMethod method;
+		int N_ranks;
+	};
+
+	class DomainDecompLookupGpuTests : public testing::TestWithParam<DomainDecompLookupCase>
+	{
+	protected:
+		void SetUp() override
+		{
+			int N_devices = 0;
+			const cudaError_t countError = cudaGetDeviceCount(&N_devices);
+			if (countError != cudaSuccess || N_devices == 0)
+			{
+				GTEST_SKIP() << "No CUDA device available";
+			}
+		}
+	};
+
+	// device owner and halo decisions match the host decomp, before and after a repartition
+	TEST_P(DomainDecompLookupGpuTests, DeviceRoutesMatchHost)
+	{
+		const DomainDecompLookupCase testCase = GetParam();
+		auto decomp = Dist::MakeDomainDecomp(testCase.method);
+		decomp->Build({ .globalBounds = globalBounds, .haloRadius = haloRadius, .N_ranks = testCase.N_ranks });
+		ExpectDeviceRoutesMatchHost(*decomp, testCase.N_ranks);
+
+		RepartitionSkewed(*decomp, testCase.N_ranks);
+		ExpectDeviceRoutesMatchHost(*decomp, testCase.N_ranks);
+	}
+
+	INSTANTIATE_TEST_SUITE_P(
+		AllStrategies,
+		DomainDecompLookupGpuTests,
+		testing::Values(
+			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Slabs, 4 },
+			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Columns, 6 },
+			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Orb, 5 }));
+}
+#endif

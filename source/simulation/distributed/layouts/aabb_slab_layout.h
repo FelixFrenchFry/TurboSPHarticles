@@ -6,6 +6,7 @@
 #include <vector>
 
 // internal
+#include "source/simulation/distributed/domain_decomp_lookup.h"
 #include "source/simulation/distributed/domain_geometry.h"
 
 
@@ -44,10 +45,8 @@ namespace Dist
 
 		int OwnerRank(const glm::vec3& position) const;
 
-		bool IsInnerOwnedParticle(
-			int rank,
-			const glm::vec3& position,
-			float haloRadius) const;
+		// copies the data OwnerRank reads
+		void FillOwnerLookupData(DomainDecompLookupData& data) const;
 
 		const std::vector<int>& NeighborRanks(int rank) const;
 		AABB OwnedExtentAABB(int rank) const;

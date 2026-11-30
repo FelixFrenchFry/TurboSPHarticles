@@ -3,19 +3,13 @@
 // external
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
-#include <tbb/parallel_sort.h>
 
 // internal
-#include "source/base/parallel_checks.h"
-#include "parallel_utils.h"
 #include "fluid_solver_sync.h"
 
 
@@ -120,71 +114,11 @@ namespace
 		return false;
 	}
 
-	// one peer slice of a peer-major plan list
-	template <typename Values>
-	auto PeerSlice(Values& values, const std::vector<uint64_t>& offsets_ByPeer, const uint32_t peerIdx)
-	{
-		return std::span(values).subspan(
-			offsets_ByPeer[peerIdx], offsets_ByPeer[peerIdx + 1] - offsets_ByPeer[peerIdx]);
-	}
-
-	// sort local indices into the global ID order shared by both peer plans
-	void SortPeerParticleIdxs(
-		const std::span<uint32_t> localIdxs,
-		const std::span<uint64_t> particleIds,
-		std::vector<std::pair<uint64_t, uint32_t>>& idxPairs)
-	{
-		if (localIdxs.empty())
-		{
-			idxPairs.clear();
-			return;
-		}
-
-		const uint32_t N_indices = static_cast<uint32_t>(localIdxs.size());
-		idxPairs.resize(N_indices);
-
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, N_indices),
-			[&](const tbb::blocked_range<uint32_t>& range)
-		{
-			for (uint32_t i = range.begin(); i != range.end(); i++)
-			{
-				idxPairs[i] = { particleIds[i], localIdxs[i] };
-			}
-		});
-
-		tbb::parallel_sort(idxPairs.begin(), idxPairs.end());
-
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, N_indices),
-			[&](const tbb::blocked_range<uint32_t>& range)
-		{
-			for (uint32_t i = range.begin(); i != range.end(); i++)
-			{
-				particleIds[i] = idxPairs[i].first;
-				localIdxs[i] = idxPairs[i].second;
-			}
-		});
-	}
-
-	// duplicate global IDs indicate an invalid one-to-one exchange plan
-	bool HasDuplicateParticleIds(const std::span<const uint64_t> particleIds)
-	{
-		return Check::CountAdjacentViolations(
-			0,
-			static_cast<uint32_t>(particleIds.size()),
-			[&](const uint32_t previousIdx, const uint32_t currentIdx)
-			{
-				return particleIds[previousIdx] == particleIds[currentIdx];
-			}) != 0;
-	}
-
 } // namespace anonymous
 
 bool FluidSolverSyncMgr::Rebuild(
-	const Sync::FluidConstView& particlesF,
-	const DistParticleState& particleStateF,
-	const std::span<const uint32_t> outerLocalIdxsF,
+	Sim::I_DistributedParticleBackend& distParticleBackend,
+	DistParticleState& particleStateF,
 	const IDomainDecomp& domainDecomp,
 	const float singleHaloRadius,
 	const Base::DistHaloMode distHaloMode,
@@ -201,37 +135,6 @@ bool FluidSolverSyncMgr::Rebuild(
 	{
 		localOk = SetFailure(localFailMsg,
 			"Cannot rebuild a fluid solver synchronization plan while an exchange is pending.");
-	}
-
-	// validate every backend field before publishing the exchange plan
-	const std::array<std::span<const float>, 16> fluidFields{
-		particlesF.xPos, particlesF.yPos, particlesF.zPos,
-		particlesF.xVel, particlesF.yVel, particlesF.zVel,
-		particlesF.xVelPred, particlesF.yVelPred, particlesF.zVelPred,
-		particlesF.xAccPress, particlesF.yAccPress, particlesF.zAccPress,
-		particlesF.sourceTerm, particlesF.diagElem,
-		particlesF.pressure, particlesF.density
-	};
-	bool fluidFieldsValid = particlesF.id.size() == particlesF.N_;
-	for (const std::span<const float> field : fluidFields)
-	{
-		fluidFieldsValid = fluidFieldsValid && field.size() == particlesF.N_;
-	}
-	if (localOk && !fluidFieldsValid)
-	{
-		localOk = SetFailure(localFailMsg,
-			"Fluid particle field view size does not match its particle count.");
-	}
-
-	if (localOk && !particleStateF.IsValidLocalParticleState(
-		particlesF.id, N_expectedGlobalF, &localFailMsg))
-	{
-		localOk = false;
-	}
-	if (localOk && outerLocalIdxsF.size() != particleStateF.N_outer)
-	{
-		localOk = SetFailure(localFailMsg,
-			"Outer fluid particle list does not match the outer particle count.");
 	}
 
 	// validate the domain-decomposition neighbors used by the solver plan
@@ -260,396 +163,57 @@ bool FluidSolverSyncMgr::Rebuild(
 		return false;
 	}
 
-	// --- [ local peer-plan construction ] ----------------------------------------------------------
+	// --- [ local peer-list construction ] ----------------------------------------------------------
 
-	// plans are rebuilt in place, a failed rebuild stops the run
 	peerRanks_ = std::move(sortedNeighborRanks);
-	for (ParticlePlan& particlePlan : particlePlans_)
-	{
-		particlePlan.localIdxsPublished = false;
-		particlePlan.sendLocalIdxs.clear();
-		particlePlan.recvLocalIdxs.clear();
-		particlePlan.sendParticleIds.clear();
-		particlePlan.recvParticleIds.clear();
-		particlePlan.sendOffsets_ByPeer.assign(peerRanks_.size() + 1, 0);
-		particlePlan.recvOffsets_ByPeer.assign(peerRanks_.size() + 1, 0);
-	}
-
-	// plan buckets are indexed by compact peer index and halo extent
-	constexpr uint32_t singleHaloIdx = Base::GetIdx(Base::DistHaloMode::SingleHalo);
-	constexpr uint32_t doubleHaloIdx = Base::GetIdx(Base::DistHaloMode::DoubleHalo);
-
 	const bool useDoubleHalo = distHaloMode == Base::DistHaloMode::DoubleHalo;
+	const uint32_t N_peerPlans = static_cast<uint32_t>(peerRanks_.size());
+
 	// in DoubleHalo mode, the single-halo receive list is also the first halo layer that computes pressure acc
 	// (a larger radius here also needs a matching larger double-halo extent)
 	const AABB singleHaloBounds =
 		domainDecomp.OwnedExtentAABB(mpiContext.Rank())
 			.ExtendedAtGlobalBounds(domainDecomp.GlobalExtentAABB()).Expanded(singleHaloRadius);
-	const uint32_t N_peerPlans = static_cast<uint32_t>(peerRanks_.size());
-	const uint32_t N_buckets = N_peerPlans * N_HALO_EXTENTS;
-	const uint32_t N_outer = static_cast<uint32_t>(outerLocalIdxsF.size());
-	const uint32_t N_owned = particleStateF.N_owned;
-	const uint32_t N_halo = particleStateF.N_halo;
-	const uint32_t N_sendChunks = N_outer > 0
-		? 1 + (N_outer - 1) / FLUID_SOLVER_SYNC_PLAN_CHUNK_SIZE
-		: 0;
-	const uint32_t N_recvChunks = N_halo > 0
-		? 1 + (N_halo - 1) / FLUID_SOLVER_SYNC_PLAN_CHUNK_SIZE
-		: 0;
-	const uint64_t N_sendChunkBuckets =
-		static_cast<uint64_t>(N_sendChunks) * N_buckets;
-	const uint64_t N_recvChunkBuckets =
-		static_cast<uint64_t>(N_recvChunks) * N_buckets;
-
-	PlanBuildWorkBuffers& planBuildWorkBuffers = planBuildWorkBuffers_;
-	planBuildWorkBuffers.sendCounts_ByChunkBucket.resize(N_sendChunkBuckets);
-	planBuildWorkBuffers.sendWriteOffsets_ByChunkBucket.resize(N_sendChunkBuckets);
-	planBuildWorkBuffers.sendTotals.resize(N_buckets);
-	planBuildWorkBuffers.recvCounts_ByChunkBucket.resize(N_recvChunkBuckets);
-	planBuildWorkBuffers.recvWriteOffsets_ByChunkBucket.resize(N_recvChunkBuckets);
-	planBuildWorkBuffers.recvTotals.resize(N_buckets);
-	planBuildWorkBuffers.recvPeerIdx_ByHaloIdx.resize(N_halo);
-	std::fill(
-		planBuildWorkBuffers.recvPeerIdx_ByHaloIdx.begin(),
-		planBuildWorkBuffers.recvPeerIdx_ByHaloIdx.end(), -1);
 
 	// build a compact rank-to-peer lookup for the receive pass
-	planBuildWorkBuffers.peerIdx_ByRank.resize(
-		static_cast<uint64_t>(mpiContext.Size()));
-	std::fill(
-		planBuildWorkBuffers.peerIdx_ByRank.begin(),
-		planBuildWorkBuffers.peerIdx_ByRank.end(), -1);
+	peerIdx_ByRank_.resize(static_cast<uint64_t>(mpiContext.Size()));
+	std::fill(peerIdx_ByRank_.begin(), peerIdx_ByRank_.end(), -1);
 	for (uint32_t peerIdx = 0; peerIdx != N_peerPlans; peerIdx++)
 	{
-		planBuildWorkBuffers.peerIdx_ByRank[
-			peerRanks_[peerIdx]] = static_cast<int>(peerIdx);
+		peerIdx_ByRank_[peerRanks_[peerIdx]] = static_cast<int>(peerIdx);
 	}
 
 	// cache the bounds used by every send test
-	planBuildWorkBuffers.sendSingleBounds_ByPeer.resize(N_peerPlans);
-	planBuildWorkBuffers.sendDoubleBounds_ByPeer.resize(N_peerPlans);
+	sendSingleBounds_ByPeer_.resize(N_peerPlans);
+	sendDoubleBounds_ByPeer_.resize(N_peerPlans);
 	for (uint32_t peerIdx = 0; peerIdx != N_peerPlans; peerIdx++)
 	{
 		const int peerRank = peerRanks_[peerIdx];
-		planBuildWorkBuffers.sendSingleBounds_ByPeer[peerIdx] =
+		sendSingleBounds_ByPeer_[peerIdx] =
 			domainDecomp.OwnedExtentAABB(peerRank)
 				.ExtendedAtGlobalBounds(domainDecomp.GlobalExtentAABB()).Expanded(singleHaloRadius);
 		if (useDoubleHalo)
 		{
-			planBuildWorkBuffers.sendDoubleBounds_ByPeer[peerIdx] =
-				domainDecomp.HaloExtentAABB(peerRank);
+			sendDoubleBounds_ByPeer_[peerIdx] = domainDecomp.HaloExtentAABB(peerRank);
 		}
 	}
 
-	// first failure seen by the parallel plan construction passes
-	std::atomic<const char*> planFailMsg{ nullptr };
-
-	if (N_peerPlans != 0)
+	// the backend builds the outer list and the peer-major lists from its own particles
+	const FluidSolverSyncListInput listInput
 	{
-		// count outer owned particles per peer and halo extent
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, N_sendChunks),
-			[&](const tbb::blocked_range<uint32_t>& range)
-		{
-			for (uint32_t chunkIdx = range.begin(); chunkIdx != range.end(); chunkIdx++)
-			{
-				const uint32_t beginOuterIdx =
-					chunkIdx * FLUID_SOLVER_SYNC_PLAN_CHUNK_SIZE;
-				const uint32_t endOuterIdx =
-					beginOuterIdx + std::min(
-						FLUID_SOLVER_SYNC_PLAN_CHUNK_SIZE,
-						N_outer - beginOuterIdx);
-				uint32_t* const chunkCounts =
-					planBuildWorkBuffers.sendCounts_ByChunkBucket.data() +
-					static_cast<uint64_t>(chunkIdx) * N_buckets;
-				std::fill(chunkCounts, chunkCounts + N_buckets, uint32_t{ 0 });
-
-				for (uint32_t outerIdx = beginOuterIdx;
-					 outerIdx != endOuterIdx;
-					 outerIdx++)
-				{
-					const uint32_t localIdx = outerLocalIdxsF[outerIdx];
-					const glm::vec3 position{
-						particlesF.xPos[localIdx],
-						particlesF.yPos[localIdx],
-						particlesF.zPos[localIdx]
-					};
-
-					for (uint32_t peerIdx = 0; peerIdx != N_peerPlans; peerIdx++)
-					{
-						const uint32_t bucketBase = peerIdx * N_HALO_EXTENTS;
-						if (planBuildWorkBuffers.sendSingleBounds_ByPeer[
-							peerIdx].Contains(position))
-						{
-							chunkCounts[bucketBase + singleHaloIdx]++;
-						}
-						if (useDoubleHalo &&
-							planBuildWorkBuffers.sendDoubleBounds_ByPeer[
-								peerIdx].Contains(position))
-						{
-							chunkCounts[bucketBase + doubleHaloIdx]++;
-						}
-					}
-				}
-			}
-		});
-
-		PrefixCountsByChunkAndBucket_ParallelScan(
-			planBuildWorkBuffers.sendCounts_ByChunkBucket,
-			planBuildWorkBuffers.sendWriteOffsets_ByChunkBucket,
-			planBuildWorkBuffers.sendTotals,
-			N_sendChunks,
-			N_buckets);
-
-		// peer slices follow each other in peer order within each halo extent
-		for (uint32_t haloExtentIdx = 0; haloExtentIdx != N_HALO_EXTENTS; haloExtentIdx++)
-		{
-			ParticlePlan& particlePlan = particlePlans_[haloExtentIdx];
-			for (uint32_t peerIdx = 0; peerIdx != N_peerPlans; peerIdx++)
-			{
-				particlePlan.sendOffsets_ByPeer[peerIdx + 1] = particlePlan.sendOffsets_ByPeer[peerIdx] +
-					planBuildWorkBuffers.sendTotals[peerIdx * N_HALO_EXTENTS + haloExtentIdx];
-			}
-			particlePlan.sendLocalIdxs.resize(particlePlan.sendOffsets_ByPeer.back());
-			particlePlan.sendParticleIds.resize(particlePlan.sendOffsets_ByPeer.back());
-		}
-
-		// scatter outer owned particles into disjoint ranges, preserving input order within each bucket
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, N_sendChunks),
-			[&](const tbb::blocked_range<uint32_t>& range)
-		{
-			for (uint32_t chunkIdx = range.begin(); chunkIdx != range.end(); chunkIdx++)
-			{
-				const uint32_t beginOuterIdx =
-					chunkIdx * FLUID_SOLVER_SYNC_PLAN_CHUNK_SIZE;
-				const uint32_t endOuterIdx =
-					beginOuterIdx + std::min(
-						FLUID_SOLVER_SYNC_PLAN_CHUNK_SIZE,
-						N_outer - beginOuterIdx);
-				uint32_t* const chunkWriteIdxs =
-					planBuildWorkBuffers.sendWriteOffsets_ByChunkBucket.data() +
-					static_cast<uint64_t>(chunkIdx) * N_buckets;
-
-				for (uint32_t outerIdx = beginOuterIdx;
-					 outerIdx != endOuterIdx;
-					 outerIdx++)
-				{
-					const uint32_t localIdx = outerLocalIdxsF[outerIdx];
-					const uint64_t particleId = particlesF.id[localIdx];
-					const glm::vec3 position{
-						particlesF.xPos[localIdx],
-						particlesF.yPos[localIdx],
-						particlesF.zPos[localIdx]
-					};
-
-					for (uint32_t peerIdx = 0; peerIdx != N_peerPlans; peerIdx++)
-					{
-						const uint32_t bucketBase = peerIdx * N_HALO_EXTENTS;
-						if (planBuildWorkBuffers.sendSingleBounds_ByPeer[
-							peerIdx].Contains(position))
-						{
-							ParticlePlan& particlePlan = particlePlans_[singleHaloIdx];
-							const uint64_t writeIdx = particlePlan.sendOffsets_ByPeer[peerIdx] +
-								chunkWriteIdxs[bucketBase + singleHaloIdx]++;
-							particlePlan.sendLocalIdxs[writeIdx] = localIdx;
-							particlePlan.sendParticleIds[writeIdx] = particleId;
-						}
-						if (useDoubleHalo &&
-							planBuildWorkBuffers.sendDoubleBounds_ByPeer[
-								peerIdx].Contains(position))
-						{
-							ParticlePlan& particlePlan = particlePlans_[doubleHaloIdx];
-							const uint64_t writeIdx = particlePlan.sendOffsets_ByPeer[peerIdx] +
-								chunkWriteIdxs[bucketBase + doubleHaloIdx]++;
-							particlePlan.sendLocalIdxs[writeIdx] = localIdx;
-							particlePlan.sendParticleIds[writeIdx] = particleId;
-						}
-					}
-				}
-			}
-		});
-
-		// count halo particles by their owning peer and halo extent
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, N_recvChunks),
-			[&](const tbb::blocked_range<uint32_t>& range)
-		{
-			for (uint32_t chunkIdx = range.begin(); chunkIdx != range.end(); chunkIdx++)
-			{
-				const uint32_t beginHaloIdx =
-					chunkIdx * FLUID_SOLVER_SYNC_PLAN_CHUNK_SIZE;
-				const uint32_t endHaloIdx =
-					beginHaloIdx + std::min(
-						FLUID_SOLVER_SYNC_PLAN_CHUNK_SIZE,
-						N_halo - beginHaloIdx);
-				uint32_t* const chunkCounts =
-					planBuildWorkBuffers.recvCounts_ByChunkBucket.data() +
-					static_cast<uint64_t>(chunkIdx) * N_buckets;
-				std::fill(chunkCounts, chunkCounts + N_buckets, uint32_t{ 0 });
-
-				for (uint32_t haloIdx = beginHaloIdx;
-					 haloIdx != endHaloIdx;
-					 haloIdx++)
-				{
-					const uint32_t localIdx = N_owned + haloIdx;
-					const glm::vec3 position{
-						particlesF.xPos[localIdx],
-						particlesF.yPos[localIdx],
-						particlesF.zPos[localIdx]
-					};
-					const int ownerRank = domainDecomp.OwnerRank(position);
-					int peerIdx = -1;
-					if (ownerRank >= 0 &&
-						static_cast<uint64_t>(ownerRank) <
-							planBuildWorkBuffers.peerIdx_ByRank.size())
-					{
-						peerIdx = planBuildWorkBuffers.peerIdx_ByRank[ownerRank];
-					}
-					if (peerIdx < 0)
-					{
-						planFailMsg.store(
-							"Remote fluid particle owner is not a neighboring rank.",
-							std::memory_order_relaxed);
-						continue;
-					}
-
-					planBuildWorkBuffers.recvPeerIdx_ByHaloIdx[haloIdx] = peerIdx;
-					const uint32_t bucketBase =
-						static_cast<uint32_t>(peerIdx) * N_HALO_EXTENTS;
-					if (singleHaloBounds.Contains(position))
-					{
-						chunkCounts[bucketBase + singleHaloIdx]++;
-					}
-					else if (!useDoubleHalo)
-					{
-						planFailMsg.store(
-							"Single-halo fluid particle lies outside the single halo extent.",
-							std::memory_order_relaxed);
-						continue;
-					}
-
-					if (useDoubleHalo)
-					{
-						chunkCounts[bucketBase + doubleHaloIdx]++;
-					}
-				}
-			}
-		});
-
-		PrefixCountsByChunkAndBucket_ParallelScan(
-			planBuildWorkBuffers.recvCounts_ByChunkBucket,
-			planBuildWorkBuffers.recvWriteOffsets_ByChunkBucket,
-			planBuildWorkBuffers.recvTotals,
-			N_recvChunks,
-			N_buckets);
-
-		for (uint32_t haloExtentIdx = 0; haloExtentIdx != N_HALO_EXTENTS; haloExtentIdx++)
-		{
-			ParticlePlan& particlePlan = particlePlans_[haloExtentIdx];
-			for (uint32_t peerIdx = 0; peerIdx != N_peerPlans; peerIdx++)
-			{
-				particlePlan.recvOffsets_ByPeer[peerIdx + 1] = particlePlan.recvOffsets_ByPeer[peerIdx] +
-					planBuildWorkBuffers.recvTotals[peerIdx * N_HALO_EXTENTS + haloExtentIdx];
-			}
-			particlePlan.recvLocalIdxs.resize(particlePlan.recvOffsets_ByPeer.back());
-			particlePlan.recvParticleIds.resize(particlePlan.recvOffsets_ByPeer.back());
-		}
-
-		// scatter halo particles into disjoint ranges, preserving input order within each bucket
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, N_recvChunks),
-			[&](const tbb::blocked_range<uint32_t>& range)
-		{
-			for (uint32_t chunkIdx = range.begin(); chunkIdx != range.end(); chunkIdx++)
-			{
-				const uint32_t beginHaloIdx =
-					chunkIdx * FLUID_SOLVER_SYNC_PLAN_CHUNK_SIZE;
-				const uint32_t endHaloIdx =
-					beginHaloIdx + std::min(
-						FLUID_SOLVER_SYNC_PLAN_CHUNK_SIZE,
-						N_halo - beginHaloIdx);
-				uint32_t* const chunkWriteIdxs =
-					planBuildWorkBuffers.recvWriteOffsets_ByChunkBucket.data() +
-					static_cast<uint64_t>(chunkIdx) * N_buckets;
-
-				for (uint32_t haloIdx = beginHaloIdx;
-					 haloIdx != endHaloIdx;
-					 haloIdx++)
-				{
-					const int peerIdx =
-						planBuildWorkBuffers.recvPeerIdx_ByHaloIdx[haloIdx];
-					if (peerIdx < 0) { continue; }
-
-					const uint32_t localIdx = N_owned + haloIdx;
-					const uint64_t particleId = particlesF.id[localIdx];
-					const glm::vec3 position{
-						particlesF.xPos[localIdx],
-						particlesF.yPos[localIdx],
-						particlesF.zPos[localIdx]
-					};
-					const uint32_t bucketBase =
-						static_cast<uint32_t>(peerIdx) * N_HALO_EXTENTS;
-
-					if (singleHaloBounds.Contains(position))
-					{
-						ParticlePlan& particlePlan = particlePlans_[singleHaloIdx];
-						const uint64_t writeIdx = particlePlan.recvOffsets_ByPeer[peerIdx] +
-							chunkWriteIdxs[bucketBase + singleHaloIdx]++;
-						particlePlan.recvLocalIdxs[writeIdx] = localIdx;
-						particlePlan.recvParticleIds[writeIdx] = particleId;
-					}
-					else if (!useDoubleHalo)
-					{
-						continue;
-					}
-
-					if (useDoubleHalo)
-					{
-						ParticlePlan& particlePlan = particlePlans_[doubleHaloIdx];
-						const uint64_t writeIdx = particlePlan.recvOffsets_ByPeer[peerIdx] +
-							chunkWriteIdxs[bucketBase + doubleHaloIdx]++;
-						particlePlan.recvLocalIdxs[writeIdx] = localIdx;
-						particlePlan.recvParticleIds[writeIdx] = particleId;
-					}
-				}
-			}
-		});
-	}
-	else if (N_halo != 0)
+		.domainDecomp = domainDecomp,
+		.distHaloMode = distHaloMode,
+		.N_ownedF = particleStateF.N_owned,
+		.N_localF = particleStateF.N_owned + particleStateF.N_halo,
+		.peerRanks = peerRanks_,
+		.peerIdx_ByRank = peerIdx_ByRank_,
+		.sendSingleBounds_ByPeer = sendSingleBounds_ByPeer_,
+		.sendDoubleBounds_ByPeer = sendDoubleBounds_ByPeer_,
+		.recvSingleBounds = singleHaloBounds
+	};
+	if (!distParticleBackend.BuildFluidSolverSyncLists(listInput, listOutput_, &localFailMsg))
 	{
-		localOk = SetFailure(localFailMsg,
-			"Remote fluid particle owner is not a neighboring rank.");
-	}
-
-	if (const char* const planFail =
-		planFailMsg.load(std::memory_order_relaxed))
-	{
-		localOk = SetFailure(localFailMsg, planFail);
-	}
-
-	// sort both plans by global ID and reject duplicate entries before exchanging them
-	for (uint32_t peerIdx = 0; peerIdx != N_peerPlans; peerIdx++)
-	{
-		for (ParticlePlan& particlePlan : particlePlans_)
-		{
-			const std::span<uint64_t> sendParticleIds =
-				PeerSlice(particlePlan.sendParticleIds, particlePlan.sendOffsets_ByPeer, peerIdx);
-			const std::span<uint64_t> recvParticleIds =
-				PeerSlice(particlePlan.recvParticleIds, particlePlan.recvOffsets_ByPeer, peerIdx);
-			SortPeerParticleIdxs(
-				PeerSlice(particlePlan.sendLocalIdxs, particlePlan.sendOffsets_ByPeer, peerIdx),
-				sendParticleIds, peerIdxSortScratch_);
-			SortPeerParticleIdxs(
-				PeerSlice(particlePlan.recvLocalIdxs, particlePlan.recvOffsets_ByPeer, peerIdx),
-				recvParticleIds, peerIdxSortScratch_);
-			if (HasDuplicateParticleIds(sendParticleIds) ||
-				HasDuplicateParticleIds(recvParticleIds))
-			{
-				localOk = SetFailure(localFailMsg,
-					"Fluid solver synchronization plan contains duplicate particle IDs.");
-			}
-		}
+		localOk = false;
 	}
 
 	if (!FinishCollectiveValidation(
@@ -657,6 +221,7 @@ bool FluidSolverSyncMgr::Rebuild(
 	{
 		return false;
 	}
+	particleStateF.N_outer = listOutput_.N_outerF;
 
 	// --- [ peer count exchange ] ------------------------------------------------------------------
 	// peer counts are validated in every build, the full global-ID exchange in debug builds
@@ -673,9 +238,9 @@ bool FluidSolverSyncMgr::Rebuild(
 	{
 		for (uint32_t haloExtentIdx = 0; haloExtentIdx != N_activeHaloExtents; haloExtentIdx++)
 		{
-			const ParticlePlan& particlePlan = particlePlans_[haloExtentIdx];
+			const FluidSolverSyncPeerSlices& slices = listOutput_.peerSlices[haloExtentIdx];
 			sendCounts_ByPeer[peerIdx][haloExtentIdx] =
-				PeerSlice(particlePlan.sendLocalIdxs, particlePlan.sendOffsets_ByPeer, peerIdx).size();
+				slices.sendOffsets_ByPeer[peerIdx + 1] - slices.sendOffsets_ByPeer[peerIdx];
 		}
 	}
 
@@ -706,15 +271,15 @@ bool FluidSolverSyncMgr::Rebuild(
 	{
 		for (uint32_t haloExtentIdx = 0; haloExtentIdx != N_activeHaloExtents; haloExtentIdx++)
 		{
-			const ParticlePlan& particlePlan = particlePlans_[haloExtentIdx];
+			const FluidSolverSyncPeerSlices& slices = listOutput_.peerSlices[haloExtentIdx];
 			const uint64_t N_expectedRecv =
-				PeerSlice(particlePlan.recvLocalIdxs, particlePlan.recvOffsets_ByPeer, peerIdx).size();
+				slices.recvOffsets_ByPeer[peerIdx + 1] - slices.recvOffsets_ByPeer[peerIdx];
 			if (recvCounts_ByPeer[peerIdx][haloExtentIdx] != N_expectedRecv)
 			{
 				localOk = SetFailure(localFailMsg,
 					"Fluid solver synchronization peer particle count does not match the local halo plan (peer rank " +
 					std::to_string(peerRanks_[peerIdx]) + ", " +
-					(haloExtentIdx == singleHaloIdx ? "single" : "double") +
+					(haloExtentIdx == Base::GetIdx(Base::DistHaloMode::SingleHalo) ? "single" : "double") +
 					" halo: peer sent " + std::to_string(recvCounts_ByPeer[peerIdx][haloExtentIdx]) +
 					", local plan expects " + std::to_string(N_expectedRecv) + ").");
 			}
@@ -726,19 +291,19 @@ bool FluidSolverSyncMgr::Rebuild(
 		return false;
 	}
 
-	#ifndef NDEBUG
+	#if defined(_DEBUG)
 	const auto ValidatePeerParticleIds = [&](const Base::DistHaloMode haloExtent) -> bool
 	{
 		// --- [ peer global-index exchange ] --------------------------------------------------------
 
-		const ParticlePlan& particlePlan = particlePlans_[Base::GetIdx(haloExtent)];
+		const FluidSolverSyncPeerSlices& slices = listOutput_.peerSlices[Base::GetIdx(haloExtent)];
 		std::vector<std::vector<uint64_t>> receivedParticleIds(N_peerPlans);
 		requests_.clear();
 		requestInfos_.clear();
 		for (uint32_t peerIdx = 0; peerIdx != N_peerPlans; peerIdx++)
 		{
 			receivedParticleIds[peerIdx].resize(
-				PeerSlice(particlePlan.recvParticleIds, particlePlan.recvOffsets_ByPeer, peerIdx).size());
+				slices.recvOffsets_ByPeer[peerIdx + 1] - slices.recvOffsets_ByPeer[peerIdx]);
 			mpiContext.IRecvBytesChunked(
 				receivedParticleIds[peerIdx].data(),
 				Sim::CheckedParticleMultiply(receivedParticleIds[peerIdx].size(),
@@ -751,7 +316,7 @@ bool FluidSolverSyncMgr::Rebuild(
 		for (uint32_t peerIdx = 0; peerIdx != N_peerPlans; peerIdx++)
 		{
 			const std::span<const uint64_t> sendParticleIds =
-				PeerSlice(particlePlan.sendParticleIds, particlePlan.sendOffsets_ByPeer, peerIdx);
+				FluidSolverSyncPeerSlice(slices.sendParticleIds, slices.sendOffsets_ByPeer, peerIdx);
 			mpiContext.ISendBytesChunked(
 				sendParticleIds.data(),
 				Sim::CheckedParticleMultiply(sendParticleIds.size(),
@@ -767,7 +332,7 @@ bool FluidSolverSyncMgr::Rebuild(
 		for (uint32_t peerIdx = 0; peerIdx != N_peerPlans; peerIdx++)
 		{
 			if (!std::ranges::equal(receivedParticleIds[peerIdx],
-				PeerSlice(particlePlan.recvParticleIds, particlePlan.recvOffsets_ByPeer, peerIdx)))
+				FluidSolverSyncPeerSlice(slices.recvParticleIds, slices.recvOffsets_ByPeer, peerIdx)))
 			{
 				localOk = SetFailure(localFailMsg,
 					"Fluid solver synchronization peer particle IDs do not match the local halo plan.");
@@ -788,34 +353,7 @@ bool FluidSolverSyncMgr::Rebuild(
 	mpiContext_ = &mpiContext;
 	N_globalF_ = N_expectedGlobalF;
 	distHaloMode_ = distHaloMode;
-	for (ParticlePlan& particlePlan : particlePlans_)
-	{
-		particlePlan.localIdxsPublished = true;
-	}
 	return true;
-}
-
-void FluidSolverSyncMgr::SwapFluidSyncLocalIdxs(
-	const Base::DistHaloMode haloExtent,
-	std::vector<uint32_t>& sendLocalIdxs,
-	std::vector<uint32_t>& recvLocalIdxs)
-{
-	if (haloExtent != Base::DistHaloMode::SingleHalo &&
-		haloExtent != Base::DistHaloMode::DoubleHalo)
-	{
-		throw std::runtime_error("Invalid fluid solver synchronization halo extent.");
-	}
-	ParticlePlan& particlePlan = particlePlans_[Base::GetIdx(haloExtent)];
-	if (!particlePlan.localIdxsPublished)
-	{
-		throw std::runtime_error(
-			"Fluid solver synchronization local indices were already handed over or never built.");
-	}
-
-	// the swapped-in storage is reused by the next rebuild
-	particlePlan.sendLocalIdxs.swap(sendLocalIdxs);
-	particlePlan.recvLocalIdxs.swap(recvLocalIdxs);
-	particlePlan.localIdxsPublished = false;
 }
 
 void FluidSolverSyncMgr::BeginFluidHaloExchange(
@@ -848,12 +386,7 @@ void FluidSolverSyncMgr::BeginFluidHaloExchange(
 	{
 		throw std::runtime_error("Invalid fluid solver synchronization halo extent.");
 	}
-	const ParticlePlan& particlePlan = particlePlans_[Base::GetIdx(haloExtent)];
-	if (particlePlan.localIdxsPublished)
-	{
-		throw std::runtime_error(
-			"The backend must take the fluid solver synchronization local indices before exchanging halos.");
-	}
+	const FluidSolverSyncPeerSlices& particlePlan = listOutput_.peerSlices[Base::GetIdx(haloExtent)];
 	const uint64_t N_bytesPerParticle = protocol->N_bytesPerParticle;
 	// payload sizes follow from the published plan, reject malformed calls locally
 	if (sendPayload.size() != N_bytesPerParticle * particlePlan.sendOffsets_ByPeer.back() ||
@@ -944,29 +477,19 @@ Mem::MemUsage FluidSolverSyncMgr::GetExchangeBufferMemoryUsage() const
 
 Mem::MemUsage FluidSolverSyncMgr::GetPlanMemoryUsage() const
 {
-	// peer plans with their local index lists and global IDs, and the plan build scratch
+	// peer slice offsets with the global IDs of debug builds, and the neighbor data of the list build
 	Mem::MemUsage usage = Mem::MemUsageOf_Vector(peerRanks_);
 
-	for (const ParticlePlan& particlePlan : particlePlans_)
+	for (const FluidSolverSyncPeerSlices& slices : listOutput_.peerSlices)
 	{
-		Mem::Add(usage, Mem::MemUsageOf_Vector(particlePlan.sendLocalIdxs));
-		Mem::Add(usage, Mem::MemUsageOf_Vector(particlePlan.recvLocalIdxs));
-		Mem::Add(usage, Mem::MemUsageOf_Vector(particlePlan.sendParticleIds));
-		Mem::Add(usage, Mem::MemUsageOf_Vector(particlePlan.recvParticleIds));
-		Mem::Add(usage, Mem::MemUsageOf_Vector(particlePlan.sendOffsets_ByPeer));
-		Mem::Add(usage, Mem::MemUsageOf_Vector(particlePlan.recvOffsets_ByPeer));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(slices.sendOffsets_ByPeer));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(slices.recvOffsets_ByPeer));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(slices.sendParticleIds));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(slices.recvParticleIds));
 	}
-	Mem::Add(usage, Mem::MemUsageOf_Vector(planBuildWorkBuffers_.sendCounts_ByChunkBucket));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(planBuildWorkBuffers_.sendWriteOffsets_ByChunkBucket));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(planBuildWorkBuffers_.sendTotals));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(planBuildWorkBuffers_.recvCounts_ByChunkBucket));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(planBuildWorkBuffers_.recvWriteOffsets_ByChunkBucket));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(planBuildWorkBuffers_.recvTotals));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(planBuildWorkBuffers_.peerIdx_ByRank));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(planBuildWorkBuffers_.sendSingleBounds_ByPeer));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(planBuildWorkBuffers_.sendDoubleBounds_ByPeer));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(planBuildWorkBuffers_.recvPeerIdx_ByHaloIdx));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(peerIdxSortScratch_));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(peerIdx_ByRank_));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(sendSingleBounds_ByPeer_));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(sendDoubleBounds_ByPeer_));
 
 	return usage;
 }

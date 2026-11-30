@@ -3,9 +3,15 @@
 // external
 #include <cuda_runtime.h>
 #include <thrust/copy.h>
+#include <thrust/count.h>
 #include <thrust/device_ptr.h>
 #include <thrust/execution_policy.h>
 #include <thrust/iterator/counting_iterator.h>
+#include <thrust/iterator/permutation_iterator.h>
+#include <thrust/iterator/zip_iterator.h>
+#include <thrust/scan.h>
+#include <thrust/sort.h>
+#include <thrust/tuple.h>
 
 // internal
 #include "common.cuh"
@@ -210,6 +216,627 @@ namespace GPU
 	struct IsUnmarkedChunk
 	{
 		__host__ __device__ bool operator()(const uint8_t chunkFlag) const { return chunkFlag == 0u; }
+	};
+
+	// ------------------------------------------------------------------------------------------------
+	// --- [ domain decomp lookups ] ------------------------------------------------------------------
+	// ------------------------------------------------------------------------------------------------
+
+	// each owner lookup mirrors OwnerRank of its layout comparison by comparison
+
+	__device__ __forceinline__
+	float AxisCoordinate(const float x, const float y, const float z, const int axis)
+	{
+		return axis == 0 ? x : axis == 1 ? y : z;
+	}
+
+	// index of the first value greater than the given one, like std::upper_bound
+	__device__ __forceinline__
+	int UpperBoundIdx(const float* values, const int N_values, const float value)
+	{
+		int first = 0;
+		int count = N_values;
+		while (count > 0)
+		{
+			const int step = count / 2;
+			if (!(value < values[first + step]))
+			{
+				first += step + 1;
+				count -= step + 1;
+			}
+			else
+			{
+				count = step;
+			}
+		}
+		return first;
+	}
+
+	// mirrors AABBSlabLayout::OwnerRank
+	__device__
+	int SlabOwnerRank(const DomainDecompLookupDevice& domainDecomp, const float x, const float y, const float z)
+	{
+		const int N_ranks = domainDecomp.N_splitPositions - 1;
+		if (N_ranks <= 0) { return -1; }
+
+		// only the split axis decides ownership, so it is the one coordinate that has to be usable
+		const float splitPosition = AxisCoordinate(x, y, z, domainDecomp.splitAxis);
+		if (!isfinite(splitPosition)) { return -1; }
+
+		// split positions tile the split axis, so shared faces go to the higher rank
+		const int ownerRank = UpperBoundIdx(
+			domainDecomp.splitPositions, domainDecomp.N_splitPositions, splitPosition) - 1;
+
+		// particles that left the global domain stay owned by the nearest slab
+		return min(max(ownerRank, 0), N_ranks - 1);
+	}
+
+	// mirrors SectionAtSplitPositions of the column layout
+	__device__
+	int ColumnSectionAtSplitPositions(
+		const float* splitPositions,
+		const uint64_t rowBegin,
+		const int N_sections,
+		const float coordinate)
+	{
+		// shared faces go to the higher section
+		const int section = UpperBoundIdx(splitPositions + rowBegin, N_sections + 1, coordinate) - 1;
+
+		// positions outside the global domain fall into the nearest section
+		return min(max(section, 0), N_sections - 1);
+	}
+
+	// mirrors AABBColumnLayout::OwnerRank
+	__device__
+	int ColumnOwnerRank(const DomainDecompLookupDevice& domainDecomp, const float x, const float z)
+	{
+		if (domainDecomp.N_ranks == 0) { return -1; }
+
+		// only the X and Z axes decide ownership, so they are the coordinates that have to be usable
+		if (!isfinite(x) || !isfinite(z)) { return -1; }
+
+		// the Z walls depend on the X section, while the Y axis is never split
+		const int sectionX = ColumnSectionAtSplitPositions(
+			domainDecomp.xSplitPositions, 0, domainDecomp.N_sectionsX, x);
+		const int sectionZ = ColumnSectionAtSplitPositions(
+			domainDecomp.zSplitPositions,
+			static_cast<uint64_t>(sectionX) * (static_cast<uint64_t>(domainDecomp.N_sectionsZ) + 1),
+			domainDecomp.N_sectionsZ,
+			z);
+
+		return sectionX * domainDecomp.N_sectionsZ + sectionZ;
+	}
+
+	// mirrors AABBOrbLayout::OwnerRank
+	__device__
+	int OrbOwnerRank(const DomainDecompLookupDevice& domainDecomp, const float x, const float y, const float z)
+	{
+		if (domainDecomp.N_ranks == 0) { return -1; }
+
+		// shared faces belong to the upper child
+		int nodeIdx = 0;
+		while (domainDecomp.orbNodes[nodeIdx].lowerNode >= 0)
+		{
+			const Dist::DomainDecompLookupOrbNode node = domainDecomp.orbNodes[nodeIdx];
+
+			const float splitCoordinate = AxisCoordinate(x, y, z, node.splitAxis);
+			if (!isfinite(splitCoordinate)) { return -1; }
+
+			nodeIdx = splitCoordinate < node.splitPosition ? node.lowerNode : node.upperNode;
+		}
+
+		// positions outside the global domain end in the nearest leaf
+		return domainDecomp.orbNodes[nodeIdx].rankBegin;
+	}
+
+	__device__
+	int DomainDecompOwnerRank(const DomainDecompLookupDevice& domainDecomp, const float x, const float y, const float z)
+	{
+		switch (domainDecomp.method)
+		{
+		case Base::DomainDecompMethod::AABB_Slabs: return SlabOwnerRank(domainDecomp, x, y, z);
+		case Base::DomainDecompMethod::AABB_Columns: return ColumnOwnerRank(domainDecomp, x, z);
+		case Base::DomainDecompMethod::AABB_Orb: return OrbOwnerRank(domainDecomp, x, y, z);
+		}
+		return -1;
+	}
+
+	// mirrors AABB::Contains on bounds stored as 6 floats
+	__device__ __forceinline__
+	bool BoundsContain(const float* bounds, const float x, const float y, const float z)
+	{
+		return x >= bounds[0] && x <= bounds[3]
+			&& y >= bounds[1] && y <= bounds[4]
+			&& z >= bounds[2] && z <= bounds[5];
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// --- [ particle routing ] -----------------------------------------------------------------------
+	// ------------------------------------------------------------------------------------------------
+
+	__global__
+	void K_ClassifyOwnedParticleRoutes(
+		const DomainDecompLookupDevice domainDecomp,
+		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
+		const uint32_t N_owned,
+		// destinations
+		int* __restrict__ ownerRank_ByOwnedIdx,
+		uint32_t* __restrict__ haloDstCount_ByOwnedIdx)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_owned) { return; }
+
+		const float x = xPos[i];
+		const float y = yPos[i];
+		const float z = zPos[i];
+
+		int ownerRank = DomainDecompOwnerRank(domainDecomp, x, y, z);
+		uint32_t N_haloDsts = 0;
+		if (ownerRank >= 0 && ownerRank < domainDecomp.N_ranks)
+		{
+			// testing every neighbor halo of the owner directly, like the host routing
+			const uint32_t neighborBegin = domainDecomp.neighborRankOffsets_ByRank[ownerRank];
+			const uint32_t neighborEnd = domainDecomp.neighborRankOffsets_ByRank[ownerRank + 1];
+			for (uint32_t neighborIdx = neighborBegin; neighborIdx != neighborEnd; neighborIdx++)
+			{
+				const int haloRank = domainDecomp.neighborRanks[neighborIdx];
+				if (BoundsContain(domainDecomp.haloExtentBounds_ByRank + 6 * haloRank, x, y, z))
+				{
+					N_haloDsts++;
+				}
+			}
+		}
+		else
+		{
+			ownerRank = -1;
+		}
+
+		ownerRank_ByOwnedIdx[i] = ownerRank;
+		haloDstCount_ByOwnedIdx[i] = N_haloDsts;
+	}
+
+	// (the outer particle at outerIdx owns the halo route range ending at haloRouteEnd_ByOuterIdx[outerIdx])
+	__global__
+	void K_FillOwnedParticleHaloRoutes(
+		const DomainDecompLookupDevice domainDecomp,
+		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
+		const int* __restrict__ ownerRank_ByOwnedIdx,
+		const uint32_t* __restrict__ outerLocalIdxs,
+		const uint32_t N_outer,
+		const uint32_t* __restrict__ haloRouteEnd_ByOuterIdx,
+		// destinations
+		int* __restrict__ haloDstRanks,
+		uint32_t* __restrict__ haloLocalIdxs)
+	{
+		const uint32_t outerIdx = blockIdx.x * blockDim.x + threadIdx.x;
+		if (outerIdx >= N_outer) { return; }
+
+		const uint32_t localIdx = outerLocalIdxs[outerIdx];
+		const int ownerRank = ownerRank_ByOwnedIdx[localIdx];
+		const float x = xPos[localIdx];
+		const float y = yPos[localIdx];
+		const float z = zPos[localIdx];
+
+		// halo destinations in the neighbor order of the owner, like the host routing
+		uint32_t routeIdx = outerIdx == 0 ? 0u : haloRouteEnd_ByOuterIdx[outerIdx - 1];
+		const uint32_t neighborBegin = domainDecomp.neighborRankOffsets_ByRank[ownerRank];
+		const uint32_t neighborEnd = domainDecomp.neighborRankOffsets_ByRank[ownerRank + 1];
+		for (uint32_t neighborIdx = neighborBegin; neighborIdx != neighborEnd; neighborIdx++)
+		{
+			const int haloRank = domainDecomp.neighborRanks[neighborIdx];
+			if (!BoundsContain(domainDecomp.haloExtentBounds_ByRank + 6 * haloRank, x, y, z)) { continue; }
+
+			haloDstRanks[routeIdx] = haloRank;
+			haloLocalIdxs[routeIdx] = localIdx;
+			routeIdx++;
+		}
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// --- [ redistribution payloads ] ----------------------------------------------------------------
+	// ------------------------------------------------------------------------------------------------
+
+	// segment of a buffer index, the last one beginning at or before it
+	__device__ __forceinline__
+	uint32_t PayloadSegmentIdxAt(const uint32_t* segmentBegins, const uint32_t N_segments, const uint32_t bufferIdx)
+	{
+		int first = 0;
+		int count = static_cast<int>(N_segments);
+		while (count > 0)
+		{
+			const int step = count / 2;
+			if (segmentBegins[first + step] <= bufferIdx)
+			{
+				first += step + 1;
+				count -= step + 1;
+			}
+			else
+			{
+				count = step;
+			}
+		}
+		return static_cast<uint32_t>(first - 1);
+	}
+
+	__global__
+	void K_PackFluidPayloadSegments(
+		const uint32_t* __restrict__ localIdxs,
+		const uint32_t N_localIdxs,
+		const uint32_t* __restrict__ segmentBegins,
+		const uint32_t N_segments,
+		const uint64_t* __restrict__ idF,
+		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
+		const float* __restrict__ xVelF, const float* __restrict__ yVelF, const float* __restrict__ zVelF,
+		const float* __restrict__ pressureF,
+		// destinations
+		uint64_t* __restrict__ ids,
+		float* __restrict__ fieldValues)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_localIdxs) { return; }
+
+		const uint32_t segmentIdx = PayloadSegmentIdxAt(segmentBegins, N_segments, i);
+		const uint64_t segmentBegin = segmentBegins[segmentIdx];
+		const uint64_t N = segmentBegins[segmentIdx + 1] - segmentBegin;
+		const uint64_t bufferIdx = i - segmentBegin;
+		float* const fields = fieldValues + Sim::N_FLUID_PAYLOAD_FIELDS * segmentBegin;
+
+		const uint32_t localIdx = localIdxs[i];
+		ids[i] = idF[localIdx];
+		fields[0 * N + bufferIdx] = xPosF[localIdx];
+		fields[1 * N + bufferIdx] = yPosF[localIdx];
+		fields[2 * N + bufferIdx] = zPosF[localIdx];
+		fields[3 * N + bufferIdx] = xVelF[localIdx];
+		fields[4 * N + bufferIdx] = yVelF[localIdx];
+		fields[5 * N + bufferIdx] = zVelF[localIdx];
+		fields[6 * N + bufferIdx] = pressureF[localIdx];
+	}
+
+	__global__
+	void K_AppendFluidPayloadSegment(
+		const uint64_t* __restrict__ ids,
+		const float* __restrict__ fieldValues,
+		const uint64_t N,
+		const uint32_t appendBegin,
+		// destinations
+		uint64_t* __restrict__ idF,
+		float* __restrict__ xPosF, float* __restrict__ yPosF, float* __restrict__ zPosF,
+		float* __restrict__ xVelF, float* __restrict__ yVelF, float* __restrict__ zVelF,
+		float* __restrict__ pressureF)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N) { return; }
+
+		const uint32_t localIdx = appendBegin + i;
+		idF[localIdx] = ids[i];
+		xPosF[localIdx] = fieldValues[0 * N + i];
+		yPosF[localIdx] = fieldValues[1 * N + i];
+		zPosF[localIdx] = fieldValues[2 * N + i];
+		xVelF[localIdx] = fieldValues[3 * N + i];
+		yVelF[localIdx] = fieldValues[4 * N + i];
+		zVelF[localIdx] = fieldValues[5 * N + i];
+		pressureF[localIdx] = fieldValues[6 * N + i];
+	}
+
+	__global__
+	void K_PackBoundaryPayloadSegments(
+		const uint32_t* __restrict__ localIdxs,
+		const uint32_t N_localIdxs,
+		const uint32_t* __restrict__ segmentBegins,
+		const uint32_t N_segments,
+		const uint64_t* __restrict__ idB,
+		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ volB,
+		const float* __restrict__ psiB,
+		// destinations
+		uint64_t* __restrict__ ids,
+		float* __restrict__ fieldValues)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_localIdxs) { return; }
+
+		const uint32_t segmentIdx = PayloadSegmentIdxAt(segmentBegins, N_segments, i);
+		const uint64_t segmentBegin = segmentBegins[segmentIdx];
+		const uint64_t N = segmentBegins[segmentIdx + 1] - segmentBegin;
+		const uint64_t bufferIdx = i - segmentBegin;
+		float* const fields = fieldValues + Sim::N_BOUNDARY_PAYLOAD_FIELDS * segmentBegin;
+
+		const uint32_t localIdx = localIdxs[i];
+		ids[i] = idB[localIdx];
+		fields[0 * N + bufferIdx] = xPosB[localIdx];
+		fields[1 * N + bufferIdx] = yPosB[localIdx];
+		fields[2 * N + bufferIdx] = zPosB[localIdx];
+		fields[3 * N + bufferIdx] = volB[localIdx];
+		fields[4 * N + bufferIdx] = psiB[localIdx];
+	}
+
+	__global__
+	void K_AppendBoundaryPayloadSegment(
+		const uint64_t* __restrict__ ids,
+		const float* __restrict__ fieldValues,
+		const uint64_t N,
+		const uint32_t appendBegin,
+		// destinations
+		uint64_t* __restrict__ idB,
+		float* __restrict__ xPosB, float* __restrict__ yPosB, float* __restrict__ zPosB,
+		float* __restrict__ volB,
+		float* __restrict__ psiB)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N) { return; }
+
+		const uint32_t localIdx = appendBegin + i;
+		idB[localIdx] = ids[i];
+		xPosB[localIdx] = fieldValues[0 * N + i];
+		yPosB[localIdx] = fieldValues[1 * N + i];
+		zPosB[localIdx] = fieldValues[2 * N + i];
+		volB[localIdx] = fieldValues[3 * N + i];
+		psiB[localIdx] = fieldValues[4 * N + i];
+	}
+
+	__global__
+	void K_PackRigidPayloadSegments(
+		const uint32_t* __restrict__ localIdxs,
+		const uint32_t N_localIdxs,
+		const uint32_t* __restrict__ segmentBegins,
+		const uint32_t N_segments,
+		const uint64_t* __restrict__ idR,
+		const uint32_t* __restrict__ bodyIdR,
+		const float* __restrict__ xPosRelR, const float* __restrict__ yPosRelR, const float* __restrict__ zPosRelR,
+		const float* __restrict__ volR,
+		const float* __restrict__ psiR,
+		// destinations
+		uint64_t* __restrict__ ids,
+		float* __restrict__ fieldValues)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_localIdxs) { return; }
+
+		const uint32_t segmentIdx = PayloadSegmentIdxAt(segmentBegins, N_segments, i);
+		const uint64_t segmentBegin = segmentBegins[segmentIdx];
+		const uint64_t N = segmentBegins[segmentIdx + 1] - segmentBegin;
+		const uint64_t bufferIdx = i - segmentBegin;
+		float* const fields = fieldValues + Sim::N_RIGID_PAYLOAD_FIELDS * segmentBegin;
+
+		const uint32_t localIdx = localIdxs[i];
+		ids[i] = idR[localIdx];
+		fields[0 * N + bufferIdx] = __uint_as_float(bodyIdR[localIdx]);
+		fields[1 * N + bufferIdx] = xPosRelR[localIdx];
+		fields[2 * N + bufferIdx] = yPosRelR[localIdx];
+		fields[3 * N + bufferIdx] = zPosRelR[localIdx];
+		fields[4 * N + bufferIdx] = volR[localIdx];
+		fields[5 * N + bufferIdx] = psiR[localIdx];
+	}
+
+	__global__
+	void K_AppendRigidPayloadSegment(
+		const uint64_t* __restrict__ ids,
+		const float* __restrict__ fieldValues,
+		const uint64_t N,
+		const uint32_t appendBegin,
+		// destinations
+		uint64_t* __restrict__ idR,
+		uint32_t* __restrict__ bodyIdR,
+		float* __restrict__ xPosRelR, float* __restrict__ yPosRelR, float* __restrict__ zPosRelR,
+		float* __restrict__ volR,
+		float* __restrict__ psiR)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N) { return; }
+
+		const uint32_t localIdx = appendBegin + i;
+		idR[localIdx] = ids[i];
+		bodyIdR[localIdx] = __float_as_uint(fieldValues[0 * N + i]);
+		xPosRelR[localIdx] = fieldValues[1 * N + i];
+		yPosRelR[localIdx] = fieldValues[2 * N + i];
+		zPosRelR[localIdx] = fieldValues[3 * N + i];
+		volR[localIdx] = fieldValues[4 * N + i];
+		psiR[localIdx] = fieldValues[5 * N + i];
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// --- [ solver sync lists ] ----------------------------------------------------------------------
+	// ------------------------------------------------------------------------------------------------
+
+	__global__
+	void K_CountFluidSyncSendEntries(
+		const FluidSolverSyncListDevice syncList,
+		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
+		const uint32_t N_ownedF,
+		// destinations
+		uint32_t* __restrict__ sendEntryCount_ByOwnedIdx)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_ownedF) { return; }
+
+		const float x = xPosF[i];
+		const float y = yPosF[i];
+		const float z = zPosF[i];
+
+		uint32_t N_entries = 0;
+		for (uint32_t peerIdx = 0; peerIdx != syncList.N_peers; peerIdx++)
+		{
+			if (BoundsContain(syncList.sendSingleBounds_ByPeer + 6 * peerIdx, x, y, z)) { N_entries++; }
+			if (syncList.useDoubleHalo &&
+				BoundsContain(syncList.sendDoubleBounds_ByPeer + 6 * peerIdx, x, y, z)) { N_entries++; }
+		}
+		sendEntryCount_ByOwnedIdx[i] = N_entries;
+	}
+
+	// (the outer particle at outerIdx owns the entry range ending at entryEnd_ByOuterIdx[outerIdx])
+	__global__
+	void K_FillFluidSyncSendEntries(
+		const FluidSolverSyncListDevice syncList,
+		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
+		const uint64_t* __restrict__ idF,
+		const uint32_t* __restrict__ outerLocalIdxs,
+		const uint32_t N_outerF,
+		const uint32_t* __restrict__ entryEnd_ByOuterIdx,
+		// destinations
+		uint32_t* __restrict__ entryBuckets,
+		uint64_t* __restrict__ entryIds,
+		uint32_t* __restrict__ entryLocalIdxs)
+	{
+		const uint32_t outerIdx = blockIdx.x * blockDim.x + threadIdx.x;
+		if (outerIdx >= N_outerF) { return; }
+
+		const uint32_t localIdx = outerLocalIdxs[outerIdx];
+		const uint64_t particleId = idF[localIdx];
+		const float x = xPosF[localIdx];
+		const float y = yPosF[localIdx];
+		const float z = zPosF[localIdx];
+
+		uint32_t entryIdx = outerIdx == 0 ? 0u : entryEnd_ByOuterIdx[outerIdx - 1];
+		for (uint32_t peerIdx = 0; peerIdx != syncList.N_peers; peerIdx++)
+		{
+			if (BoundsContain(syncList.sendSingleBounds_ByPeer + 6 * peerIdx, x, y, z))
+			{
+				entryBuckets[entryIdx] = peerIdx;
+				entryIds[entryIdx] = particleId;
+				entryLocalIdxs[entryIdx] = localIdx;
+				entryIdx++;
+			}
+			if (syncList.useDoubleHalo &&
+				BoundsContain(syncList.sendDoubleBounds_ByPeer + 6 * peerIdx, x, y, z))
+			{
+				entryBuckets[entryIdx] = syncList.N_peers + peerIdx;
+				entryIds[entryIdx] = particleId;
+				entryLocalIdxs[entryIdx] = localIdx;
+				entryIdx++;
+			}
+		}
+	}
+
+	// (single-halo entries are listed in both modes, double-halo entries cover every halo particle in DoubleHalo mode)
+	__global__
+	void K_CountFluidSyncRecvEntries(
+		const FluidSolverSyncListDevice syncList,
+		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
+		const uint32_t N_ownedF,
+		const uint32_t N_haloF,
+		// destinations
+		uint32_t* __restrict__ recvEntryCount_ByHaloIdx,
+		uint32_t* __restrict__ failFlags)
+	{
+		const uint32_t haloIdx = blockIdx.x * blockDim.x + threadIdx.x;
+		if (haloIdx >= N_haloF) { return; }
+
+		const uint32_t localIdx = N_ownedF + haloIdx;
+		const float x = xPosF[localIdx];
+		const float y = yPosF[localIdx];
+		const float z = zPosF[localIdx];
+
+		const int ownerRank = DomainDecompOwnerRank(syncList.domainDecomp, x, y, z);
+		const int peerIdx = (ownerRank >= 0 && static_cast<uint32_t>(ownerRank) < syncList.N_peerIdx_ByRank)
+			? syncList.peerIdx_ByRank[ownerRank] : -1;
+		uint32_t N_entries = 0;
+		if (peerIdx < 0)
+		{
+			atomicOr(failFlags, FLUID_SYNC_FAIL_NOT_NEIGHBOR);
+		}
+		else if (BoundsContain(syncList.recvSingleBounds, x, y, z))
+		{
+			N_entries = syncList.useDoubleHalo ? 2u : 1u;
+		}
+		else if (syncList.useDoubleHalo)
+		{
+			N_entries = 1u;
+		}
+		else
+		{
+			atomicOr(failFlags, FLUID_SYNC_FAIL_OUTSIDE_SINGLE_HALO);
+		}
+		recvEntryCount_ByHaloIdx[haloIdx] = N_entries;
+	}
+
+	__global__
+	void K_FillFluidSyncRecvEntries(
+		const FluidSolverSyncListDevice syncList,
+		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
+		const uint64_t* __restrict__ idF,
+		const uint32_t N_ownedF,
+		const uint32_t N_haloF,
+		const uint32_t* __restrict__ entryEnd_ByHaloIdx,
+		// destinations
+		uint32_t* __restrict__ entryBuckets,
+		uint64_t* __restrict__ entryIds,
+		uint32_t* __restrict__ entryLocalIdxs)
+	{
+		const uint32_t haloIdx = blockIdx.x * blockDim.x + threadIdx.x;
+		if (haloIdx >= N_haloF) { return; }
+
+		uint32_t entryIdx = haloIdx == 0 ? 0u : entryEnd_ByHaloIdx[haloIdx - 1];
+		if (entryIdx == entryEnd_ByHaloIdx[haloIdx]) { return; }
+
+		const uint32_t localIdx = N_ownedF + haloIdx;
+		const uint64_t particleId = idF[localIdx];
+		const float x = xPosF[localIdx];
+		const float y = yPosF[localIdx];
+		const float z = zPosF[localIdx];
+		const int ownerRank = DomainDecompOwnerRank(syncList.domainDecomp, x, y, z);
+		const uint32_t peerIdx = static_cast<uint32_t>(syncList.peerIdx_ByRank[ownerRank]);
+
+		if (BoundsContain(syncList.recvSingleBounds, x, y, z))
+		{
+			entryBuckets[entryIdx] = peerIdx;
+			entryIds[entryIdx] = particleId;
+			entryLocalIdxs[entryIdx] = localIdx;
+			entryIdx++;
+		}
+		if (syncList.useDoubleHalo)
+		{
+			entryBuckets[entryIdx] = syncList.N_peers + peerIdx;
+			entryIds[entryIdx] = particleId;
+			entryLocalIdxs[entryIdx] = localIdx;
+		}
+	}
+
+	// (the slot after the last bucket counts the duplicate IDs within a bucket)
+	__global__
+	void K_CountSortedEntryBuckets(
+		const uint32_t* __restrict__ entryBuckets,
+		const uint64_t* __restrict__ entryIds,
+		const uint32_t N_entries,
+		const uint32_t N_buckets,
+		// destinations
+		uint32_t* __restrict__ bucketCounts)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_entries) { return; }
+
+		const uint32_t bucket = entryBuckets[i];
+		atomicAdd(&bucketCounts[bucket], 1u);
+		if (i > 0 && entryBuckets[i - 1] == bucket && entryIds[i - 1] == entryIds[i])
+		{
+			atomicAdd(&bucketCounts[N_buckets], 1u);
+		}
+	}
+
+	struct IsNonzeroCount
+	{
+		__host__ __device__ bool operator()(const uint32_t count) const { return count != 0u; }
+	};
+
+	struct IsOtherRank
+	{
+		int rank;
+		__host__ __device__ bool operator()(const int ownerRank) const { return ownerRank != rank; }
+	};
+
+	struct IsUnroutableRank
+	{
+		__host__ __device__ bool operator()(const int ownerRank) const { return ownerRank < 0; }
+	};
+
+	struct HasNonFinitePosition
+	{
+		const float* xPos;
+		const float* yPos;
+		const float* zPos;
+		__device__ bool operator()(const uint32_t idx) const
+		{
+			return !isfinite(xPos[idx]) || !isfinite(yPos[idx]) || !isfinite(zPos[idx]);
+		}
 	};
 
 	// ------------------------------------------------------------------------------------------------
@@ -443,6 +1070,470 @@ namespace GPU
 			thrust::cuda::par.on(stream),
 			beginChunkIdx, beginChunkIdx + N_ownedChunks, beginChunkFlags,
 			beginInner, IsUnmarkedChunk{}) - beginInner);
+	}
+
+	void Launch_ClassifyOwnedParticleRoutes(
+		const DomainDecompLookupDevice& domainDecomp,
+		const float* xPos, const float* yPos, const float* zPos,
+		const uint32_t N_owned,
+		cudaStream_t stream,
+		// destinations
+		int* ownerRank_ByOwnedIdx,
+		uint32_t* haloDstCount_ByOwnedIdx)
+	{
+		if (N_owned == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_owned + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_ClassifyOwnedParticleRoutes<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			domainDecomp, xPos, yPos, zPos, N_owned,
+			ownerRank_ByOwnedIdx, haloDstCount_ByOwnedIdx);
+
+		GPU::CheckLastKernel("K_ClassifyOwnedParticleRoutes()");
+	}
+
+	void Launch_CountOwnedParticleRoutes(
+		const int* ownerRank_ByOwnedIdx,
+		const uint32_t* haloDstCount_ByOwnedIdx,
+		const uint32_t N_owned,
+		const int rank,
+		cudaStream_t stream,
+		// destinations
+		uint32_t& N_departing,
+		uint32_t& N_outer,
+		uint32_t& N_unroutable)
+	{
+		N_departing = 0;
+		N_outer = 0;
+		N_unroutable = 0;
+		if (N_owned == 0) { return; }
+
+		const thrust::device_ptr<const int> beginOwnerRank = thrust::device_pointer_cast(ownerRank_ByOwnedIdx);
+		const thrust::device_ptr<const uint32_t> beginHaloDstCount = thrust::device_pointer_cast(haloDstCount_ByOwnedIdx);
+		N_unroutable = static_cast<uint32_t>(thrust::count_if(
+			thrust::cuda::par.on(stream),
+			beginOwnerRank, beginOwnerRank + N_owned, IsUnroutableRank{}));
+		N_departing = static_cast<uint32_t>(thrust::count_if(
+			thrust::cuda::par.on(stream),
+			beginOwnerRank, beginOwnerRank + N_owned, IsOtherRank{ rank }));
+		N_outer = static_cast<uint32_t>(thrust::count_if(
+			thrust::cuda::par.on(stream),
+			beginHaloDstCount, beginHaloDstCount + N_owned, IsNonzeroCount{}));
+	}
+
+	uint32_t Launch_CountNonFinitePositions(
+		const float* xPos, const float* yPos, const float* zPos,
+		const uint32_t N,
+		cudaStream_t stream)
+	{
+		if (N == 0) { return 0; }
+
+		return static_cast<uint32_t>(thrust::count_if(
+			thrust::cuda::par.on(stream),
+			thrust::counting_iterator<uint32_t>(0), thrust::counting_iterator<uint32_t>(N),
+			HasNonFinitePosition{ xPos, yPos, zPos }));
+	}
+
+	void Launch_CollectOwnedParticleRoutes(
+		const int* ownerRank_ByOwnedIdx,
+		const uint32_t* haloDstCount_ByOwnedIdx,
+		const uint32_t N_owned,
+		const int rank,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* departingLocalIdxs,
+		int* departingOwnerRanks,
+		uint32_t* outerLocalIdxs)
+	{
+		if (N_owned == 0) { return; }
+
+		const thrust::counting_iterator<uint32_t> beginLocalIdx(0u);
+		const thrust::device_ptr<const int> beginOwnerRank = thrust::device_pointer_cast(ownerRank_ByOwnedIdx);
+		const thrust::device_ptr<const uint32_t> beginHaloDstCount = thrust::device_pointer_cast(haloDstCount_ByOwnedIdx);
+
+		// local indices and new owner ranks of the departing particles together
+		const auto beginDeparting = thrust::make_zip_iterator(thrust::make_tuple(beginLocalIdx, beginOwnerRank));
+		thrust::copy_if(
+			thrust::cuda::par.on(stream),
+			beginDeparting, beginDeparting + N_owned, beginOwnerRank,
+			thrust::make_zip_iterator(thrust::make_tuple(
+				thrust::device_pointer_cast(departingLocalIdxs),
+				thrust::device_pointer_cast(departingOwnerRanks))),
+			IsOtherRank{ rank });
+
+		thrust::copy_if(
+			thrust::cuda::par.on(stream),
+			beginLocalIdx, beginLocalIdx + N_owned, beginHaloDstCount,
+			thrust::device_pointer_cast(outerLocalIdxs),
+			IsNonzeroCount{});
+	}
+
+	void Launch_ScanCountsAtLocalIdxs(
+		const uint32_t* counts_ByLocalIdx,
+		const uint32_t* localIdxs,
+		const uint32_t N_localIdxs,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* countEnds,
+		uint32_t& N_total)
+	{
+		N_total = 0;
+		if (N_localIdxs == 0) { return; }
+
+		const auto beginCount = thrust::make_permutation_iterator(
+			thrust::device_pointer_cast(counts_ByLocalIdx),
+			thrust::device_pointer_cast(localIdxs));
+		thrust::inclusive_scan(
+			thrust::cuda::par.on(stream),
+			beginCount, beginCount + N_localIdxs,
+			thrust::device_pointer_cast(countEnds));
+
+		GPU::Copy_DeviceToHost(&N_total, countEnds + (N_localIdxs - 1), 1, stream);
+		GPU::StreamSync(stream);
+	}
+
+	void Launch_FillOwnedParticleHaloRoutes(
+		const DomainDecompLookupDevice& domainDecomp,
+		const float* xPos, const float* yPos, const float* zPos,
+		const int* ownerRank_ByOwnedIdx,
+		const uint32_t* outerLocalIdxs,
+		const uint32_t N_outer,
+		const uint32_t* haloRouteEnd_ByOuterIdx,
+		cudaStream_t stream,
+		// destinations
+		int* haloDstRanks,
+		uint32_t* haloLocalIdxs)
+	{
+		if (N_outer == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_outer + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_FillOwnedParticleHaloRoutes<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			domainDecomp, xPos, yPos, zPos, ownerRank_ByOwnedIdx,
+			outerLocalIdxs, N_outer, haloRouteEnd_ByOuterIdx,
+			haloDstRanks, haloLocalIdxs);
+
+		GPU::CheckLastKernel("K_FillOwnedParticleHaloRoutes()");
+	}
+
+	void Launch_CountFluidSyncSendEntries(
+		const FluidSolverSyncListDevice& syncList,
+		const float* xPosF, const float* yPosF, const float* zPosF,
+		const uint32_t N_ownedF,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* sendEntryCount_ByOwnedIdx)
+	{
+		if (N_ownedF == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_ownedF + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_CountFluidSyncSendEntries<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			syncList, xPosF, yPosF, zPosF, N_ownedF, sendEntryCount_ByOwnedIdx);
+
+		GPU::CheckLastKernel("K_CountFluidSyncSendEntries()");
+	}
+
+	void Launch_CountOuterFluidParticles(
+		const uint32_t* sendEntryCount_ByOwnedIdx,
+		const uint32_t N_ownedF,
+		cudaStream_t stream,
+		// destinations
+		uint32_t& N_outerF)
+	{
+		N_outerF = 0;
+		if (N_ownedF == 0) { return; }
+
+		const thrust::device_ptr<const uint32_t> beginCount = thrust::device_pointer_cast(sendEntryCount_ByOwnedIdx);
+		N_outerF = static_cast<uint32_t>(thrust::count_if(
+			thrust::cuda::par.on(stream),
+			beginCount, beginCount + N_ownedF, IsNonzeroCount{}));
+	}
+
+	void Launch_CollectOuterFluidParticles(
+		const uint32_t* sendEntryCount_ByOwnedIdx,
+		const uint32_t N_ownedF,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* outerLocalIdxs)
+	{
+		if (N_ownedF == 0) { return; }
+
+		const thrust::counting_iterator<uint32_t> beginLocalIdx(0u);
+		thrust::copy_if(
+			thrust::cuda::par.on(stream),
+			beginLocalIdx, beginLocalIdx + N_ownedF,
+			thrust::device_pointer_cast(sendEntryCount_ByOwnedIdx),
+			thrust::device_pointer_cast(outerLocalIdxs),
+			IsNonzeroCount{});
+	}
+
+	void Launch_FillFluidSyncSendEntries(
+		const FluidSolverSyncListDevice& syncList,
+		const float* xPosF, const float* yPosF, const float* zPosF,
+		const uint64_t* idF,
+		const uint32_t* outerLocalIdxs,
+		const uint32_t N_outerF,
+		const uint32_t* entryEnd_ByOuterIdx,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* entryBuckets,
+		uint64_t* entryIds,
+		uint32_t* entryLocalIdxs)
+	{
+		if (N_outerF == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_outerF + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_FillFluidSyncSendEntries<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			syncList, xPosF, yPosF, zPosF, idF, outerLocalIdxs, N_outerF, entryEnd_ByOuterIdx,
+			entryBuckets, entryIds, entryLocalIdxs);
+
+		GPU::CheckLastKernel("K_FillFluidSyncSendEntries()");
+	}
+
+	void Launch_CountFluidSyncRecvEntries(
+		const FluidSolverSyncListDevice& syncList,
+		const float* xPosF, const float* yPosF, const float* zPosF,
+		const uint32_t N_ownedF,
+		const uint32_t N_haloF,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* recvEntryCount_ByHaloIdx,
+		uint32_t* failFlags)
+	{
+		GPU::MemsetZero(failFlags, 1, stream);
+		if (N_haloF == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_haloF + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_CountFluidSyncRecvEntries<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			syncList, xPosF, yPosF, zPosF, N_ownedF, N_haloF, recvEntryCount_ByHaloIdx, failFlags);
+
+		GPU::CheckLastKernel("K_CountFluidSyncRecvEntries()");
+	}
+
+	void Launch_ScanCounts(
+		const uint32_t* counts,
+		const uint32_t N_counts,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* countEnds,
+		uint32_t& N_total)
+	{
+		N_total = 0;
+		if (N_counts == 0) { return; }
+
+		thrust::inclusive_scan(
+			thrust::cuda::par.on(stream),
+			thrust::device_pointer_cast(counts),
+			thrust::device_pointer_cast(counts) + N_counts,
+			thrust::device_pointer_cast(countEnds));
+
+		GPU::Copy_DeviceToHost(&N_total, countEnds + (N_counts - 1), 1, stream);
+		GPU::StreamSync(stream);
+	}
+
+	void Launch_FillFluidSyncRecvEntries(
+		const FluidSolverSyncListDevice& syncList,
+		const float* xPosF, const float* yPosF, const float* zPosF,
+		const uint64_t* idF,
+		const uint32_t N_ownedF,
+		const uint32_t N_haloF,
+		const uint32_t* entryEnd_ByHaloIdx,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* entryBuckets,
+		uint64_t* entryIds,
+		uint32_t* entryLocalIdxs)
+	{
+		if (N_haloF == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_haloF + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_FillFluidSyncRecvEntries<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			syncList, xPosF, yPosF, zPosF, idF, N_ownedF, N_haloF, entryEnd_ByHaloIdx,
+			entryBuckets, entryIds, entryLocalIdxs);
+
+		GPU::CheckLastKernel("K_FillFluidSyncRecvEntries()");
+	}
+
+	void Launch_SortFluidSyncEntries(
+		const uint32_t N_entries,
+		const uint32_t N_buckets,
+		cudaStream_t stream,
+		// sorted in place
+		uint32_t* entryBuckets,
+		uint64_t* entryIds,
+		uint32_t* entryLocalIdxs,
+		// destinations
+		uint32_t* bucketCounts)
+	{
+		GPU::MemsetZero(bucketCounts, N_buckets + 1, stream);
+		if (N_entries == 0) { return; }
+
+		const auto beginKeys = thrust::make_zip_iterator(thrust::make_tuple(
+			thrust::device_pointer_cast(entryBuckets), thrust::device_pointer_cast(entryIds)));
+		thrust::sort_by_key(
+			thrust::cuda::par.on(stream),
+			beginKeys, beginKeys + N_entries,
+			thrust::device_pointer_cast(entryLocalIdxs));
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_entries + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_CountSortedEntryBuckets<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			entryBuckets, entryIds, N_entries, N_buckets, bucketCounts);
+
+		GPU::CheckLastKernel("K_CountSortedEntryBuckets()");
+	}
+
+	void Launch_PackFluidPayloadSegments(
+		const uint32_t* localIdxs,
+		const uint32_t N_localIdxs,
+		const uint32_t* segmentBegins,
+		const uint32_t N_segments,
+		const uint64_t* idF,
+		const float* xPosF, const float* yPosF, const float* zPosF,
+		const float* xVelF, const float* yVelF, const float* zVelF,
+		const float* pressureF,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* ids,
+		float* fieldValues)
+	{
+		if (N_localIdxs == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_localIdxs + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_PackFluidPayloadSegments<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			localIdxs, N_localIdxs, segmentBegins, N_segments,
+			idF, xPosF, yPosF, zPosF, xVelF, yVelF, zVelF, pressureF,
+			ids, fieldValues);
+
+		GPU::CheckLastKernel("K_PackFluidPayloadSegments()");
+	}
+
+	void Launch_AppendFluidPayloadSegment(
+		const uint64_t* ids,
+		const float* fieldValues,
+		const uint32_t N,
+		const uint32_t appendBegin,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* idF,
+		float* xPosF, float* yPosF, float* zPosF,
+		float* xVelF, float* yVelF, float* zVelF,
+		float* pressureF)
+	{
+		if (N == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_AppendFluidPayloadSegment<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			ids, fieldValues, N, appendBegin,
+			idF, xPosF, yPosF, zPosF, xVelF, yVelF, zVelF, pressureF);
+
+		GPU::CheckLastKernel("K_AppendFluidPayloadSegment()");
+	}
+
+	void Launch_PackBoundaryPayloadSegments(
+		const uint32_t* localIdxs,
+		const uint32_t N_localIdxs,
+		const uint32_t* segmentBegins,
+		const uint32_t N_segments,
+		const uint64_t* idB,
+		const float* xPosB, const float* yPosB, const float* zPosB,
+		const float* volB,
+		const float* psiB,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* ids,
+		float* fieldValues)
+	{
+		if (N_localIdxs == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_localIdxs + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_PackBoundaryPayloadSegments<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			localIdxs, N_localIdxs, segmentBegins, N_segments,
+			idB, xPosB, yPosB, zPosB, volB, psiB,
+			ids, fieldValues);
+
+		GPU::CheckLastKernel("K_PackBoundaryPayloadSegments()");
+	}
+
+	void Launch_AppendBoundaryPayloadSegment(
+		const uint64_t* ids,
+		const float* fieldValues,
+		const uint32_t N,
+		const uint32_t appendBegin,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* idB,
+		float* xPosB, float* yPosB, float* zPosB,
+		float* volB,
+		float* psiB)
+	{
+		if (N == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_AppendBoundaryPayloadSegment<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			ids, fieldValues, N, appendBegin,
+			idB, xPosB, yPosB, zPosB, volB, psiB);
+
+		GPU::CheckLastKernel("K_AppendBoundaryPayloadSegment()");
+	}
+
+	void Launch_PackRigidPayloadSegments(
+		const uint32_t* localIdxs,
+		const uint32_t N_localIdxs,
+		const uint32_t* segmentBegins,
+		const uint32_t N_segments,
+		const uint64_t* idR,
+		const uint32_t* bodyIdR,
+		const float* xPosRelR, const float* yPosRelR, const float* zPosRelR,
+		const float* volR,
+		const float* psiR,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* ids,
+		float* fieldValues)
+	{
+		if (N_localIdxs == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_localIdxs + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_PackRigidPayloadSegments<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			localIdxs, N_localIdxs, segmentBegins, N_segments,
+			idR, bodyIdR, xPosRelR, yPosRelR, zPosRelR, volR, psiR,
+			ids, fieldValues);
+
+		GPU::CheckLastKernel("K_PackRigidPayloadSegments()");
+	}
+
+	void Launch_AppendRigidPayloadSegment(
+		const uint64_t* ids,
+		const float* fieldValues,
+		const uint32_t N,
+		const uint32_t appendBegin,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* idR,
+		uint32_t* bodyIdR,
+		float* xPosRelR, float* yPosRelR, float* zPosRelR,
+		float* volR,
+		float* psiR)
+	{
+		if (N == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_AppendRigidPayloadSegment<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			ids, fieldValues, N, appendBegin,
+			idR, bodyIdR, xPosRelR, yPosRelR, zPosRelR, volR, psiR);
+
+		GPU::CheckLastKernel("K_AppendRigidPayloadSegment()");
 	}
 
 } // namespace GPU

@@ -1064,8 +1064,8 @@ namespace
 
 		char line[256];
 		std::snprintf(line, sizeof(line),
-			"%-3s | %10s | %10s | %9s | %9s | %9s | %9s | %10s",
-			"r", "backend", "metadata", "exchange", "misc", "total", "HWM", "");
+			"%-3s | %10s | %9s | %9s | %9s | %9s | %10s",
+			"r", "backend", "exchange", "misc", "total", "HWM", "");
 		table += line;
 		table += '\n';
 		table += Sim::CLI_SEPARATOR.c_str();
@@ -1081,10 +1081,9 @@ namespace
 				report.N_maxDistMiscMemAllocBytes;
 
 			std::snprintf(line, sizeof(line),
-				"%-3s | %10.2f | %10.2f | %9.2f | %9.2f | %9.2f | %9.2f | %10s",
+				"%-3s | %10.2f | %9.2f | %9.2f | %9.2f | %9.2f | %10s",
 				rankLabel,
 				Mem::ConvertFromBytes(unit, report.N_maxBackendMemAllocBytes),
-				Mem::ConvertFromBytes(unit, report.N_maxDistParticleMetadataMemAllocBytes),
 				Mem::ConvertFromBytes(unit, report.N_maxDistExchangeBuffersMemAllocBytes),
 				Mem::ConvertFromBytes(unit, N_maxDistMiscAndStateMemAllocBytes),
 				Mem::ConvertFromBytes(unit, report.N_maxTotalTrackedMemAllocBytes),

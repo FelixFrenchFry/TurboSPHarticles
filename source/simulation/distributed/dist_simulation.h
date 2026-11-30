@@ -221,8 +221,7 @@ namespace Dist
 		FluidSolverSyncMgr fluidSolverSyncMgr_{};
 		LoadBalanceMgr loadBalanceMgr_{};
 
-		// distributed step preparation, indexing the local layout until the backend step re-orders it
-		std::vector<uint32_t> outerLocalIdxsF_{};
+		// distributed step preparation
 		Sim::RigidBodyForceTorque rigidBodyForceTorque_{};
 		RigidBodySyncBuffers rigidBodySyncBuffers_{};
 

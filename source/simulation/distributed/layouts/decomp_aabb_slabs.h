@@ -23,10 +23,6 @@ namespace Dist
 		const AABB& GlobalExtentAABB() const override;
 
 		int OwnerRank(const glm::vec3& position) const override;
-		bool IsInnerOwnedParticle(
-			int rank,
-			const glm::vec3& position,
-			float haloRadius) const override;
 
 		const std::vector<int>& NeighborRanks(int rank) const override;
 		AABB OwnedExtentAABB(int rank) const override;
@@ -40,6 +36,7 @@ namespace Dist
 			const DomainDecompRepartitionProfile& profile,
 			std::span<const double> loadByRank,
 			Base::LoadBalanceWeightModel weightModel) override;
+		void FillLookupData(DomainDecompLookupData& data) const override;
 
 	private:
 

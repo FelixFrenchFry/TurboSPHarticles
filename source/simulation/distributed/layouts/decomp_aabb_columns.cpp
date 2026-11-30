@@ -229,14 +229,6 @@ int Decomp_AABB_Columns::OwnerRank(const glm::vec3& position) const
 	return columnLayout_.OwnerRank(position);
 }
 
-bool Decomp_AABB_Columns::IsInnerOwnedParticle(
-	const int rank,
-	const glm::vec3& position,
-	const float haloRadius) const
-{
-	return columnLayout_.IsInnerOwnedParticle(rank, position, haloRadius);
-}
-
 const std::vector<int>& Decomp_AABB_Columns::NeighborRanks(const int rank) const
 {
 	return columnLayout_.NeighborRanks(rank);
@@ -391,4 +383,12 @@ void Decomp_AABB_Columns::Repartition(
 
 	// rebuild owned and halo extents from new walls
 	columnLayout_.Rebuild(xSplitPositions, zSplitPositions);
+}
+
+void Decomp_AABB_Columns::FillLookupData(DomainDecompLookupData& data) const
+{
+	data = {};
+	data.method = Base::DomainDecompMethod::AABB_Columns;
+	columnLayout_.FillOwnerLookupData(data);
+	FillHaloLookupData(*this, columnLayout_.RankCount(), data);
 }
