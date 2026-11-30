@@ -467,6 +467,7 @@ namespace Sim
 		std::vector<uint32_t> h_routeHaloLocalIdxs_;
 		std::vector<uint32_t> h_routeCounts_ByDstRank_;
 		// per-particle counts and their prefix ends, shared by the routing and the solver sync list build
+		// (the counts also hold the sorted body indices of the rigid body membership rebuild)
 		DeviceBuffer<uint32_t> d_particleCountsScratch_;
 		DeviceBuffer<uint32_t> d_particleCountEndsScratch_;
 		// fluid, boundary, and rigid redistribution payloads

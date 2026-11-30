@@ -2,6 +2,7 @@
 
 // external
 #include <cuda_runtime.h>
+#include <thrust/binary_search.h>
 #include <thrust/copy.h>
 #include <thrust/count.h>
 #include <thrust/device_ptr.h>
@@ -10,6 +11,7 @@
 #include <thrust/iterator/permutation_iterator.h>
 #include <thrust/iterator/zip_iterator.h>
 #include <thrust/scan.h>
+#include <thrust/sequence.h>
 #include <thrust/sort.h>
 #include <thrust/tuple.h>
 
@@ -880,6 +882,12 @@ namespace GPU
 		}
 	};
 
+	struct IsInvalidBodyIdx
+	{
+		uint32_t N_bodies;
+		__host__ __device__ bool operator()(const uint32_t bodyIdx) const { return bodyIdx >= N_bodies; }
+	};
+
 	// ------------------------------------------------------------------------------------------------
 	// --- [ kernel launchers ] -----------------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
@@ -1599,6 +1607,60 @@ namespace GPU
 			idR, bodyIdR, xPosRelR, yPosRelR, zPosRelR, volR, psiR);
 
 		GPU::CheckLastKernel("K_AppendRigidPayloadSegment()");
+	}
+
+	uint32_t Launch_CountInvalidRigidBodyAttachments(
+		const uint32_t* bodyIdR,
+		const uint32_t N,
+		const uint32_t N_bodies,
+		cudaStream_t stream)
+	{
+		if (N == 0) { return 0; }
+
+		const thrust::device_ptr<const uint32_t> beginBodyIdx = thrust::device_pointer_cast(bodyIdR);
+		return static_cast<uint32_t>(thrust::count_if(
+			thrust::cuda::par.on(stream),
+			beginBodyIdx, beginBodyIdx + N, IsInvalidBodyIdx{ N_bodies }));
+	}
+
+	void Launch_BuildRigidParticleIndicesByBody(
+		const uint32_t* bodyIdR,
+		const uint32_t N,
+		const uint32_t N_bodies,
+		cudaStream_t stream,
+		// scratch
+		uint32_t* sortedBodyIdScratch,
+		// destinations
+		uint32_t* particleOffsetsR_ByBody,
+		uint32_t* particleLocalIdxsR_ByBody)
+	{
+		if (N == 0)
+		{
+			GPU::MemsetZero(particleOffsetsR_ByBody, static_cast<size_t>(N_bodies) + 1, stream);
+			return;
+		}
+
+		// a stable sort keeps the local indices of each body ascending
+		const thrust::device_ptr<uint32_t> beginSortedBodyIdx = thrust::device_pointer_cast(sortedBodyIdScratch);
+		const thrust::device_ptr<uint32_t> beginLocalIdx = thrust::device_pointer_cast(particleLocalIdxsR_ByBody);
+		thrust::copy(
+			thrust::cuda::par.on(stream),
+			thrust::device_pointer_cast(bodyIdR), thrust::device_pointer_cast(bodyIdR) + N,
+			beginSortedBodyIdx);
+		thrust::sequence(
+			thrust::cuda::par.on(stream),
+			beginLocalIdx, beginLocalIdx + N, 0u);
+		thrust::stable_sort_by_key(
+			thrust::cuda::par.on(stream),
+			beginSortedBodyIdx, beginSortedBodyIdx + N, beginLocalIdx);
+
+		// the particles of body b start at the first sorted body index not below b
+		const thrust::counting_iterator<uint32_t> beginBodyIdx(0u);
+		thrust::lower_bound(
+			thrust::cuda::par.on(stream),
+			beginSortedBodyIdx, beginSortedBodyIdx + N,
+			beginBodyIdx, beginBodyIdx + N_bodies + 1,
+			thrust::device_pointer_cast(particleOffsetsR_ByBody));
 	}
 
 } // namespace GPU

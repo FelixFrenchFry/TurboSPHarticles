@@ -308,6 +308,26 @@ namespace GPU
 		float* volR,
 		float* psiR);
 
+	// counts the rigid particles attached to a body index outside [ 0, N_bodies )
+	uint32_t Launch_CountInvalidRigidBodyAttachments(
+		const uint32_t* bodyIdR,
+		uint32_t N,
+		uint32_t N_bodies,
+		cudaStream_t stream);
+
+	// groups the rigid particle local indices by body, ascending within each body, matching Sync::BuildRigidParticleIndicesByBody
+	// (body indices must be valid, the sorted body indices go to the scratch)
+	void Launch_BuildRigidParticleIndicesByBody(
+		const uint32_t* bodyIdR,
+		uint32_t N,
+		uint32_t N_bodies,
+		cudaStream_t stream,
+		// scratch
+		uint32_t* sortedBodyIdScratch,
+		// destinations
+		uint32_t* particleOffsetsR_ByBody,
+		uint32_t* particleLocalIdxsR_ByBody);
+
 	// compact retained particles into a dense prefix, filling its holes with particles from the old tail
 	// (one thread per move, all fields of a moved particle together)
 	void Launch_CompactFluidParticles(

@@ -1230,24 +1230,16 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	// rebuild body membership of the owned rigid particles, which carry the rigid forces of a distributed step
 	// (the body attachments of the appended rigid particles are checked first)
 	const uint32_t N_ownedR = mutationR.N_owned;
-	std::vector<uint32_t> bodyIdR(N_R_);
-	GPU::Copy_DeviceToHost(bodyIdR.data(), d_bodyIdR_.Data(), N_R_, stream_);
-	GPU::StreamSync(stream_);
-	for (uint32_t localIdx = mutationR.N_retained; localIdx != N_R_; localIdx++)
+	if (GPU::Launch_CountInvalidRigidBodyAttachments(
+		d_bodyIdR_.Data() + mutationR.N_retained, N_R_ - mutationR.N_retained, N_RB_, stream_) > 0)
 	{
-		if (bodyIdR[localIdx] >= N_RB_)
-		{
-			throw std::runtime_error("Invalid GPU rigid particle attachment.");
-		}
+		throw std::runtime_error("Invalid GPU rigid particle attachment.");
 	}
-	std::vector<uint32_t> particleOffsetsR_ByBody;
-	std::vector<uint32_t> particleLocalIdxsR_ByBody;
-	Sync::BuildRigidParticleIndicesByBody(
-		std::span<const uint32_t>(bodyIdR).first(N_ownedR), N_RB_, particleOffsetsR_ByBody, particleLocalIdxsR_ByBody);
-	GPU::Copy_HostToDevice(d_particleOffsetsR_ByBody_.Data(),
-		particleOffsetsR_ByBody.data(), particleOffsetsR_ByBody.size(), stream_);
-	GPU::Copy_HostToDevice(d_particleLocalIdxsR_ByBody_.Data(),
-		particleLocalIdxsR_ByBody.data(), N_ownedR, stream_);
+	ReserveParticleFieldWithExtra(d_particleCountsScratch_, N_ownedR, 0, extraPct, stream_);
+	GPU::Launch_BuildRigidParticleIndicesByBody(
+		d_bodyIdR_.Data(), N_ownedR, N_RB_, stream_,
+		d_particleCountsScratch_.Data(),
+		d_particleOffsetsR_ByBody_.Data(), d_particleLocalIdxsR_ByBody_.Data());
 	UpdateRigidParticles();
 
 	// publish the rebuilt [ owned ][ halo ] layout and clear step work configured for the old one
