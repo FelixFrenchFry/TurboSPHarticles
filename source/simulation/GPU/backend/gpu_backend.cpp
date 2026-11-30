@@ -2,7 +2,6 @@
 
 // external
 #include <algorithm>
-#include <atomic>
 #include <glm/vec3.hpp>
 #include <cmath>
 #include <spdlog/spdlog.h>
@@ -970,35 +969,27 @@ void SimBackend_GPU::PackLocalExportSnapshot(
 	auto& surfaceFlags = h_expSurfaceFlagsScratch_;
 	surfaceFlags.assign(N_F_, 0);
 
-	// only near-surface particles are traversed, each marking itself and its fluid neighbors
-	// (equivalent to checking every particle for near-surface neighbors, since FF is symmetric)
+	// each packed particle checks itself and its fluid neighbors for a near-surface particle
+	// (distributed halo particles carry near-surface flags, but no neighbor lists to mark from)
 	tbb::parallel_for(
-		tbb::blocked_range<uint32_t>(0, N_F_),
+		tbb::blocked_range<uint32_t>(0, N_packF),
 		[&](const tbb::blocked_range<uint32_t>& r)
 		{
-			// neighbors of different near-surface particles overlap, so the marks are
-			// written as relaxed atomic stores (plain byte stores, no synchronization)
-			const auto Mark = [&](const uint32_t i) noexcept
-			{
-				std::atomic_ref<uint8_t>{ surfaceFlags[i] }.store(1, std::memory_order_relaxed);
-			};
-
 			for (uint32_t i = r.begin(); i != r.end(); i++)
 			{
-				if (nearSurfaceFlags[i] == 0) { continue; }
-
-				Mark(i);
-
+				bool wanted = nearSurfaceFlags[i] != 0;
 				const uint32_t N_FF = h_nbrCountFF[i];
 
-				for (uint32_t k = 0; k < N_FF; k++)
+				for (uint32_t k = 0; k < N_FF && !wanted; k++)
 				{
-					Mark(ReadCompressedSell32Neighbor(
+					wanted = nearSurfaceFlags[ReadCompressedSell32Neighbor(
 						h_nbrChunkOffsetsFF, h_nbrChunkBaseIdxFF, h_nbrChunkBaseIdx2FF,
 						h_nbrChunkFormatFF,
 						h_nbrListDelta16FF, h_nbrListAbs32FF,
-						i, k));
+						i, k)] != 0;
 				}
+
+				surfaceFlags[i] = static_cast<uint8_t>(wanted);
 			}
 		},
 		tbb::auto_partitioner{});

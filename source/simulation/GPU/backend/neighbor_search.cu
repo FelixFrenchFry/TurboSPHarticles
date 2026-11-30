@@ -782,7 +782,14 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 
 void NeighborSearch_CellLinkedList_Compact_GPU::Query_Count(const SimParams& params)
 {
-	(void)params;
+	// distributed steps only build neighbor lists for the owned particles,
+	// plus the first halo layer in DoubleHalo mode, which computes its own pressure accelerations
+	const bool useSelectedFluidCenters = be_.useDistributedStepWork_;
+	const uint32_t N_ownedF = useSelectedFluidCenters ? be_.N_ownedF_ : be_.N_F_;
+	const uint32_t N_ownedR = useSelectedFluidCenters ? be_.N_ownedR_ : be_.N_R_;
+	const uint8_t* const particleFlagsF =
+		(useSelectedFluidCenters && params.distHaloMode == Base::DistHaloMode::DoubleHalo)
+		? be_.d_pressureAccFluidParticleFlags_.Data() : nullptr;
 
 	if (!particlesMatchCurrentCellOrder_)
 	{
@@ -805,7 +812,8 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Count(const SimParams& par
 			d_sortedParticleIdxF_.Data(),
 			ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellF),
 			d_cellRangeRByAny_.Data(), d_sortedParticleIdxR_.Data(),
-			N_queryCellSlots_, be_.N_F_, be_.N_B_, be_.N_R_, be_.stream_,
+			N_queryCellSlots_, be_.N_F_, be_.N_B_, be_.N_R_,
+			N_ownedF, particleFlagsF, be_.stream_,
 			be_.d_nbrCountFF_.Data(), be_.d_nbrCountFB_.Data(), be_.d_nbrCountFR_.Data(),
 			be_.d_nbrChunkMaxCountFF_.Data(),
 			be_.d_nbrChunkMaxCountFB_.Data(),
@@ -827,7 +835,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Count(const SimParams& par
 		d_uniqueCellIdAny_.Data(), d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data(),
 		d_sortedParticleIdxR_.Data(),
 		N_nonEmptyCellsAny_,
-		be_.N_F_, be_.N_B_, be_.N_R_, be_.stream_,
+		be_.N_F_, be_.N_B_, be_.N_R_, N_ownedR, be_.stream_,
 		be_.d_nbrCountRF_.Data(), be_.d_nbrCountRB_.Data(), be_.d_nbrCountRR_.Data());
 
 	GPU::StreamSync(be_.stream_);
@@ -835,7 +843,14 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Count(const SimParams& par
 
 void NeighborSearch_CellLinkedList_Compact_GPU::Query_Fill(const SimParams& params)
 {
-	(void)params;
+	// distributed steps only build neighbor lists for the owned particles,
+	// plus the first halo layer in DoubleHalo mode, which computes its own pressure accelerations
+	const bool useSelectedFluidCenters = be_.useDistributedStepWork_;
+	const uint32_t N_ownedF = useSelectedFluidCenters ? be_.N_ownedF_ : be_.N_F_;
+	const uint32_t N_ownedR = useSelectedFluidCenters ? be_.N_ownedR_ : be_.N_R_;
+	const uint8_t* const particleFlagsF =
+		(useSelectedFluidCenters && params.distHaloMode == Base::DistHaloMode::DoubleHalo)
+		? be_.d_pressureAccFluidParticleFlags_.Data() : nullptr;
 
 	if (!particlesMatchCurrentCellOrder_)
 	{
@@ -859,7 +874,8 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Fill(const SimParams& para
 			d_sortedParticleIdxF_.Data(),
 			ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellF),
 			d_cellRangeRByAny_.Data(), d_sortedParticleIdxR_.Data(),
-			N_queryCellSlots_, be_.N_F_, be_.N_B_, be_.N_R_, be_.stream_,
+			N_queryCellSlots_, be_.N_F_, be_.N_B_, be_.N_R_,
+			N_ownedF, particleFlagsF, be_.stream_,
 			be_.d_nbrChunkMaxCountFF_.Data(), be_.d_nbrChunkMaxCountFB_.Data(),
 			be_.d_nbrChunkMaxCountFR_.Data(),
 			be_.d_nbrChunkOffsetsFF_.Data(), be_.d_nbrChunkOffsetsFB_.Data(),
@@ -884,7 +900,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Fill(const SimParams& para
 		d_uniqueCellIdAny_.Data(), d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data(),
 		d_sortedParticleIdxR_.Data(),
 		N_nonEmptyCellsAny_,
-		be_.N_F_, be_.N_B_, be_.N_R_, be_.stream_,
+		be_.N_F_, be_.N_B_, be_.N_R_, N_ownedR, be_.stream_,
 		be_.d_nbrOffsetsRF_.Data(), be_.d_nbrOffsetsRB_.Data(), be_.d_nbrOffsetsRR_.Data(),
 		be_.d_nbrListRF_.Data(), be_.d_nbrListRB_.Data(), be_.d_nbrListRR_.Data());
 

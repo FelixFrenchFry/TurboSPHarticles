@@ -101,6 +101,7 @@ namespace GPU
 		const uint32_t* sortedParticleIdxR,
 		const uint32_t N_queryCellSlots,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t N_ownedF, const uint8_t* particleFlags,
 		cudaStream_t stream,
 		// destinations
 		uint16_t* nbrCountFF,
@@ -128,6 +129,7 @@ namespace GPU
 		const uint32_t* sortedParticleIdxR,
 		const uint32_t N_queryCellSlots,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t N_ownedF, const uint8_t* particleFlags,
 		cudaStream_t stream,
 		const uint16_t* nbrChunkMaxCountFF,
 		const uint16_t* nbrChunkMaxCountFB,
@@ -162,6 +164,7 @@ namespace GPU
 		const uint32_t* sortedParticleIdxR,
 		const uint32_t N_nonEmptyCellsAny,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t N_ownedR,
 		cudaStream_t stream,
 		// destinations
 		uint16_t* nbrCountRF,
@@ -179,6 +182,7 @@ namespace GPU
 		const uint32_t* sortedParticleIdxR,
 		const uint32_t N_nonEmptyCellsAny,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t N_ownedR,
 		cudaStream_t stream,
 		const uint64_t* nbrOffsetsRF,
 		const uint64_t* nbrOffsetsRB,

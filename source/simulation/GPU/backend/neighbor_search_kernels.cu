@@ -726,6 +726,13 @@ namespace GPU
 		sortedParticleIdx[i] = i;
 	}
 
+	// whether fluid particle i gets a neighbor list, owned particles always do, others only when flagged
+	__device__ __forceinline__
+	bool HasNeighborList(const uint32_t i, const uint32_t N_ownedF, const uint8_t* particleFlags)
+	{
+		return i < N_ownedF || (particleFlags != nullptr && particleFlags[i] != 0u);
+	}
+
 	__global__
 	void K_CellLinkedList_Compact_Query_Count(
 		const float* __restrict__ xPosF,
@@ -744,6 +751,8 @@ namespace GPU
 		const CellRange* __restrict__ cellRangeRByAny,
 		const uint32_t* __restrict__ sortedParticleIdxR,
 		const uint32_t N_F,
+		const uint32_t N_ownedF,
+		const uint8_t* __restrict__ particleFlags,
 		// destinations
 		uint16_t* __restrict__ nbrCountFF,
 		uint16_t* __restrict__ nbrCountFB,
@@ -778,7 +787,7 @@ namespace GPU
 		uint32_t minRefFR = 0xffffffffu;
 		uint32_t maxRefFR = 0u;
 
-		if (i < N_F)
+		if (i < N_F && HasNeighborList(i, N_ownedF, particleFlags))
 		{
 			// particle i data
 			const float x = xPosF[i];
@@ -885,6 +894,13 @@ namespace GPU
 			nbrCountFB[i] = static_cast<uint16_t>(cntFB);
 			nbrCountFR[i] = static_cast<uint16_t>(cntFR);
 		}
+		else if (i < N_F)
+		{
+			// particles without a neighbor list in this step keep empty lists
+			nbrCountFF[i] = 0u;
+			nbrCountFB[i] = 0u;
+			nbrCountFR[i] = 0u;
+		}
 
 		CommitChunkCompressionMeta(
 			chunk, isChunkOwner, cntFF, minRefFF, maxRefFF,
@@ -929,6 +945,8 @@ namespace GPU
 		const uint8_t* __restrict__ nbrChunkFormatFB,
 		const uint8_t* __restrict__ nbrChunkFormatFR,
 		const uint32_t N_F,
+		const uint32_t N_ownedF,
+		const uint8_t* __restrict__ particleFlags,
 		// destinations
 		uint16_t* __restrict__ nbrListDelta16FF,
 		uint16_t* __restrict__ nbrListDelta16FB,
@@ -940,6 +958,7 @@ namespace GPU
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_F) { return; }
+		if (!HasNeighborList(i, N_ownedF, particleFlags)) { return; }
 
 		// particle i data
 		const float x = xPosF[i];
@@ -1078,6 +1097,7 @@ namespace GPU
 		const CellRange* __restrict__ cellRangeRByAny,
 		const uint32_t* __restrict__ sortedParticleIdxR,
 		const uint32_t N_nonEmptyCellsAny,
+		const uint32_t N_ownedR,
 		// destinations
 		uint16_t* __restrict__ nbrCountRF,
 		uint16_t* __restrict__ nbrCountRB,
@@ -1085,6 +1105,15 @@ namespace GPU
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= c_ns_N_R) { return; }
+
+		// halo rigid particles keep empty lists
+		if (i >= N_ownedR)
+		{
+			nbrCountRF[i] = 0u;
+			nbrCountRB[i] = 0u;
+			nbrCountRR[i] = 0u;
+			return;
+		}
 
 		const float x = xPosR[i];
 		const float y = yPosR[i];
@@ -1190,6 +1219,7 @@ namespace GPU
 		const CellRange* __restrict__ cellRangeRByAny,
 		const uint32_t* __restrict__ sortedParticleIdxR,
 		const uint32_t N_nonEmptyCellsAny,
+		const uint32_t N_ownedR,
 		const uint64_t* __restrict__ nbrOffsetsRF,
 		const uint64_t* __restrict__ nbrOffsetsRB,
 		const uint64_t* __restrict__ nbrOffsetsRR,
@@ -1199,7 +1229,7 @@ namespace GPU
 		uint32_t* __restrict__ nbrListRR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= c_ns_N_R) { return; }
+		if (i >= c_ns_N_R || i >= N_ownedR) { return; }
 
 		const float x = xPosR[i];
 		const float y = yPosR[i];
@@ -1441,6 +1471,7 @@ namespace GPU
 		const uint32_t* sortedParticleIdxR,
 		const uint32_t N_queryCellSlots,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t N_ownedF, const uint8_t* particleFlags,
 		cudaStream_t stream,
 		// destinations
 		uint16_t* nbrCountFF,
@@ -1469,7 +1500,7 @@ namespace GPU
 			compactCellIdxByParticleF,
 			queryCellRefAnyByCellF, N_queryCellSlots,
 			cellRangeRByAny, sortedParticleIdxR,
-			N_F,
+			N_F, N_ownedF, particleFlags,
 			nbrCountFF, nbrCountFB, nbrCountFR,
 			nbrChunkMaxCountFF, nbrChunkMaxCountFB, nbrChunkMaxCountFR,
 			nbrChunkBaseIdxFF, nbrChunkBaseIdxFB, nbrChunkBaseIdxFR,
@@ -1490,6 +1521,7 @@ namespace GPU
 		const uint32_t* sortedParticleIdxR,
 		const uint32_t N_queryCellSlots,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t N_ownedF, const uint8_t* particleFlags,
 		cudaStream_t stream,
 		const uint16_t* nbrChunkMaxCountFF,
 		const uint16_t* nbrChunkMaxCountFB,
@@ -1530,7 +1562,7 @@ namespace GPU
 			nbrChunkBaseIdxFF, nbrChunkBaseIdxFB, nbrChunkBaseIdxFR,
 			nbrChunkBaseIdx2FF,
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
-			N_F,
+			N_F, N_ownedF, particleFlags,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
 			overflowFlag);
@@ -1549,6 +1581,7 @@ namespace GPU
 		const uint32_t* sortedParticleIdxR,
 		const uint32_t N_nonEmptyCellsAny,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t N_ownedR,
 		cudaStream_t stream,
 		// destinations
 		uint16_t* nbrCountRF,
@@ -1566,7 +1599,7 @@ namespace GPU
 			K_CellLinkedList_Compact_Query_Count_RF_RB_RR<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 				xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR, bodyIdR,
 				uniqueCellIdAny, cellRangeByAny, cellRangeRByAny, sortedParticleIdxR,
-				N_nonEmptyCellsAny,
+				N_nonEmptyCellsAny, N_ownedR,
 				nbrCountRF, nbrCountRB, nbrCountRR);
 			GPU::CheckLastKernel("K_CellLinkedList_Compact_Query_Count_RF_RB_RR()");
 		}
@@ -1583,6 +1616,7 @@ namespace GPU
 		const uint32_t* sortedParticleIdxR,
 		const uint32_t N_nonEmptyCellsAny,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
+		const uint32_t N_ownedR,
 		cudaStream_t stream,
 		const uint64_t* nbrOffsetsRF,
 		const uint64_t* nbrOffsetsRB,
@@ -1604,7 +1638,7 @@ namespace GPU
 				xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
 				bodyIdR,
 				uniqueCellIdAny, cellRangeByAny, cellRangeRByAny, sortedParticleIdxR,
-				N_nonEmptyCellsAny,
+				N_nonEmptyCellsAny, N_ownedR,
 				nbrOffsetsRF, nbrOffsetsRB, nbrOffsetsRR,
 				nbrListRF, nbrListRB, nbrListRR);
 			GPU::CheckLastKernel("K_CellLinkedList_Compact_Query_Fill_RF_RB_RR()");
