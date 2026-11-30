@@ -13,15 +13,12 @@
 #include "source/simulation/core/backend_sim.h"
 #include "dist_particle_state.h"
 #include "domain_decomp.h"
+#include "particle_routing.h"
 
 
 
 namespace Dist
 {
-	// owned particles routed per chunk, so workers fill disjoint output ranges
-	// TODO: fine-tune chunk size by trying out 1024, 2048, 4096, 8192, 16384, 32768?
-	inline constexpr uint32_t PARTICLE_ROUTING_CHUNK_SIZE = 4096;
-
 	// particles gathered per block, keeping one block of every field cache resident
 	// TODO: fine-tune chunk size by trying out 1024, 2048, 4096, 8192, 16384, 32768?
 	inline constexpr uint32_t PARTICLE_GATHER_BLOCK_SIZE = 2048;
@@ -75,22 +72,6 @@ namespace Dist
 		std::vector<uint8_t> fluidIsOuterOwned_ByLocalIdx;
 		std::vector<uint8_t> boundaryIsOuterOwned_ByLocalIdx;
 		std::vector<uint8_t> rigidIsOuterOwned_ByLocalIdx;
-	};
-
-	// reusable scratch for parallel owned-particle routing
-	struct ParticleRoutingWorkBuffers
-	{
-		// per chunk bucket counts and write offsets, indexed by [chunkIdx * N_buckets + bucketIdx]
-		std::vector<uint32_t> routeCounts_ByChunkBucket;
-		std::vector<uint32_t> routeWriteOffsets_ByChunkBucket;
-		std::vector<uint32_t> routeTotals;
-
-		// destinations decided by the counting pass, indexed by position in the owned index list
-		std::vector<uint16_t> ownerRank_ByOwnedIdx;
-
-		// rank halo bounds re-read by the halo destination test of every routed particle
-		std::vector<AABB> haloExtentAABB_ByRank;
-
 	};
 
 	struct ParticleRedistributionStats
