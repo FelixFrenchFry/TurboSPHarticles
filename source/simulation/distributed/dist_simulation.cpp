@@ -1249,7 +1249,7 @@ bool DistSimulationMgr::ValidateGlobalOwnedParticleCounts(
 	std::span<const uint64_t> particleIdsB = localSimState_.particlesB.id;
 	std::span<const uint64_t> particleIdsR = localSimState_.particlesR.id;
 
-	if (useBackendState && distParticleBackend_)
+	if (includeIdChecksums && useBackendState && distParticleBackend_)
 	{
 		const Sync::FluidConstView backendParticlesF =
 			distParticleBackend_->GetFluidParticleView();
@@ -2311,6 +2311,11 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 
 bool DistSimulationMgr::ValidateRankLocalParticleMetadata() const
 {
+	std::string fluidFailMsg{};
+	std::string boundaryFailMsg{};
+	std::string rigidFailMsg{};
+
+	#if defined(_DEBUG)
 	const Sync::FluidConstView particlesF =
 		distParticleBackend_->GetFluidParticleView();
 	const Sync::BoundaryConstView particlesB =
@@ -2318,24 +2323,36 @@ bool DistSimulationMgr::ValidateRankLocalParticleMetadata() const
 	const Sync::RigidConstView particlesR =
 		distParticleBackend_->GetRigidParticleView();
 
-	std::string fluidFailMsg{};
 	const bool fluidMetadataValid =
 		particleStateF_.IsValidLocalParticleState(
 			particlesF.id,
 			N_expectedGlobalF_,
 			&fluidFailMsg);
-	std::string boundaryFailMsg{};
 	const bool boundaryMetadataValid =
 		particleStateB_.IsValidLocalParticleState(
 			particlesB.id,
 			N_expectedGlobalB_,
 			&boundaryFailMsg);
-	std::string rigidFailMsg{};
 	const bool rigidMetadataValid =
 		particleStateR_.IsValidLocalParticleState(
 			particlesR.id,
 			N_expectedGlobalR_,
 			&rigidFailMsg);
+	#else
+	// release builds check only the layout counts, which need no particle views
+	const bool fluidMetadataValid =
+		particleStateF_.IsValidLocalParticleLayout(
+			simBackend_->GetNumFluidParticles(),
+			&fluidFailMsg);
+	const bool boundaryMetadataValid =
+		particleStateB_.IsValidLocalParticleLayout(
+			simBackend_->GetNumBoundaryParticles(),
+			&boundaryFailMsg);
+	const bool rigidMetadataValid =
+		particleStateR_.IsValidLocalParticleLayout(
+			simBackend_->GetNumRigidParticles(),
+			&rigidFailMsg);
+	#endif
 
 	if (!fluidMetadataValid || !boundaryMetadataValid || !rigidMetadataValid)
 	{

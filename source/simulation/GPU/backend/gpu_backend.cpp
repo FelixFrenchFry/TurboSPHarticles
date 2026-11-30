@@ -2077,6 +2077,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 				if (distributedStep)
 				{
+					GPU::StreamSync(stream_);
 					benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 					BeginFluidFieldSync(
 						{ d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data() }, 3,
@@ -2127,6 +2128,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 			if (distributedStep)
 			{
+				GPU::StreamSync(stream_);
 				benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 				BeginFluidFieldSync(
 					{ d_pressureF_.Data(), nullptr, nullptr }, 1, params.distHaloMode,
