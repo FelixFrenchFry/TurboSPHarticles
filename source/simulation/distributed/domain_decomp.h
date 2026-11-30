@@ -11,6 +11,7 @@
 #include "source/base/enum_hub.h"
 #include "domain_decomp_lookup.h"
 #include "domain_geometry.h"
+#include "repartition_profile.h"
 
 
 
@@ -22,32 +23,6 @@ namespace Dist
 		AABB globalBounds;
 		float haloRadius = 0.0f; // complete stored halo extent
 		int N_ranks = 1;
-	};
-
-	// positions of the owned particles used to build repartition profiles
-	struct DomainDecompParticlePositionView
-	{
-		std::span<const float> x;
-		std::span<const float> y;
-		std::span<const float> z;
-	};
-
-	struct DomainDecompRepartitionParticleInput
-	{
-		Base::LoadBalanceWeightModel weightModel =
-			Base::LoadBalanceWeightModel::OwnedParticleCount;
-		int rank = 0;
-		DomainDecompParticlePositionView fluid;
-		DomainDecompParticlePositionView boundary;
-		DomainDecompParticlePositionView rigid;
-	};
-
-	// local strategy-defined spatial weights split by owned particle type
-	struct DomainDecompRepartitionProfile
-	{
-		std::vector<uint64_t> ownedFluidByUnit;
-		std::vector<uint64_t> ownedBoundaryByUnit;
-		std::vector<uint64_t> ownedRigidByUnit;
 	};
 
 	// interface for domain decomp strategies
@@ -72,10 +47,8 @@ namespace Dist
 
 		virtual bool IsValidForRankCount(int N_ranks) const = 0;
 
-		// builds the local strategy-defined spatial weight profile
-		virtual void BuildRepartitionProfile(
-			const DomainDecompRepartitionParticleInput& input,
-			DomainDecompRepartitionProfile& profile) const = 0;
+		// describes the bins of the strategy-defined spatial weight profile
+		virtual void FillProfileBinning(DomainDecompProfileBinning& binning) const = 0;
 
 		// re-derives the rank subdomains from the globally reduced weight profile
 		virtual void Repartition(

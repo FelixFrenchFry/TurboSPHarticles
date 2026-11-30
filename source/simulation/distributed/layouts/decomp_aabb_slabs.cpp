@@ -1,13 +1,10 @@
 // decomp_aabb_slabs.cpp
 
 // external
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <span>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
 // internal
@@ -16,59 +13,6 @@
 
 
 using namespace Dist;
-
-namespace
-{
-	void AccumulateOwnedParticleCounts(
-		const DomainDecompParticlePositionView& particles,
-		const AABB& globalBounds,
-		const int splitAxis,
-		const uint32_t profileBinCount,
-		std::vector<uint64_t>& profile,
-		const char* particleType)
-	{
-		const std::span<const float> splitCoordinates = splitAxis == 0
-			? particles.x
-			: splitAxis == 1
-			? particles.y
-			: particles.z;
-		const float splitMin = globalBounds.min[splitAxis];
-		const float splitMax = globalBounds.max[splitAxis];
-		const float splitLength = splitMax - splitMin;
-		if (!std::isfinite(splitLength) || splitLength <= 0.0f)
-		{
-			throw std::runtime_error(
-				"Cannot build a slab AABB repartition profile from an invalid global extent.");
-		}
-
-		for (const float splitCoordinate : splitCoordinates)
-		{
-			if (!std::isfinite(splitCoordinate))
-			{
-				throw std::runtime_error(
-					std::string("Cannot build a slab AABB repartition profile from an invalid ") +
-					particleType + " particle position.");
-			}
-
-			// particles that left the global domain count towards the nearest bin
-			const double normalizedCoordinate = std::clamp(
-				static_cast<double>(splitCoordinate - splitMin) /
-				static_cast<double>(splitLength),
-				0.0, 1.0);
-			const uint32_t bin = std::min(
-				static_cast<uint32_t>(normalizedCoordinate * profileBinCount),
-				profileBinCount - 1);
-			uint64_t& binCount = profile[bin];
-			if (binCount == std::numeric_limits<uint64_t>::max())
-			{
-				throw std::runtime_error(
-					"Cannot build a slab AABB repartition profile with an overflowing bin.");
-			}
-			binCount += 1;
-		}
-	}
-
-} // namespace anonymous
 
 void Decomp_AABB_Slabs::Build(const DomainDecompInput& input)
 {
@@ -128,50 +72,12 @@ bool Decomp_AABB_Slabs::IsValidForRankCount(const int N_ranks) const
 	return slabLayout_.IsValidForRankCount(N_ranks);
 }
 
-void Decomp_AABB_Slabs::BuildRepartitionProfile(
-	const DomainDecompRepartitionParticleInput& input,
-	DomainDecompRepartitionProfile& profile) const
+void Decomp_AABB_Slabs::FillProfileBinning(DomainDecompProfileBinning& binning) const
 {
-	if (input.weightModel != Base::LoadBalanceWeightModel::OwnedParticleCount)
-	{
-		throw std::runtime_error(
-			"Decomp_AABB_Slabs does not support the requested repartition weight model.");
-	}
-
-	const int N_ranks = slabLayout_.RankCount();
-	if (input.rank < 0 || input.rank >= N_ranks)
-	{
-		throw std::runtime_error(
-			"Cannot build a slab AABB repartition profile for an invalid rank.");
-	}
-
-	// one fixed-resolution histogram is kept over the global domain
-	profile.ownedFluidByUnit.assign(PROFILE_BIN_COUNT, 0);
-	profile.ownedBoundaryByUnit.assign(PROFILE_BIN_COUNT, 0);
-	profile.ownedRigidByUnit.assign(PROFILE_BIN_COUNT, 0);
-
-	const AABB globalBounds = slabLayout_.GlobalExtentAABB();
-	AccumulateOwnedParticleCounts(
-		input.fluid,
-		globalBounds,
-		SPLIT_AXIS,
-		PROFILE_BIN_COUNT,
-		profile.ownedFluidByUnit,
-		"fluid");
-	AccumulateOwnedParticleCounts(
-		input.boundary,
-		globalBounds,
-		SPLIT_AXIS,
-		PROFILE_BIN_COUNT,
-		profile.ownedBoundaryByUnit,
-		"boundary");
-	AccumulateOwnedParticleCounts(
-		input.rigid,
-		globalBounds,
-		SPLIT_AXIS,
-		PROFILE_BIN_COUNT,
-		profile.ownedRigidByUnit,
-		"rigid");
+	// one fixed-resolution histogram along the split axis over the global domain
+	binning = {};
+	binning.globalBounds = slabLayout_.GlobalExtentAABB();
+	binning.binCountByAxis[SPLIT_AXIS] = PROFILE_BIN_COUNT;
 }
 
 void Decomp_AABB_Slabs::Repartition(

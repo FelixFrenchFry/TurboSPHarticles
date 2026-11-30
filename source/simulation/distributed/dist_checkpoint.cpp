@@ -44,60 +44,33 @@ void Dist::BuildCheckpointRepartitionProfile(
 	const Export::SerializationMgr& serializationMgr,
 	const std::string& path,
 	const IDomainDecomp& domainDecomp,
-	const Base::LoadBalanceWeightModel weightModel,
 	const int rank,
 	const int N_ranks,
 	DomainDecompRepartitionProfile& profile)
 {
-	DomainDecompRepartitionParticleInput input{};
-	input.weightModel = weightModel;
-	input.rank = rank;
+	DomainDecompProfileBinning binning{};
+	domainDecomp.FillProfileBinning(binning);
 
 	// initialize the strategy's profile dimensions even when this rank has no particles
-	domainDecomp.BuildRepartitionProfile(input, profile);
-	DomainDecompRepartitionProfile chunkProfile{};
+	ResetRepartitionProfile(binning, profile);
 
 	const auto AccumulatePositions = [&](
 		const Base::ParticleType particleType,
 		const Export::SimStatePositionView& positions)
 	{
-		DomainDecompParticlePositionView particleInput{};
-		particleInput.x = positions.x;
-		particleInput.y = positions.y;
-		particleInput.z = positions.z;
-
-		input.fluid = {};
-		input.boundary = {};
-		input.rigid = {};
+		const DomainDecompParticlePositionView particles{ .x = positions.x, .y = positions.y, .z = positions.z };
 		if (particleType == Base::ParticleType::Fluid)
 		{
-			input.fluid = particleInput;
+			AccumulateRepartitionProfile(particles, binning, profile.ownedFluidByUnit, "fluid");
 		}
 		else if (particleType == Base::ParticleType::Boundary)
 		{
-			input.boundary = particleInput;
+			AccumulateRepartitionProfile(particles, binning, profile.ownedBoundaryByUnit, "boundary");
 		}
 		else
 		{
-			input.rigid = particleInput;
+			AccumulateRepartitionProfile(particles, binning, profile.ownedRigidByUnit, "rigid");
 		}
-
-		domainDecomp.BuildRepartitionProfile(input, chunkProfile);
-
-		const auto AccumulateCounts = [](auto& total, const auto& chunk)
-		{
-			if (total.size() != chunk.size())
-			{
-				throw std::runtime_error("Checkpoint profile dimensions changed.");
-			}
-			for (size_t i = 0; i < total.size(); i++)
-			{
-				total[i] = Sim::CheckedParticleAdd(total[i], chunk[i], "checkpoint profile");
-			}
-		};
-		AccumulateCounts(profile.ownedFluidByUnit, chunkProfile.ownedFluidByUnit);
-		AccumulateCounts(profile.ownedBoundaryByUnit, chunkProfile.ownedBoundaryByUnit);
-		AccumulateCounts(profile.ownedRigidByUnit, chunkProfile.ownedRigidByUnit);
 	};
 	serializationMgr.VisitSimStatePositions(path, rank, N_ranks, AccumulatePositions);
 }
@@ -458,7 +431,7 @@ bool DistSimulationMgr::LoadCheckpoint(
 
 		// profile saved positions before allocating any owned particle state
 		BuildCheckpointRepartitionProfile(serializationMgr_, statePath.string(), *domainDecomp_,
-			simParams_.loadBalanceWeightModel, mpiContext_.Rank(), mpiContext_.Size(), profile);
+			mpiContext_.Rank(), mpiContext_.Size(), profile);
 	}
 	catch (const std::exception& ex)
 	{

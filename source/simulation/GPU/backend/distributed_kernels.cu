@@ -433,6 +433,47 @@ namespace GPU
 	}
 
 	// ------------------------------------------------------------------------------------------------
+	// --- [ repartition profile ] --------------------------------------------------------------------
+	// ------------------------------------------------------------------------------------------------
+
+	// mirrors Dist::ProfileBinAtPosition
+	__device__ __forceinline__
+	uint32_t ProfileBinAtPosition(
+		const float position,
+		const float axisMin,
+		const float axisExtent,
+		const uint32_t binCountPerAxis)
+	{
+		// positions outside the global domain fall into the nearest bin
+		const double normalizedCoordinate = fmin(fmax(
+			static_cast<double>(position - axisMin) / static_cast<double>(axisExtent),
+			0.0), 1.0);
+
+		return min(
+			static_cast<uint32_t>(normalizedCoordinate * binCountPerAxis),
+			binCountPerAxis - 1);
+	}
+
+	__global__
+	void K_AccumulateRepartitionProfile(
+		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
+		const uint32_t N,
+		const float minX, const float minY, const float minZ,
+		const float extentX, const float extentY, const float extentZ,
+		const uint32_t binCountX, const uint32_t binCountY, const uint32_t binCountZ,
+		// destinations
+		unsigned long long* __restrict__ profileByUnit)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N) { return; }
+
+		const uint32_t binX = ProfileBinAtPosition(xPos[i], minX, extentX, binCountX);
+		const uint32_t binY = ProfileBinAtPosition(yPos[i], minY, extentY, binCountY);
+		const uint32_t binZ = ProfileBinAtPosition(zPos[i], minZ, extentZ, binCountZ);
+		atomicAdd(&profileByUnit[(static_cast<uint64_t>(binX) * binCountY + binY) * binCountZ + binZ], 1ull);
+	}
+
+	// ------------------------------------------------------------------------------------------------
 	// --- [ redistribution payloads ] ----------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
 
@@ -1132,6 +1173,30 @@ namespace GPU
 			thrust::cuda::par.on(stream),
 			thrust::counting_iterator<uint32_t>(0), thrust::counting_iterator<uint32_t>(N),
 			HasNonFinitePosition{ xPos, yPos, zPos }));
+	}
+
+	void Launch_AccumulateRepartitionProfile(
+		const float* xPos, const float* yPos, const float* zPos,
+		const uint32_t N,
+		const Dist::DomainDecompProfileBinning& binning,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* profileByUnit)
+	{
+		if (N == 0) { return; }
+
+		const glm::vec3 globalMin = binning.globalBounds.min;
+		const glm::vec3 extents = binning.globalBounds.max - binning.globalBounds.min;
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_AccumulateRepartitionProfile<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			xPos, yPos, zPos, N,
+			globalMin.x, globalMin.y, globalMin.z,
+			extents.x, extents.y, extents.z,
+			binning.binCountByAxis[0], binning.binCountByAxis[1], binning.binCountByAxis[2],
+			reinterpret_cast<unsigned long long*>(profileByUnit));
+
+		GPU::CheckLastKernel("K_AccumulateRepartitionProfile()");
 	}
 
 	void Launch_CollectOwnedParticleRoutes(

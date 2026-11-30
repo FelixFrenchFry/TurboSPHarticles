@@ -19,6 +19,7 @@
 #include "source/base/parallel_checks.h"
 #include "source/simulation/CPU/simd.h"
 #include "source/simulation/distributed/particle_routing.h"
+#include "source/simulation/distributed/repartition_profile.h"
 #include "cpu_backend.h"
 #include "neighbor_lists.h"
 #include "neighbor_search.h"
@@ -752,6 +753,41 @@ PayloadSegmentBytes SimBackend_CPU::GetRigidRedistributionRecvSegment(
 {
 	return PayloadSegmentBytesAt(
 		redistRecvIdsR_, redistRecvFieldsR_, redistRecvSegmentBeginsR_, N_RIGID_PAYLOAD_FIELDS, segmentIdx);
+}
+
+void SimBackend_CPU::BuildOwnedRepartitionProfile(
+	const Dist::DomainDecompProfileBinning& binning,
+	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
+	Dist::DomainDecompRepartitionProfile& profile)
+{
+	if (N_ownedF > N_F_ || N_ownedB > N_B_ || N_ownedR > N_R_)
+	{
+		throw std::runtime_error("Owned particle counts exceed the backend particle counts.");
+	}
+
+	// bin the owned particles of every particle type, the rigid ones by their world positions
+	Dist::ResetRepartitionProfile(binning, profile);
+	Dist::AccumulateRepartitionProfile(
+		{
+			.x = std::span<const float>(xPosF_.data(), N_ownedF),
+			.y = std::span<const float>(yPosF_.data(), N_ownedF),
+			.z = std::span<const float>(zPosF_.data(), N_ownedF)
+		},
+		binning, profile.ownedFluidByUnit, "fluid");
+	Dist::AccumulateRepartitionProfile(
+		{
+			.x = std::span<const float>(xPosB_.data(), N_ownedB),
+			.y = std::span<const float>(yPosB_.data(), N_ownedB),
+			.z = std::span<const float>(zPosB_.data(), N_ownedB)
+		},
+		binning, profile.ownedBoundaryByUnit, "boundary");
+	Dist::AccumulateRepartitionProfile(
+		{
+			.x = std::span<const float>(xPosR_.data(), N_ownedR),
+			.y = std::span<const float>(yPosR_.data(), N_ownedR),
+			.z = std::span<const float>(zPosR_.data(), N_ownedR)
+		},
+		binning, profile.ownedRigidByUnit, "rigid");
 }
 
 void SimBackend_CPU::ApplyParticleRedistribution(

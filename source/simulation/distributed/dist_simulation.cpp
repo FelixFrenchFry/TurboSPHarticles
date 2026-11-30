@@ -1045,25 +1045,23 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 	DomainDecompRepartitionProfile profile{};
 	try
 	{
-		DomainDecompRepartitionParticleInput profileInput{};
-		profileInput.weightModel = simParams_.loadBalanceWeightModel;
-		profileInput.rank = mpiContext_.Rank();
+		DomainDecompProfileBinning binning{};
+		domainDecomp_->FillProfileBinning(binning);
+		ResetRepartitionProfile(binning, profile);
 
 		if (mpiContext_.IsRoot())
 		{
 			// every probe particle contributes to the profile
-			profileInput.fluid.x = probeState.particlesF.xPos;
-			profileInput.fluid.y = probeState.particlesF.yPos;
-			profileInput.fluid.z = probeState.particlesF.zPos;
-			profileInput.boundary.x = probeState.particlesB.xPos;
-			profileInput.boundary.y = probeState.particlesB.yPos;
-			profileInput.boundary.z = probeState.particlesB.zPos;
-			profileInput.rigid.x = probeXPosR;
-			profileInput.rigid.y = probeYPosR;
-			profileInput.rigid.z = probeZPosR;
+			AccumulateRepartitionProfile(
+				{ .x = probeState.particlesF.xPos, .y = probeState.particlesF.yPos, .z = probeState.particlesF.zPos },
+				binning, profile.ownedFluidByUnit, "fluid");
+			AccumulateRepartitionProfile(
+				{ .x = probeState.particlesB.xPos, .y = probeState.particlesB.yPos, .z = probeState.particlesB.zPos },
+				binning, profile.ownedBoundaryByUnit, "boundary");
+			AccumulateRepartitionProfile(
+				{ .x = probeXPosR, .y = probeYPosR, .z = probeZPosR },
+				binning, profile.ownedRigidByUnit, "rigid");
 		}
-
-		domainDecomp_->BuildRepartitionProfile(profileInput, profile);
 	}
 	catch (const std::exception& ex)
 	{
@@ -1954,42 +1952,12 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 		shouldRebalance,
 		&failMsg);
 
-	// particle positions are only pulled from the backend when the domain gets repartitioned
+	// the backend bins its owned particle positions only when the domain gets repartitioned
 	if (ok && shouldRebalance)
 	{
-		const Sync::FluidConstView particlesF =
-			distParticleBackend_->GetFluidParticleView();
-		const Sync::BoundaryConstView particlesB =
-			distParticleBackend_->GetBoundaryParticleView();
-		const Sync::ParticlePositionConstView particlesR =
-			distParticleBackend_->GetRigidParticleWorldPositionView();
-
-		const DomainDecompRepartitionParticleInput localParticleInput
-		{
-			.weightModel = simParams_.loadBalanceWeightModel,
-			.rank = mpiContext_.Rank(),
-			.fluid =
-			{
-				.x = particlesF.xPos.first(particleStateF_.N_owned),
-				.y = particlesF.yPos.first(particleStateF_.N_owned),
-				.z = particlesF.zPos.first(particleStateF_.N_owned)
-			},
-			.boundary =
-			{
-				.x = particlesB.xPos.first(particleStateB_.N_owned),
-				.y = particlesB.yPos.first(particleStateB_.N_owned),
-				.z = particlesB.zPos.first(particleStateB_.N_owned)
-			},
-			.rigid =
-			{
-				.x = particlesR.xPos.first(particleStateR_.N_owned),
-				.y = particlesR.yPos.first(particleStateR_.N_owned),
-				.z = particlesR.zPos.first(particleStateR_.N_owned)
-			}
-		};
-
 		ok = loadBalanceMgr_.Rebalance(
-			localParticleInput,
+			*distParticleBackend_,
+			particleStateF_.N_owned, particleStateB_.N_owned, particleStateR_.N_owned,
 			*domainDecomp_,
 			mpiContext_,
 			&failMsg);

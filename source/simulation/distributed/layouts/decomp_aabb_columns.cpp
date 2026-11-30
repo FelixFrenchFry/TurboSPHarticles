@@ -4,10 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <span>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
 // internal
@@ -34,23 +32,6 @@ namespace
 		const uint32_t binCountPerAxis)
 	{
 		return static_cast<uint64_t>(binX) * binCountPerAxis + binZ;
-	}
-
-	// profile bin containing the coordinate, matching how owned particles are binned
-	uint32_t ProfileBinAtPosition(
-		const float position,
-		const float axisMin,
-		const float axisExtent,
-		const uint32_t binCountPerAxis)
-	{
-		// positions outside the global domain fall into the nearest bin
-		const double normalizedCoordinate = std::clamp(
-			static_cast<double>(position - axisMin) / static_cast<double>(axisExtent),
-			0.0, 1.0);
-
-		return std::min(
-			static_cast<uint32_t>(normalizedCoordinate * binCountPerAxis),
-			binCountPerAxis - 1);
 	}
 
 	// half-open profile bin range covered by one section of a split position row
@@ -98,56 +79,6 @@ namespace
 				axisWeightByBin[axisBin] +=
 					weightByBin[ProfileBinIdx(binX, binZ, binCountPerAxis)];
 			}
-		}
-	}
-
-	void AccumulateOwnedParticleCounts(
-		const DomainDecompParticlePositionView& particles,
-		const AABB& globalBounds,
-		const uint32_t binCountPerAxis,
-		std::vector<uint64_t>& profile,
-		const char* particleType)
-	{
-		// only the split axes are binned, because the Y axis is never split
-		const glm::vec3 extents = globalBounds.Extents();
-		if (!std::isfinite(extents.x) || extents.x <= 0.0f ||
-			!std::isfinite(extents.z) || extents.z <= 0.0f)
-		{
-			throw std::runtime_error(
-				"Cannot build a column AABB repartition profile from an invalid global extent.");
-		}
-
-		if (particles.x.size() != particles.z.size())
-		{
-			throw std::runtime_error(
-				std::string("Cannot build a column AABB repartition profile with inconsistent ") +
-				particleType + " particle positions.");
-		}
-
-		for (uint64_t localIdx = 0; localIdx != particles.x.size(); localIdx++)
-		{
-			const float xCoordinate = particles.x[localIdx];
-			const float zCoordinate = particles.z[localIdx];
-			if (!std::isfinite(xCoordinate) || !std::isfinite(zCoordinate))
-			{
-				throw std::runtime_error(
-					std::string("Cannot build a column AABB repartition profile from an invalid ") +
-					particleType + " particle position.");
-			}
-
-			// particles that left the global domain count towards the nearest bin
-			const uint32_t binX = ProfileBinAtPosition(
-				xCoordinate, globalBounds.min.x, extents.x, binCountPerAxis);
-			const uint32_t binZ = ProfileBinAtPosition(
-				zCoordinate, globalBounds.min.z, extents.z, binCountPerAxis);
-
-			uint64_t& binCount = profile[ProfileBinIdx(binX, binZ, binCountPerAxis)];
-			if (binCount == std::numeric_limits<uint64_t>::max())
-			{
-				throw std::runtime_error(
-					"Cannot build a column AABB repartition profile with an overflowing bin.");
-			}
-			binCount += 1;
 		}
 	}
 
@@ -249,47 +180,12 @@ bool Decomp_AABB_Columns::IsValidForRankCount(const int N_ranks) const
 	return columnLayout_.IsValidForRankCount(N_ranks);
 }
 
-void Decomp_AABB_Columns::BuildRepartitionProfile(
-	const DomainDecompRepartitionParticleInput& input,
-	DomainDecompRepartitionProfile& profile) const
+void Decomp_AABB_Columns::FillProfileBinning(DomainDecompProfileBinning& binning) const
 {
-	if (input.weightModel != Base::LoadBalanceWeightModel::OwnedParticleCount)
-	{
-		throw std::runtime_error(
-			"Decomp_AABB_Columns does not support the requested repartition weight model.");
-	}
-
-	const int N_ranks = columnLayout_.RankCount();
-	if (input.rank < 0 || input.rank >= N_ranks)
-	{
-		throw std::runtime_error(
-			"Cannot build a column AABB repartition profile for an invalid rank.");
-	}
-
-	// one fixed-resolution histogram is kept over the global domain
-	profile.ownedFluidByUnit.assign(PROFILE_BIN_COUNT, 0);
-	profile.ownedBoundaryByUnit.assign(PROFILE_BIN_COUNT, 0);
-	profile.ownedRigidByUnit.assign(PROFILE_BIN_COUNT, 0);
-
-	const AABB globalBounds = columnLayout_.GlobalExtentAABB();
-	AccumulateOwnedParticleCounts(
-		input.fluid,
-		globalBounds,
-		PROFILE_BIN_COUNT_PER_AXIS,
-		profile.ownedFluidByUnit,
-		"fluid");
-	AccumulateOwnedParticleCounts(
-		input.boundary,
-		globalBounds,
-		PROFILE_BIN_COUNT_PER_AXIS,
-		profile.ownedBoundaryByUnit,
-		"boundary");
-	AccumulateOwnedParticleCounts(
-		input.rigid,
-		globalBounds,
-		PROFILE_BIN_COUNT_PER_AXIS,
-		profile.ownedRigidByUnit,
-		"rigid");
+	// one fixed-resolution histogram over the split axes of the global domain, the Y axis is never split
+	binning = {};
+	binning.globalBounds = columnLayout_.GlobalExtentAABB();
+	binning.binCountByAxis = { PROFILE_BIN_COUNT_PER_AXIS, 1, PROFILE_BIN_COUNT_PER_AXIS };
 }
 
 void Decomp_AABB_Columns::Repartition(

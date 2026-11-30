@@ -25,7 +25,6 @@ namespace Dist
 		const Export::SerializationMgr& serializationMgr,
 		const std::string& path,
 		const IDomainDecomp& domainDecomp,
-		Base::LoadBalanceWeightModel weightModel,
 		int rank,
 		int N_ranks,
 		DomainDecompRepartitionProfile& profile);

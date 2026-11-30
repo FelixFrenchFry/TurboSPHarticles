@@ -115,6 +115,11 @@ namespace Sim
 		PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t segmentIdx) override;
 		PayloadSegmentBytes GetRigidRedistributionRecvSegment(uint32_t segmentIdx) override;
 
+		void BuildOwnedRepartitionProfile(
+			const Dist::DomainDecompProfileBinning& binning,
+			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
+			Dist::DomainDecompRepartitionProfile& profile) override;
+
 		void ApplyParticleRedistribution(
 			const FluidRedistributionMutation& mutationF,
 			const BoundaryRedistributionMutation* mutationB,

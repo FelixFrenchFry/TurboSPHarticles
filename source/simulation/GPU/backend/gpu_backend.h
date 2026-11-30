@@ -245,6 +245,11 @@ namespace Sim
 		PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t segmentIdx) override;
 		PayloadSegmentBytes GetRigidRedistributionRecvSegment(uint32_t segmentIdx) override;
 
+		void BuildOwnedRepartitionProfile(
+			const Dist::DomainDecompProfileBinning& binning,
+			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
+			Dist::DomainDecompRepartitionProfile& profile) override;
+
 		void ApplyParticleRedistribution(
 			const FluidRedistributionMutation& mutationF,
 			const BoundaryRedistributionMutation* mutationB,
@@ -468,6 +473,8 @@ namespace Sim
 		PayloadSegmentDeviceStorage redistPayloadsF_{ N_FLUID_PAYLOAD_FIELDS };
 		PayloadSegmentDeviceStorage redistPayloadsB_{ N_BOUNDARY_PAYLOAD_FIELDS };
 		PayloadSegmentDeviceStorage redistPayloadsR_{ N_RIGID_PAYLOAD_FIELDS };
+		// load balancing repartition profile bins of one particle type at a time
+		DeviceBuffer<uint64_t> d_repartitionProfileScratch_;
 		// solver sync list build: peer data and the (bucket, global ID, local index) entries of one side at a time
 		// (the per-particle entry counts and ends use the shared particle count scratch)
 		DeviceBuffer<int> d_syncPeerIdx_ByRank_;
@@ -587,6 +594,14 @@ namespace Sim
 			float extraAllocCapacityPct,
 			const char* particleTypeName,
 			std::string* failMsg);
+
+		// counts the owned particles at the given device positions per repartition profile bin
+		void AccumulateRepartitionProfileOnDevice(
+			const float* xPos, const float* yPos, const float* zPos,
+			uint32_t N_owned,
+			const Dist::DomainDecompProfileBinning& binning,
+			std::vector<uint64_t>& profileByUnit,
+			const char* particleTypeName);
 
 		// sorts the entries of one solver sync side and splits them into the peer-major list of each halo extent
 		// (returns false on duplicate IDs within a peer slice)

@@ -8,6 +8,7 @@
 // internal
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/distributed/domain_decomp_lookup.h"
+#include "source/simulation/distributed/repartition_profile.h"
 #include "source/simulation/sync/state_sim.h"
 
 
@@ -69,6 +70,16 @@ namespace GPU
 		const float* xPos, const float* yPos, const float* zPos,
 		uint32_t N,
 		cudaStream_t stream);
+
+	// adds the particles to their bins of the repartition profile, matching Dist::AccumulateRepartitionProfile
+	// (positions must be finite)
+	void Launch_AccumulateRepartitionProfile(
+		const float* xPos, const float* yPos, const float* zPos,
+		uint32_t N,
+		const Dist::DomainDecompProfileBinning& binning,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* profileByUnit);
 
 	// lists the owned particles leaving this rank with their new owner, and the outer owned particles, both ascending
 	void Launch_CollectOwnedParticleRoutes(

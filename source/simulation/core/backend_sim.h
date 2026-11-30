@@ -43,6 +43,8 @@ namespace Dist
 	struct ParticleRoutingWorkBuffers;
 	struct FluidSolverSyncListInput;
 	struct FluidSolverSyncListOutput;
+	struct DomainDecompProfileBinning;
+	struct DomainDecompRepartitionProfile;
 
 } // namespace Dist
 
@@ -226,6 +228,13 @@ namespace Sim
 			std::span<const uint32_t> N_particles_BySegment) = 0;
 		virtual PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t segmentIdx) = 0;
 		virtual PayloadSegmentBytes GetRigidRedistributionRecvSegment(uint32_t segmentIdx) = 0;
+
+		// counts the owned particles of every particle type per bin of the load balancing repartition profile
+		// (rigid particles by their world positions, failures throw)
+		virtual void BuildOwnedRepartitionProfile(
+			const Dist::DomainDecompProfileBinning& binning,
+			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
+			Dist::DomainDecompRepartitionProfile& profile) = 0;
 
 		// compacts retained particles in place through the compaction moves and appends migration + halo particles
 		// (appended fluid particles carry only id, positions, velocities, and pressure, boundary particles stay put without mutationB)

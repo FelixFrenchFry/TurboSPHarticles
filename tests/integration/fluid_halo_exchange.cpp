@@ -507,6 +507,9 @@ namespace
 		void ReserveRigidRedistributionReceives(std::span<const uint32_t>) override {}
 		Sim::PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t) override { return {}; }
 		Sim::PayloadSegmentBytes GetRigidRedistributionRecvSegment(uint32_t) override { return {}; }
+		void BuildOwnedRepartitionProfile(
+			const Dist::DomainDecompProfileBinning&, uint32_t, uint32_t, uint32_t,
+			Dist::DomainDecompRepartitionProfile&) override {}
 		void ApplyParticleRedistribution(
 			const Sim::FluidRedistributionMutation&,
 			const Sim::BoundaryRedistributionMutation*,

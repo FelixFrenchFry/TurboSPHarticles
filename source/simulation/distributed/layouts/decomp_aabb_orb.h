@@ -29,9 +29,7 @@ namespace Dist
 		AABB HaloExtentAABB(int rank) const override;
 
 		bool IsValidForRankCount(int N_ranks) const override;
-		void BuildRepartitionProfile(
-			const DomainDecompRepartitionParticleInput& input,
-			DomainDecompRepartitionProfile& profile) const override;
+		void FillProfileBinning(DomainDecompProfileBinning& binning) const override;
 		void Repartition(
 			const DomainDecompRepartitionProfile& profile,
 			std::span<const double> loadByRank,

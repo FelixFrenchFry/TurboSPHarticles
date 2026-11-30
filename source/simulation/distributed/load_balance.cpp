@@ -8,6 +8,7 @@
 #include <vector>
 
 // internal
+#include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/parameters_sim.h"
 #include "load_balance.h"
 #include "mpi_context.h"
@@ -269,7 +270,8 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 }
 
 bool LoadBalanceMgr::Rebalance(
-	const DomainDecompRepartitionParticleInput& localParticleInput,
+	Sim::I_DistributedParticleBackend& distParticleBackend,
+	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
 	IDomainDecomp& domainDecomp,
 	const MpiContext& mpiContext,
 	std::string* failMsg)
@@ -282,9 +284,9 @@ bool LoadBalanceMgr::Rebalance(
 	DomainDecompRepartitionProfile& profile = repartitionProfile_;
 	try
 	{
-		DomainDecompRepartitionParticleInput profileInput = localParticleInput;
-		profileInput.weightModel = weightModel_;
-		domainDecomp.BuildRepartitionProfile(profileInput, profile);
+		DomainDecompProfileBinning binning{};
+		domainDecomp.FillProfileBinning(binning);
+		distParticleBackend.BuildOwnedRepartitionProfile(binning, N_ownedF, N_ownedB, N_ownedR, profile);
 	}
 	catch (const std::exception& ex)
 	{

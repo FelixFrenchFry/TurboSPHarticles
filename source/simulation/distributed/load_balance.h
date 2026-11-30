@@ -18,6 +18,7 @@
 namespace Sim
 {
 	struct SimParams;
+	class I_DistributedParticleBackend;
 }
 
 namespace Dist
@@ -150,8 +151,10 @@ namespace Dist
 			std::string* failMsg = nullptr);
 
 		// [ rank-reduced ] builds a global particle profile and repartitions the domain with the latest gathered rank loads
+		// (the backend bins its owned particles into the local profile)
 		bool Rebalance(
-			const DomainDecompRepartitionParticleInput& localParticleInput,
+			Sim::I_DistributedParticleBackend& distParticleBackend,
+			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
 			IDomainDecomp& domainDecomp,
 			const MpiContext& mpiContext,
 			std::string* failMsg = nullptr);

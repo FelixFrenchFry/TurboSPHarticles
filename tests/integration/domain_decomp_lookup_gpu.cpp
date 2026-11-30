@@ -175,19 +175,88 @@ namespace
 			zPos[i] = globalBounds.min.z + extents.z * w * w;
 		}
 
-		const Dist::DomainDecompRepartitionParticleInput input
-		{
-			.weightModel = Base::LoadBalanceWeightModel::OwnedParticleCount,
-			.rank = 0,
-			.fluid = { .x = xPos, .y = yPos, .z = zPos },
-			.boundary = {},
-			.rigid = {}
-		};
+		Dist::DomainDecompProfileBinning binning;
+		decomp.FillProfileBinning(binning);
 		Dist::DomainDecompRepartitionProfile profile;
-		decomp.BuildRepartitionProfile(input, profile);
+		Dist::ResetRepartitionProfile(binning, profile);
+		Dist::AccumulateRepartitionProfile(
+			{ .x = xPos, .y = yPos, .z = zPos }, binning, profile.ownedFluidByUnit, "fluid");
 
 		const std::vector<double> loadByRank(static_cast<uint64_t>(N_ranks), 1.0);
 		decomp.Repartition(profile, loadByRank, Base::LoadBalanceWeightModel::OwnedParticleCount);
+	}
+
+	// device profile bins match the host binning, also next to the bin edges and outside the global domain
+	void ExpectDeviceProfileMatchesHost(const Dist::IDomainDecomp& decomp)
+	{
+		Dist::DomainDecompProfileBinning binning;
+		decomp.FillProfileBinning(binning);
+
+		std::mt19937 rng(4321);
+		std::uniform_real_distribution<float> unit(-0.2f, 1.2f);
+		const glm::vec3 extents = globalBounds.max - globalBounds.min;
+		const auto randomPosition = [&]()
+		{
+			return globalBounds.min + extents * glm::vec3(unit(rng), unit(rng), unit(rng));
+		};
+
+		std::vector<glm::vec3> positions;
+		for (int i = 0; i < 20000; i++) { positions.push_back(randomPosition()); }
+
+		// coordinates on and next to every bin edge of one axis, random on the others
+		for (int axis = 0; axis < 3; axis++)
+		{
+			const uint32_t binCount = binning.binCountByAxis[axis];
+			for (uint32_t bin = 0; bin <= binCount; bin++)
+			{
+				const float edge = globalBounds.min[axis] +
+					extents[axis] * (static_cast<float>(bin) / static_cast<float>(binCount));
+				for (const float coordinate : {
+					std::nextafter(edge, -std::numeric_limits<float>::infinity()),
+					edge,
+					std::nextafter(edge, std::numeric_limits<float>::infinity()) })
+				{
+					glm::vec3 position = randomPosition();
+					position[axis] = coordinate;
+					positions.push_back(position);
+				}
+			}
+		}
+
+		const uint32_t N = static_cast<uint32_t>(positions.size());
+		std::vector<float> xPos(N), yPos(N), zPos(N);
+		for (uint32_t i = 0; i < N; i++)
+		{
+			xPos[i] = positions[i].x;
+			yPos[i] = positions[i].y;
+			zPos[i] = positions[i].z;
+		}
+
+		Dist::DomainDecompRepartitionProfile hostProfile;
+		Dist::ResetRepartitionProfile(binning, hostProfile);
+		Dist::AccumulateRepartitionProfile(
+			{ .x = xPos, .y = yPos, .z = zPos }, binning, hostProfile.ownedFluidByUnit, "fluid");
+
+		const cudaStream_t stream = nullptr;
+		const uint64_t N_bins = binning.BinCount();
+		Sim::DeviceBuffer<float> d_xPos, d_yPos, d_zPos;
+		Sim::DeviceBuffer<uint64_t> d_profile;
+		d_xPos.Resize(N);
+		d_yPos.Resize(N);
+		d_zPos.Resize(N);
+		d_profile.Resize(N_bins);
+		GPU::Copy_HostToDevice(d_xPos.Data(), xPos.data(), N, stream);
+		GPU::Copy_HostToDevice(d_yPos.Data(), yPos.data(), N, stream);
+		GPU::Copy_HostToDevice(d_zPos.Data(), zPos.data(), N, stream);
+		GPU::MemsetZero(d_profile.Data(), N_bins, stream);
+		GPU::Launch_AccumulateRepartitionProfile(
+			d_xPos.Data(), d_yPos.Data(), d_zPos.Data(), N, binning, stream, d_profile.Data());
+
+		std::vector<uint64_t> deviceProfile(N_bins);
+		GPU::Copy_DeviceToHost(deviceProfile.data(), d_profile.Data(), N_bins, stream);
+		GPU::StreamSync(stream);
+
+		EXPECT_EQ(deviceProfile, hostProfile.ownedFluidByUnit);
 	}
 
 	struct DomainDecompLookupCase
@@ -220,6 +289,15 @@ namespace
 
 		RepartitionSkewed(*decomp, testCase.N_ranks);
 		ExpectDeviceRoutesMatchHost(*decomp, testCase.N_ranks);
+	}
+
+	// device repartition profile bins match the host binning of the strategy
+	TEST_P(DomainDecompLookupGpuTests, DeviceProfileMatchesHost)
+	{
+		const DomainDecompLookupCase testCase = GetParam();
+		auto decomp = Dist::MakeDomainDecomp(testCase.method);
+		decomp->Build({ .globalBounds = globalBounds, .haloRadius = haloRadius, .N_ranks = testCase.N_ranks });
+		ExpectDeviceProfileMatchesHost(*decomp);
 	}
 
 	INSTANTIATE_TEST_SUITE_P(
