@@ -14,6 +14,7 @@
 
 // internal
 #include "source/simulation/CPU/backend/cpu_backend.h"
+#include "source/simulation/distributed/dist_device.h"
 #include "source/simulation/distributed/fluid_solver_sync.h"
 #include "source/simulation/distributed/particle_redistribution.h"
 
@@ -88,11 +89,12 @@ namespace
 		return state;
 	}
 
-	void ExecuteDistributedStep(Sim::SimBackend_CPU& backend,
+	void ExecuteDistributedStep(Sim::I_SimBackend& simBackend,
 		Dist::FluidSolverSyncMgr& sync, Dist::DistParticleState& fluidState,
 		const Dist::IDomainDecomp& decomp, const Sim::SimParams& params, const uint64_t N_global)
 	{
 		auto& mpi = *mpiContext;
+		auto& backend = *simBackend.GetDistributedParticleBackend();
 		ASSERT_TRUE(mpi.AllTrue(backend.ConfigureDistributedParticleLayout(fluidState.N_owned, 0, 0)));
 		const auto fluid = backend.GetFluidParticleView();
 		std::vector<uint32_t> outerLocalIdxs;
@@ -104,7 +106,7 @@ namespace
 			params.kernelRadius, params.distHaloMode, N_global, mpi, &failMsg))) << failMsg;
 		backend.TakeFluidSolverSyncLocalIdxs(sync);
 		ASSERT_TRUE(mpi.AllTrue(backend.ConfigureDistributedStep(outerLocalIdxs, sync)));
-		backend.ExecuteFullSimStep(params, 1);
+		simBackend.ExecuteFullSimStep(params, 1);
 	}
 
 	class FluidHaloExchangeTests : public testing::TestWithParam<Base::DistHaloMode> {};
@@ -185,47 +187,65 @@ namespace
 			return Base::ToCString(info.param);
 		});
 
+	class DoubleHaloPressureTests : public testing::TestWithParam<Base::BackendType> {};
+
 	// an over-dense pair straddles the rank boundary, so each pressure update uses the other's acceleration
-	TEST(DoubleHaloPressureTests, MatchesSerialPressureAcrossRankBoundary)
+	// (a second pair in the second halo layer of rank 0 makes that halo acceleration depend on double-halo pressure)
+	TEST_P(DoubleHaloPressureTests, MatchesSerialPressureAcrossRankBoundary)
 	{
 		const int rank = mpiContext->Rank();
 		SCOPED_TRACE(rank);
+		const auto backendType = GetParam();
+		if (backendType == Base::BackendType::GPU)
+		{
+#ifdef TURBOSPHARTICLES_WITH_CUDA
+			if (!Dist::MpiAcceptsCudaDeviceMemory())
+			{
+				GTEST_SKIP() << "MPI is not CUDA-aware";
+			}
+			ASSERT_TRUE(mpiContext->AllTrue(Dist::SelectNodeLocalCudaDevice(*mpiContext)));
+#else
+			GTEST_SKIP() << "Built without CUDA";
+#endif
+		}
+
 		auto params = MakeParams(Base::DistHaloMode::DoubleHalo);
 		params.restDensity = 500.0f;
 		params.timeStep = 0.01f;
 		params.jacobiWarmStart = 0.0f;
 
-		Sync::UniversalSimState pair;
-		pair.ResizeFluid(2);
-		pair.particlesF.id = { 0, 1 };
-		pair.particlesF.xPos = { 1.0f, 1.0f };
-		pair.particlesF.yPos = { 1.0f, 1.0f };
-		pair.particlesF.zPos = { 3.875f, 4.125f };
+		Sync::UniversalSimState pairs;
+		pairs.ResizeFluid(4);
+		pairs.particlesF.id = { 0, 1, 2, 3 };
+		pairs.particlesF.xPos = { 1.0f, 1.0f, 1.0f, 1.0f };
+		pairs.particlesF.yPos = { 1.0f, 1.0f, 1.0f, 1.0f };
+		pairs.particlesF.zPos = { 3.875f, 4.125f, 5.0625f, 5.3125f };
+		constexpr std::array<uint32_t, N_ranks> expectedOwned{ 1, 3, 0 };
 
-		auto serialState = pair;
+		auto serialState = pairs;
 		Bench::BenchmarksTracker serialBenchmarks(params);
-		Sim::SimBackend_CPU serialBackend(serialBenchmarks);
-		serialBackend.SetSimDomainBounds(slabBounds.min, slabBounds.max);
-		serialBackend.PullFromUniversalSimState(serialState, params);
-		serialBackend.ExecuteFullSimStep(params, 1);
-		const auto expected = serialBackend.GetFluidParticleView();
+		const auto serialBackend = Sim::MakeSimBackend(backendType, serialBenchmarks);
+		serialBackend->SetSimDomainBounds(slabBounds.min, slabBounds.max);
+		serialBackend->PullFromUniversalSimState(serialState, params);
+		serialBackend->ExecuteFullSimStep(params, 1);
+		const auto expected = serialBackend->GetDistributedParticleBackend()->GetFluidParticleView();
 
 		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Slabs);
 		decomp->Build({ slabBounds, params.distHaloRadius, N_ranks });
 		Sync::UniversalSimState state;
 		Dist::DistParticleState fluidState, boundaryState, rigidState;
 		Dist::BuildLocalParticlesFromGlobalState(
-			state, fluidState, boundaryState, rigidState, std::move(pair), *decomp, rank);
+			state, fluidState, boundaryState, rigidState, std::move(pairs), *decomp, rank);
 
 		Bench::BenchmarksTracker benchmarks(params);
-		Sim::SimBackend_CPU backend(benchmarks);
-		backend.SetSimDomainBounds(slabBounds.min, slabBounds.max);
-		backend.PullFromUniversalSimState(state, params);
+		const auto backend = Sim::MakeSimBackend(backendType, benchmarks);
+		backend->SetSimDomainBounds(slabBounds.min, slabBounds.max);
+		backend->PullFromUniversalSimState(state, params);
 		Dist::FluidSolverSyncMgr sync;
-		ASSERT_NO_FATAL_FAILURE(ExecuteDistributedStep(backend, sync, fluidState, *decomp, params, 2));
+		ASSERT_NO_FATAL_FAILURE(ExecuteDistributedStep(*backend, sync, fluidState, *decomp, params, 4));
 
-		const auto actual = backend.GetFluidParticleView();
-		EXPECT_EQ(fluidState.N_owned, rank < 2 ? 1u : 0u);
+		const auto actual = backend->GetDistributedParticleBackend()->GetFluidParticleView();
+		EXPECT_EQ(fluidState.N_owned, expectedOwned[rank]);
 		for (uint32_t i = 0; i < fluidState.N_owned; i++)
 		{
 			const uint64_t id = actual.id[i];
@@ -237,6 +257,13 @@ namespace
 			EXPECT_NEAR(actual.pressure[i], pressure, pressure * 1e-5f);
 		}
 	}
+
+	INSTANTIATE_TEST_SUITE_P(Backends, DoubleHaloPressureTests,
+		testing::Values(Base::BackendType::CPU, Base::BackendType::GPU),
+		[](const testing::TestParamInfo<Base::BackendType>& info)
+		{
+			return Base::ToCString(info.param);
+		});
 
 	// particles 0 and 3 cross the first slab boundary and stay in their old ranks' halos
 	// particles 5 and 6 stay near the second boundary, so rank 1 receives halos from both peers

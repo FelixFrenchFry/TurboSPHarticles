@@ -159,6 +159,7 @@ namespace GPU
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
+		const uint8_t* particleFlags,
 		cudaStream_t stream,
 		// destinations
 		float* xAccPressF,

@@ -186,6 +186,22 @@ namespace GPU
 		chunkFlags[localIdxs[i] / N_SELL_WIDTH] = 1u;
 	}
 
+	__global__
+	void K_MarkFluidParticlesAndChunks(
+		const uint32_t* __restrict__ localIdxs,
+		const uint32_t N_localIdxs,
+		// destinations
+		uint8_t* __restrict__ particleFlags,
+		uint8_t* __restrict__ chunkFlags)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_localIdxs) { return; }
+
+		const uint32_t localIdx = localIdxs[i];
+		particleFlags[localIdx] = 1u;
+		chunkFlags[localIdx / N_SELL_WIDTH] = 1u;
+	}
+
 	struct IsMarkedChunk
 	{
 		__host__ __device__ bool operator()(const uint8_t chunkFlag) const { return chunkFlag != 0u; }
@@ -341,6 +357,48 @@ namespace GPU
 			recvLocalIdxs, N_recvLocalIdxs, recvPayload, N_fields, field0, field1, field2);
 
 		GPU::CheckLastKernel("K_UnpackFluidSyncPayload()");
+	}
+
+	void Launch_BuildPressureAccelerationChunkIdxs(
+		const uint32_t* haloLocalIdxs,
+		const uint32_t N_haloLocalIdxs,
+		const uint32_t N_ownedF,
+		const uint32_t N_F,
+		cudaStream_t stream,
+		// scratch
+		uint8_t* chunkFlags,
+		// destinations
+		uint8_t* particleFlags,
+		uint32_t* chunkIdxs,
+		uint32_t& N_chunkIdxs)
+	{
+		const uint32_t N_chunks = (N_F + N_SELL_WIDTH - 1) / N_SELL_WIDTH;
+		const uint32_t N_ownedChunks = (N_ownedF + N_SELL_WIDTH - 1) / N_SELL_WIDTH;
+		N_chunkIdxs = 0;
+		if (N_chunks == 0) { return; }
+
+		// marking chunks that hold at least one of the particles yields the chunk indices in ascending order
+		GPU::MemsetBytes(particleFlags, 1, N_ownedF, stream);
+		GPU::MemsetZero(particleFlags + N_ownedF, N_F - N_ownedF, stream);
+		GPU::MemsetBytes(chunkFlags, 1, N_ownedChunks, stream);
+		GPU::MemsetZero(chunkFlags + N_ownedChunks, N_chunks - N_ownedChunks, stream);
+		if (N_haloLocalIdxs > 0)
+		{
+			const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+			const uint32_t N_GRID_SIZE = (N_haloLocalIdxs + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+			K_MarkFluidParticlesAndChunks<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+				haloLocalIdxs, N_haloLocalIdxs, particleFlags, chunkFlags);
+			GPU::CheckLastKernel("K_MarkFluidParticlesAndChunks()");
+		}
+
+		const thrust::counting_iterator<uint32_t> beginChunkIdx(0u);
+		const thrust::device_ptr<const uint8_t> beginChunkFlags = thrust::device_pointer_cast(
+			static_cast<const uint8_t*>(chunkFlags));
+		const thrust::device_ptr<uint32_t> beginChunkIdxs = thrust::device_pointer_cast(chunkIdxs);
+		N_chunkIdxs = static_cast<uint32_t>(thrust::copy_if(
+			thrust::cuda::par.on(stream),
+			beginChunkIdx, beginChunkIdx + N_chunks, beginChunkFlags,
+			beginChunkIdxs, IsMarkedChunk{}) - beginChunkIdxs);
 	}
 
 	void Launch_BuildDistributedSolverChunkIdxs(

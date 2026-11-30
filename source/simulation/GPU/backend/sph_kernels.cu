@@ -732,6 +732,7 @@ namespace GPU
 		const uint32_t N_F,
 		const uint32_t* __restrict__ chunkIdxs,
 		const uint32_t N_chunkIdxs,
+		const uint8_t* __restrict__ particleFlags,
 		// destinations
 		float* __restrict__ xAccPressF,
 		float* __restrict__ yAccPressF,
@@ -739,6 +740,7 @@ namespace GPU
 	{
 		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
 		if (i >= N_F) { return; }
+		if (particleFlags != nullptr && particleFlags[i] == 0u) { return; }
 
 		// particle i data
 		const float xi = xPosF[i];
@@ -1323,6 +1325,7 @@ namespace GPU
 		const uint32_t* nbrListAbs32FR,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs,
+		const uint8_t* particleFlags,
 		cudaStream_t stream,
 		// destinations
 		float* xAccPressF,
@@ -1344,7 +1347,7 @@ namespace GPU
 			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
-			N_F, chunkIdxs, N_chunkIdxs, xAccPressF, yAccPressF, zAccPressF);
+			N_F, chunkIdxs, N_chunkIdxs, particleFlags, xAccPressF, yAccPressF, zAccPressF);
 		GPU::CheckLastKernel("K_PressureAcceleration()");
 	}
 

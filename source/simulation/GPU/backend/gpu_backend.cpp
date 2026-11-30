@@ -145,6 +145,7 @@ void SimBackend_GPU::PullFromUniversalSimState(
 	N_outerF_ = 0;
 	N_outerFluidChunks_ = 0;
 	N_innerFluidChunks_ = 0;
+	N_pressureAccChunks_ = 0;
 	useDistributedStepWork_ = false;
 
 	auto& F = src.particlesF;
@@ -691,6 +692,7 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	N_outerF_ = 0;
 	N_outerFluidChunks_ = 0;
 	N_innerFluidChunks_ = 0;
+	N_pressureAccChunks_ = 0;
 	useDistributedStepWork_ = false;
 
 	// (host sources of the uploads stay valid until the stream finished them)
@@ -1513,6 +1515,8 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_outerFluidChunkIdxs_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_innerFluidChunkIdxs_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_chunkFlagsScratch_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_pressureAccFluidParticleFlags_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_pressureAccChunkIdxs_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_idRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_particleOffsetsR_ByBody_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_particleLocalIdxsR_ByBody_));
@@ -1767,7 +1771,8 @@ void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
 		benchmarksTracker_.StartBench(Bench::BenchOp::ParticleData_Reordering);
 	}
 	neighborSearch_->DataReOrder(params);
-	ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs();
+	ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(
+		params.distHaloMode == Base::DistHaloMode::DoubleHalo);
 	if (bench)
 	{
 		benchmarksTracker_.StopBench(Bench::BenchOp::ParticleData_Reordering);
@@ -1808,10 +1813,6 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 		return;
 	}
-	if (distributedStep && params.distHaloMode != Base::DistHaloMode::SingleHalo)
-	{
-		throw std::runtime_error("GPU distributed steps currently require the 'SingleHalo' halo mode.");
-	}
 	// distributed steps run on the step work configured after the latest particle redistribution
 	if (distributedStep && !useDistributedStepWork_)
 	{
@@ -1819,6 +1820,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 	}
 
 	const SolverConstants solverConstants = BuildSolverConstants(params.particleSizeF, params.restDensity);
+	const bool computeFirstHaloLayerPressAcc =
+		distributedStep && params.distHaloMode == Base::DistHaloMode::DoubleHalo;
 	const uint32_t N_workF = distributedStep ? N_ownedF_ : N_F_;
 	const uint32_t N_workR = distributedStep ? N_ownedR_ : N_R_;
 	// distributed body gravity is added once, where the reduced body forces are integrated
@@ -1843,7 +1846,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			benchmarksTracker_.StartBench(Bench::BenchOp::ParticleData_Reordering);
 			neighborSearch_->DataReOrder_SolverStep(params);
 			// update the synchronization plan for the reordered storage
-			ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs();
+			ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(computeFirstHaloLayerPressAcc);
 			benchmarksTracker_.StopBench(Bench::BenchOp::ParticleData_Reordering);
 
 			// --- [ neighbor search ] ------------------------------------------------------------------
@@ -2046,7 +2049,11 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			PressureSolveErrorSums errorSums{};
 
 			// compute pressure acceleration from current pressure field
-			const auto computePressureAcceleration = [&](const uint32_t* const chunkIdxs, const uint32_t N_chunkIdxs)
+			const auto computePressureAcceleration = [&](
+				const uint32_t* const chunkIdxs,
+				const uint32_t N_chunkIdxs,
+				const uint32_t N_fluidCenters,
+				const uint8_t* const particleFlags)
 			{
 				GPU::Launch_PressureAcceleration(
 					d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
@@ -2061,22 +2068,33 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 					d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
 					d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
 					d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-					N_workF, N_B_, N_R_,
-					chunkIdxs, N_chunkIdxs, stream_,
+					N_fluidCenters, N_B_, N_R_,
+					chunkIdxs, N_chunkIdxs, particleFlags, stream_,
 					d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data());
 			};
-			computePressureAcceleration(outerChunkIdxs, N_outerChunks);
 
-			if (distributedStep)
+			// DoubleHalo mode computes the first halo layer itself instead of exchanging its pressure accelerations
+			if (computeFirstHaloLayerPressAcc)
 			{
-				benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
-				BeginFluidFieldSync(
-					{ d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data() }, 3,
-					Base::DistHaloMode::SingleHalo,
-					Sim::FluidSolverSyncPhase::PressureAcceleration);
-				computePressureAcceleration(innerChunkIdxs, N_innerChunks);
-				EndFluidFieldSync(Bench::BenchOp::Pressure_JacobiSolver);
-				benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
+				computePressureAcceleration(
+					d_pressureAccChunkIdxs_.Data(), N_pressureAccChunks_, N_F_,
+					d_pressureAccFluidParticleFlags_.Data());
+			}
+			else
+			{
+				computePressureAcceleration(outerChunkIdxs, N_outerChunks, N_workF, nullptr);
+
+				if (distributedStep)
+				{
+					benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
+					BeginFluidFieldSync(
+						{ d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data() }, 3,
+						Base::DistHaloMode::SingleHalo,
+						Sim::FluidSolverSyncPhase::PressureAcceleration);
+					computePressureAcceleration(innerChunkIdxs, N_innerChunks, N_workF, nullptr);
+					EndFluidFieldSync(Bench::BenchOp::Pressure_JacobiSolver);
+					benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
+				}
 			}
 
 			N_solverIters_++;
@@ -2182,7 +2200,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
 			d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
 			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-			N_workF, N_B_, N_R_, nullptr, 0, stream_,
+			N_workF, N_B_, N_R_, nullptr, 0, nullptr, stream_,
 			d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data());
 
 		GPU::StreamSync(stream_);
@@ -2450,7 +2468,8 @@ bool SimBackend_GPU::ApplyRigidBodyForceTorque(
 	return true;
 }
 
-void SimBackend_GPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs()
+void SimBackend_GPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(
+	const bool computeFirstHaloLayerPressAcc)
 {
 	if (!useDistributedStepWork_) { return; }
 
@@ -2470,15 +2489,33 @@ void SimBackend_GPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs
 			d_solverSyncRecvLocalIdxsF_[haloExtentIdx].Data());
 	}
 
-	BuildDistributedSolverChunkIdxs();
+	BuildDistributedSolverChunkIdxs(computeFirstHaloLayerPressAcc);
 }
 
-void SimBackend_GPU::BuildDistributedSolverChunkIdxs()
+void SimBackend_GPU::BuildDistributedSolverChunkIdxs(
+	const bool computeFirstHaloLayerPressAcc)
 {
+	const uint32_t N_chunks = SellChunkNumTotal(N_F_);
 	const uint32_t N_ownedChunks = SellChunkNumTotal(N_ownedF_);
-	ReserveParticleFieldWithExtra(d_chunkFlagsScratch_, N_ownedChunks, 0, particleFieldExtraAllocCapacityPct_, stream_);
+	ReserveParticleFieldWithExtra(d_chunkFlagsScratch_, computeFirstHaloLayerPressAcc ? N_chunks : N_ownedChunks,
+		0, particleFieldExtraAllocCapacityPct_, stream_);
 	ReserveParticleFieldWithExtra(d_outerFluidChunkIdxs_, N_ownedChunks, 0, particleFieldExtraAllocCapacityPct_, stream_);
 	ReserveParticleFieldWithExtra(d_innerFluidChunkIdxs_, N_ownedChunks, 0, particleFieldExtraAllocCapacityPct_, stream_);
+
+	// pressure acceleration covers the owned prefix plus the single-halo receive list in DoubleHalo mode
+	// (SingleHalo mode exchanges the pressure accelerations instead and builds neither list)
+	N_pressureAccChunks_ = 0;
+	if (computeFirstHaloLayerPressAcc)
+	{
+		const uint8_t singleHaloIdx = Base::GetIdx(Base::DistHaloMode::SingleHalo);
+		ReserveParticleFieldWithExtra(d_pressureAccFluidParticleFlags_, N_F_, 0, particleFieldExtraAllocCapacityPct_, stream_);
+		ReserveParticleFieldWithExtra(d_pressureAccChunkIdxs_, N_chunks, 0, particleFieldExtraAllocCapacityPct_, stream_);
+		GPU::Launch_BuildPressureAccelerationChunkIdxs(
+			d_solverSyncRecvLocalIdxsF_[singleHaloIdx].Data(),
+			static_cast<uint32_t>(solverSyncRecvLocalIdxsF_[singleHaloIdx].size()), N_ownedF_, N_F_, stream_,
+			d_chunkFlagsScratch_.Data(),
+			d_pressureAccFluidParticleFlags_.Data(), d_pressureAccChunkIdxs_.Data(), N_pressureAccChunks_);
+	}
 
 	GPU::Launch_BuildDistributedSolverChunkIdxs(
 		d_outerFluidParticleLocalIdxs_.Data(), N_outerF_, N_ownedF_, stream_,

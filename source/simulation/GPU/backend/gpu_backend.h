@@ -386,6 +386,9 @@ namespace Sim
 		uint32_t N_outerFluidChunks_ = 0;
 		uint32_t N_innerFluidChunks_ = 0;
 		DeviceBuffer<uint8_t> d_chunkFlagsScratch_;
+		DeviceBuffer<uint8_t> d_pressureAccFluidParticleFlags_;
+		DeviceBuffer<uint32_t> d_pressureAccChunkIdxs_;
+		uint32_t N_pressureAccChunks_ = 0;
 
 		// reusable device scratch for particle statistics
 		mutable DeviceBuffer<uint32_t> d_nbrCountHist_;
@@ -443,8 +446,8 @@ namespace Sim
 		void UpdateRigidParticles();
 		void IntegrateRigidBodies(float timeStep);
 
-		void ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs();
-		void BuildDistributedSolverChunkIdxs();
+		void ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(bool computeFirstHaloLayerPressAcc);
+		void BuildDistributedSolverChunkIdxs(bool computeFirstHaloLayerPressAcc);
 
 		// packs the send slots of up to three fields, interleaved per particle, and starts their halo exchange
 		void BeginFluidFieldSync(
