@@ -185,7 +185,7 @@ namespace GPU
 		return chunkIdxs[listIdx] * N_SELL_WIDTH + thread % N_SELL_WIDTH;
 	}
 
-	__global__ __launch_bounds__(N_DEFAULT_BLOCK_SIZE, 4)
+	__global__
 	void K_Density(
 		const float* __restrict__ xPosF,
 		const float* __restrict__ yPosF,
@@ -302,7 +302,7 @@ namespace GPU
 		densityF[i] = tmp_density * c_weightScale;
 	}
 
-	__global__ __launch_bounds__(N_DEFAULT_BLOCK_SIZE, 4)
+	__global__
 	void K_NonPressureAcceleration(
 		const float* __restrict__ xPosF,
 		const float* __restrict__ yPosF,
@@ -485,7 +485,7 @@ namespace GPU
 		zVelPredF[i] = fmaf(c_timeStep, zAccNonPressF, zVelF[i]);
 	}
 
-	__global__ __launch_bounds__(N_DEFAULT_BLOCK_SIZE, 3)
+	__global__
 	void K_SourceTermAndDiagonalElementAndPressureJacobiInit(
 		const float* __restrict__ xPosF,
 		const float* __restrict__ yPosF,
@@ -696,7 +696,7 @@ namespace GPU
 		diagElemF[i] = fin_diagElemF;
 	}
 
-	__global__ __launch_bounds__(N_DEFAULT_BLOCK_SIZE, 4)
+	__global__
 	void K_PressureAcceleration(
 		const float* __restrict__ xPosF,
 		const float* __restrict__ yPosF,
@@ -848,7 +848,7 @@ namespace GPU
 		zAccPressF[i] = tmp_zAccPressF;
 	}
 
-	__global__ __launch_bounds__(N_DEFAULT_BLOCK_SIZE, 3)
+	__global__
 	void K_PressureRelaxedJacobiSolver(
 		const float* __restrict__ xPosF,
 		const float* __restrict__ yPosF,
