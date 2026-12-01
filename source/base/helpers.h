@@ -133,6 +133,14 @@ namespace Base
         const std::string& fileName,
         nlohmann::json& out);
 
+    // applies '--scene' overrides '<scenarioName>.<key>...=<value>' to the scenario object,
+    // each path has to exist and keep its value type (false with the reason in error otherwise)
+    bool ApplySceneOverrides(
+        nlohmann::json& scenario,
+        const std::string& scenarioName,
+        const std::vector<std::string>& overrides,
+        std::string& error);
+
     // --- [ misc ] -------------------------------------------------------------------------------
 
     inline bool Float_AlmostEqual(const float a, const float b,

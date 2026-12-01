@@ -306,6 +306,7 @@ DistSimulationMgr::DistSimulationMgr(MpiContext& mpiContext,
 bool DistSimulationMgr::Init(
 	std::string& profile,
 	const std::vector<std::string>& simOverrides,
+	const std::vector<std::string>& sceneOverrides,
 	const bool logParamStatus,
 	const std::string& restartCheckpoint)
 {
@@ -318,6 +319,7 @@ bool DistSimulationMgr::Init(
 	}
 
 	configProfile_ = profile;
+	sceneOverrides_ = sceneOverrides;
 	paramsFile_ = Base::ParamsPathForProfile(configProfile_);
 	scenariosFile_ = Base::ScenariosPathForProfile(configProfile_);
 
@@ -355,6 +357,10 @@ bool DistSimulationMgr::Init(
 	}
 	else // restart from a simulation state checkpoint
 	{
+		if (!sceneOverrides_.empty())
+		{
+			SPDLOG_WARN_MPI("The '--scene' overrides do not change the simulation state restored from the checkpoint.", mpiContext_);
+		}
 		if (!LoadCheckpoint(restartCheckpoint)) { return false; }
 	}
 	SPDLOG_INFO_MPI("Init backend data structures...", mpiContext_);
@@ -396,7 +402,7 @@ void DistSimulationMgr::SelectSimScenario(
 	const std::string& profile)
 {
 	// create new scenario
-	simScenario_ = Scene::MakeSimScenario(scenarioMgr_, type, profile);
+	simScenario_ = Scene::MakeSimScenario(scenarioMgr_, type, profile, sceneOverrides_);
 	if (!simScenario_)
 	{
 		SPDLOG_ERROR("[rank {}/{}] Failed to create sim scenario ({}).",
@@ -1717,7 +1723,7 @@ void DistSimulationMgr::BeginRunLogging(const Sim::SimParams& params)
 	}
 
 	loggingMgr_.BeginRun(configProfile_, paramsFile_, scenariosFile_, params,
-		simParamsMgr_.CliOverrides(), mpiContext_.IsRoot(), runIdx);
+		simParamsMgr_.CliOverrides(), sceneOverrides_, mpiContext_.IsRoot(), runIdx);
 	traceRecorder_.BeginRun(loggingMgr_.GetRunDir(), mpiContext_.Rank());
 }
 

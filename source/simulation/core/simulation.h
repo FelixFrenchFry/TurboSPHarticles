@@ -65,7 +65,7 @@ namespace Sim
 		void JoinThreads();
 
 		// helpers
-		void SetConfigProfile(std::string profile);
+		void SetConfigProfile(std::string profile, std::vector<std::string> sceneOverrides);
 
 		void WriteExportSnapshot(const SimParams& params);
 		void FinalizeRunState(const SimParams& params, bool checkpointDue = false);
@@ -112,6 +112,7 @@ namespace Sim
 		std::string configProfile_ = "default";
 		std::string paramsFile_ = "params_def.json";
 		std::string scenariosFile_ = "scenarios_def.json";
+		std::vector<std::string> sceneOverrides_{};
 
 		// parameter manager and snapshot to be managed and passed to sub-systems
 		Sim::SimParamsMgr& simParamsMgr_;

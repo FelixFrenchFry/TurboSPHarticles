@@ -16,7 +16,7 @@
 #include "source/simulation/scene/rigid_mesh_helpers.h"
 #include "source/simulation/scene/scenario_sim.h"
 #include "source/simulation/scene/scenario_json.h"
-#include "source/simulation/scene/mesh_scenario_loader.h"
+#include "source/simulation/scene/scenario_loader.h"
 
 
 
@@ -97,9 +97,9 @@ namespace Scene
 	}
 
 	inline BoundaryRigidMeshesConfig LoadBoundaryRigidMeshesConfigFromProfile(
-		const std::string& profile, ScenarioMgr& scenarioMgr)
+		const std::string& profile, const std::vector<std::string>& sceneOverrides, ScenarioMgr& scenarioMgr)
 	{
-		return LoadMeshScenarioConfigFromProfile<BoundaryRigidMeshesConfig>(profile, "BoundaryRigidMeshes",
+		return LoadScenarioConfigFromProfile<BoundaryRigidMeshesConfig>(profile, sceneOverrides, "BoundaryRigidMeshes",
 			[&](const nlohmann::json& j)
 			{
 				BoundaryRigidMeshesConfig cfg = LoadBoundaryRigidMeshesConfigFromJson(j, scenarioMgr);

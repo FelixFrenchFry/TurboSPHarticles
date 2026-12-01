@@ -62,56 +62,57 @@ namespace Scene
 {
 	std::unique_ptr<ISimScenario> MakeSimScenario(ScenarioMgr& scenarioMgr, 
 												  Base::ScenarioType type,
-												  const std::string& profile)
+												  const std::string& profile,
+												  const std::vector<std::string>& sceneOverrides)
 	{
 		switch (type)
 		{
 		case Base::ScenarioType::BreakingDam:
 		{
 			BreakingDamConfig cfg;
-			cfg = LoadBreakingDamConfigFromProfile(profile, scenarioMgr);
+			cfg = LoadBreakingDamConfigFromProfile(profile, sceneOverrides, scenarioMgr);
 
 			return std::make_unique<BreakingDamScene>(scenarioMgr, cfg);
 		}
 		case Base::ScenarioType::ConvergingDam:
 		{
 			ConvergingDamConfig cfg;
-			cfg = LoadConvergingDamConfigFromProfile(profile, scenarioMgr);
+			cfg = LoadConvergingDamConfigFromProfile(profile, sceneOverrides, scenarioMgr);
 
 			return std::make_unique<ConvergingDamScene>(scenarioMgr, cfg);
 		}
 		case Base::ScenarioType::BigDroplet:
 		{
 			BigDropletConfig cfg;
-			cfg = LoadBigDropletConfigFromProfile(profile, scenarioMgr);
+			cfg = LoadBigDropletConfigFromProfile(profile, sceneOverrides, scenarioMgr);
 
 			return std::make_unique<BigDropletScene>(scenarioMgr, cfg);
 		}
 		case Base::ScenarioType::RigidCube:
 		{
 			RigidCubeConfig cfg;
-			cfg = LoadRigidCubeConfigFromProfile(profile, scenarioMgr);
+			cfg = LoadRigidCubeConfigFromProfile(profile, sceneOverrides, scenarioMgr);
 
 			return std::make_unique<RigidCubeScene>(scenarioMgr, cfg);
 		}
 		case Base::ScenarioType::BoundaryMeshes:
 		{
 			BoundaryMeshesConfig cfg;
-			cfg = LoadBoundaryMeshesConfigFromProfile(profile, scenarioMgr);
+			cfg = LoadBoundaryMeshesConfigFromProfile(profile, sceneOverrides, scenarioMgr);
 
 			return std::make_unique<BoundaryMeshesScene>(scenarioMgr, cfg);
 		}
 		case Base::ScenarioType::RigidMeshes:
 		{
 			RigidMeshesConfig cfg;
-			cfg = LoadRigidMeshesConfigFromProfile(profile, scenarioMgr);
+			cfg = LoadRigidMeshesConfigFromProfile(profile, sceneOverrides, scenarioMgr);
 
 			return std::make_unique<RigidMeshesScene>(scenarioMgr, cfg);
 		}
 		case Base::ScenarioType::BoundaryRigidMeshes:
 		{
 			BoundaryRigidMeshesConfig cfg;
-			cfg = LoadBoundaryRigidMeshesConfigFromProfile(profile, scenarioMgr);
+			cfg = LoadBoundaryRigidMeshesConfigFromProfile(profile, sceneOverrides, scenarioMgr);
 
 			return std::make_unique<BoundaryRigidMeshesScene>(scenarioMgr, cfg);
 		}

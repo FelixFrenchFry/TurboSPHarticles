@@ -1,4 +1,4 @@
-// mesh_scenario_loader.h
+// scenario_loader.h
 #pragma once
 
 // external
@@ -7,6 +7,7 @@
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 // internal
 #include "source/base/helpers.h"
@@ -15,10 +16,12 @@
 
 namespace Scene
 {
-	// loads a mesh scenario from the chosen profile, with the default profile as fallback
+	// loads a scenario from the chosen profile, with the default profile as fallback,
+	// and applies the '--scene' overrides before parsing it
 	template <typename Config, typename LoadConfig>
-	inline Config LoadMeshScenarioConfigFromProfile(
-		const std::string& profile, const std::string& scenarioName, LoadConfig loadConfig)
+	inline Config LoadScenarioConfigFromProfile(
+		const std::string& profile, const std::vector<std::string>& sceneOverrides,
+		const std::string& scenarioName, LoadConfig loadConfig)
 	{
 		auto TryLoadFromScenarioFile = [&](const std::string& scenariosFile)
 			-> std::optional<Config>
@@ -41,7 +44,14 @@ namespace Scene
 					return std::nullopt;
 				}
 
-				return loadConfig(scenarios[scenarioName]);
+				nlohmann::json scenario = scenarios[scenarioName];
+				std::string error{};
+				if (!Base::ApplySceneOverrides(scenario, scenarioName, sceneOverrides, error))
+				{
+					throw std::runtime_error(error);
+				}
+
+				return loadConfig(scenario);
 			};
 
 		// try chosen profile

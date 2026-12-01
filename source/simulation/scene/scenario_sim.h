@@ -3,6 +3,8 @@
 
 // external
 #include <memory>
+#include <string>
+#include <vector>
 
 // internal
 #include "source/base/enum_hub.h"
@@ -31,7 +33,8 @@ namespace Scene
 	// scenario factory
 	std::unique_ptr<ISimScenario> MakeSimScenario(ScenarioMgr& scenarioMgr,
 												  Base::ScenarioType type,
-												  const std::string& profile);
+												  const std::string& profile,
+												  const std::vector<std::string>& sceneOverrides);
 
 	// reduces the boundary boxes of a scenario to the axis-aligned domain the simulation is meant
 	// to stay inside, padded by the boundary particle layers placed outside of the boxes

@@ -5,19 +5,17 @@
 #include <algorithm>
 #include <glm/vec3.hpp>
 #include <nlohmann/json.hpp>
-#include <optional>
-#include <spdlog/spdlog.h>
-#include <stdexcept>
 #include <string>
+#include <vector>
 #include <tbb/parallel_for.h>
 
 // internal
-#include "source/base/helpers.h"
 #include "source/simulation/core/parameters_sim.h"
 #include "source/simulation/sync/state_sim.h"
 #include "source/simulation/scene/builder.h"
 #include "source/simulation/scene/scenario_sim.h"
 #include "source/simulation/scene/scenario_json.h"
+#include "source/simulation/scene/scenario_loader.h"
 
 
 
@@ -172,52 +170,10 @@ namespace Scene
 	}
 
 	inline BigDropletConfig LoadBigDropletConfigFromProfile(
-		const std::string& profile, ScenarioMgr& scenarioMgr)
+		const std::string& profile, const std::vector<std::string>& sceneOverrides, ScenarioMgr& scenarioMgr)
 	{
-		auto TryLoadFromScenarioFile = [&](const std::string& scenariosFile) -> std::optional<BigDropletConfig>
-			{
-				nlohmann::json root;
-				if (!Base::LoadJsonObjectFromFile(scenariosFile, root))
-				{
-					return std::nullopt;
-				}
-
-				// expect root["scenarios"] object
-				if (!root.contains("scenarios") || !root["scenarios"].is_object())
-				{
-					return std::nullopt;
-				}
-
-				const auto& scenarios = root["scenarios"];
-
-				// expect scenarios["BigDroplet"] object
-				if (!scenarios.contains("BigDroplet"))
-				{
-					return std::nullopt;
-				}
-
-				return LoadBigDropletConfigFromJson(scenarios["BigDroplet"], scenarioMgr);
-			};
-
-		// try chosen profile
-		{
-			const std::string file = Base::ScenariosPathForProfile(profile);
-			if (auto cfg = TryLoadFromScenarioFile(file)) { return *cfg; }
-
-			SPDLOG_WARN("Could not load BigDroplet from '/{}'.", file);
-		}
-
-		// fallback to default profile if profile was not 'default' already
-		if (profile != "default")
-		{
-			const std::string file = Base::ScenariosPathForProfile("default");
-			if (auto cfg = TryLoadFromScenarioFile(file)) { return *cfg; }
-
-			SPDLOG_WARN("Could not load BigDroplet from '/{}'.", file);
-		}
-
-		throw std::runtime_error(
-			"BigDroplet is not defined in profile '" + profile + "' or the default profile.");
+		return LoadScenarioConfigFromProfile<BigDropletConfig>(profile, sceneOverrides, "BigDroplet",
+			[&](const nlohmann::json& j) { return LoadBigDropletConfigFromJson(j, scenarioMgr); });
 	}
 
 } // namespace Scene

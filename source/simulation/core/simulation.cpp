@@ -54,6 +54,10 @@ void SimulationMgr::Init(const std::string& restartCheckpoint)
 	}
 	else // restart from a simulation state checkpoint
 	{
+		if (!sceneOverrides_.empty())
+		{
+			SPDLOG_WARN("The '--scene' overrides do not change the simulation state restored from the checkpoint.");
+		}
 		LoadCheckpoint(restartCheckpoint);
 		simParamsMgr_.Set_SimRunning(false);
 		simParamsMgr_.Set_SimRunNextStep(false);
@@ -115,7 +119,7 @@ void SimulationMgr::SelectSimScenario(
 	}
 
 	// create new scenario
-	simScenario_ = Scene::MakeSimScenario(scenarioMgr_, type, profile);
+	simScenario_ = Scene::MakeSimScenario(scenarioMgr_, type, profile, sceneOverrides_);
 	if (!simScenario_)
 	{
 		throw std::runtime_error("Failed to create simulation scenario " +
@@ -195,7 +199,7 @@ void SimulationMgr::ResetAndRebuildSimState()
 	// checkpoint startup does not generate a scene, but a reset uses the current profile
 	if (!simScenario_)
 	{
-		simScenario_ = Scene::MakeSimScenario(scenarioMgr_, simParams_.scenarioType, configProfile_);
+		simScenario_ = Scene::MakeSimScenario(scenarioMgr_, simParams_.scenarioType, configProfile_, sceneOverrides_);
 		if (!simScenario_) { throw std::runtime_error("Failed to create simulation scenario for reset."); }
 	}
 
@@ -522,10 +526,11 @@ void SimulationMgr::JoinThreads()
 	}
 }
 
-// sets the configuration profile and updates derived file paths
-void SimulationMgr::SetConfigProfile(std::string profile)
+// sets the configuration profile with its scene overrides and updates derived file paths
+void SimulationMgr::SetConfigProfile(std::string profile, std::vector<std::string> sceneOverrides)
 {
 	configProfile_ = std::move(profile);
+	sceneOverrides_ = std::move(sceneOverrides);
 	paramsFile_ = Base::ParamsPathForProfile(configProfile_);
 	scenariosFile_ = Base::ScenariosPathForProfile(configProfile_);
 }
@@ -697,7 +702,7 @@ void SimulationMgr::BeginRunLogging(const SimParams& params)
 	exportSnapshotDir_.clear();
 
 	loggingMgr_.BeginRun(configProfile_, paramsFile_, scenariosFile_, params,
-		simParamsMgr_.CliOverrides());
+		simParamsMgr_.CliOverrides(), sceneOverrides_);
 }
 
 void SimulationMgr::EndRunLogging()

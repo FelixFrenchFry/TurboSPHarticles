@@ -69,7 +69,7 @@ int main(int argc, char** argv)
 			mpiContext,
 			simParamsMgr};
 
-		if (!distSimulationMgr.Init(profile, simOverrides, false, parse.options.restartCheckpoint))
+		if (!distSimulationMgr.Init(profile, simOverrides, parse.options.sceneOverrides, false, parse.options.restartCheckpoint))
 		{
 			return EXIT_FAILURE;
 		}

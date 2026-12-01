@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // internal
 #include "source/eval/bench/operations.h"
@@ -58,6 +59,7 @@ namespace Export
 					  const std::string& scenariosFile,
 					  const Sim::SimParams& simParams,
 					  const nlohmann::json& cliOverrides,
+					  const std::vector<std::string>& sceneOverrides,
 					  bool logStatus = true,
 					  uint64_t runIdx = 0);
 
@@ -93,7 +95,8 @@ namespace Export
 						  const std::string& paramsFile,
 						  const std::string& scenariosFile,
 						  const Sim::SimParams& simParams,
-						  const nlohmann::json& cliOverrides) const;
+						  const nlohmann::json& cliOverrides,
+						  const std::vector<std::string>& sceneOverrides) const;
 		void WriteBenchmarkMetricsHeader();
 		void WriteMemoryMetricsHeader();
 		void Disable();

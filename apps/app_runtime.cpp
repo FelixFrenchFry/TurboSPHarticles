@@ -98,10 +98,11 @@ namespace
 		if (p == "default") { return true; }
 		if (p.empty()) { return false; }
 
-		// letters and digits only, which also keeps the name a single path segment
+		// letters and digits in segments separated by single '/', which keeps the path under /configs
+		if (p.front() == '/' || p.back() == '/' || p.find("//") != std::string::npos) { return false; }
 		return std::all_of(p.begin(), p.end(), [](const char c)
 		{
-			return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+			return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/';
 		});
 	}
 
@@ -133,11 +134,14 @@ App::ParseResult App::ParseMainOptions(
 	MainOptions options{};
 
 	application.add_option("-p,--profile", options.profile,
-		"Name of configuration profile under /configs with 'A-Z', 'a-z' and '0-9', "
-		"matching an existing profile directory (e.g. 'A123' or 'test') or 'default'");
+		"Name of configuration profile under /configs with 'A-Z', 'a-z', '0-9' and '/' between subdirectories, "
+		"matching an existing profile directory (e.g. 'A123', 'test' or 'horeka2/WSL001') or 'default'");
 	application.add_option("--sim", options.simOverrides,
 		"Override a simulation parameter using key=value (e.g. maxSteps=20000), "
 		"repeat --sim for multiple overrides, overruling the config file");
+	application.add_option("--scene", options.sceneOverrides,
+		"Override an existing value of the active scenario using <scenario>.<key>=value "
+		"(e.g. BreakingDam.fluid.wLen=40), repeat --scene for multiple overrides, overruling the config file");
 	application.add_option("--restart", options.restartCheckpoint,
 		"Path to a checkpoint manifest.json containing the simulation state to restart from, "
 		"requiring the simulation settings from --profile and --sim to be compatible");
@@ -162,7 +166,7 @@ App::ParseResult App::ParseMainOptions(
 		if (logErrors)
 		{
 			SPDLOG_ERROR("Invalid --profile arg '{}'. Use letters 'A-Z', 'a-z' and digits "
-				"'0-9' matching a profile directory, or leave empty for 'default'.",
+				"'0-9' with '/' between subdirectories matching a profile directory, or leave empty for 'default'.",
 				options.profile);
 		}
 

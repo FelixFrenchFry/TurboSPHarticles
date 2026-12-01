@@ -65,7 +65,7 @@ int main(int argc, char** argv)
 			memoryTracker,
 			statisticsTracker,
 			serializationMgr };
-		simulationMgr.SetConfigProfile(profile);
+		simulationMgr.SetConfigProfile(profile, parse.options.sceneOverrides);
 
 		// bench mailbox
 		Sync::BenchSnapMailbox benchMailbox{};

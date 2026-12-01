@@ -75,6 +75,7 @@ namespace Export
 		const std::string& scenariosFile,
 		const Sim::SimParams& simParams,
 		const nlohmann::json& cliOverrides,
+		const std::vector<std::string>& sceneOverrides,
 		const bool logStatus,
 		uint64_t runIdx)
 	{
@@ -92,7 +93,7 @@ namespace Export
 			return false;
 		}
 
-		if (!WriteRunMeta(configProfile, paramsFile, scenariosFile, simParams, cliOverrides))
+		if (!WriteRunMeta(configProfile, paramsFile, scenariosFile, simParams, cliOverrides, sceneOverrides))
 		{
 			SPDLOG_ERROR("Failed to write run metadata for '{}'.",
 				runDir_.string());
@@ -373,7 +374,8 @@ namespace Export
 		const std::string& paramsFile,
 		const std::string& scenariosFile,
 		const Sim::SimParams& simParams,
-		const nlohmann::json& cliOverrides) const
+		const nlohmann::json& cliOverrides,
+		const std::vector<std::string>& sceneOverrides) const
 	{
 		nlohmann::json paramsJson = nullptr;
 		nlohmann::json scenariosJson = nullptr;
@@ -384,6 +386,24 @@ namespace Export
 			paramsFile, paramsJson, resolvedParamsFile);
 		const bool hasScenariosJson = TryLoadConfigJson(
 			scenariosFile, scenariosJson, resolvedScenariosFile);
+
+		// record the active scenario as the simulation built it
+		const std::string scenarioName = Base::ToCString(simParams.scenarioType);
+		if (!sceneOverrides.empty() && hasScenariosJson &&
+			scenariosJson.contains("scenarios") && scenariosJson["scenarios"].contains(scenarioName))
+		{
+			nlohmann::json& scenario = scenariosJson["scenarios"][scenarioName];
+			nlohmann::json patchedScenario = scenario;
+			std::string error{};
+			if (Base::ApplySceneOverrides(patchedScenario, scenarioName, sceneOverrides, error))
+			{
+				scenario = std::move(patchedScenario);
+			}
+			else
+			{
+				SPDLOG_WARN("Run metadata keeps the unpatched scenario. {}", error);
+			}
+		}
 
 		nlohmann::json meta{};
 		meta["configProfile"] = configProfile;
@@ -433,6 +453,7 @@ namespace Export
 
 		meta["simParams"] = Sim::ToJson(simParams);
 		meta["cliOverrides"] = cliOverrides;
+		meta["sceneOverrides"] = sceneOverrides;
 
 		const std::filesystem::path metaPath = runDir_ / "run_meta.json";
 		std::ofstream out(metaPath, std::ios::out | std::ios::trunc);

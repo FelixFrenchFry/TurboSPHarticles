@@ -43,7 +43,7 @@ namespace Dist
 
 		// initialize sub-systems
 		bool Init(std::string& profile, const std::vector<std::string>& simOverrides,
-			bool logParamStatus = true, const std::string& restartCheckpoint = {});
+			const std::vector<std::string>& sceneOverrides, bool logParamStatus = true, const std::string& restartCheckpoint = {});
 
 		// destroy sub-systems and free up resources
 		void Shutdown();
@@ -198,6 +198,7 @@ namespace Dist
 		std::string configProfile_ = "default";
 		std::string paramsFile_ = "params_def.json";
 		std::string scenariosFile_ = "scenarios_def.json";
+		std::vector<std::string> sceneOverrides_{};
 
 		// scenario management
 		Scene::ScenarioMgr scenarioMgr_;
