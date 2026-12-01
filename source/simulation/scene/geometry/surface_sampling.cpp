@@ -3,11 +3,13 @@
 // external
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <tbb/blocked_range.h>
 #include <tbb/enumerable_thread_specific.h>
@@ -67,6 +69,9 @@ namespace
 		}
 	};
 
+	// marks a cell without an entry in the sample cell table
+	constexpr uint32_t InvalidCellEntryIdx = std::numeric_limits<uint32_t>::max();
+
 	// stores cell values in contiguous entries with an index-only hash table
 	template<typename Value>
 	class SampleCellTable
@@ -85,11 +90,11 @@ namespace
 			if (N_slots <= slots_.size()) { return; }
 
 			// rehash entry indices without copying cell values
-			std::vector<uint32_t> slots(static_cast<size_t>(N_slots), InvalidEntryIdx);
+			std::vector<uint32_t> slots(static_cast<size_t>(N_slots), InvalidCellEntryIdx);
 			for (uint32_t entryIdx = 0; entryIdx < entries_.size(); entryIdx++)
 			{
 				size_t slotIdx = CellCoordHash{}(entries_[entryIdx].cell) % slots.size();
-				while (slots[slotIdx] != InvalidEntryIdx)
+				while (slots[slotIdx] != InvalidCellEntryIdx)
 				{
 					if (++slotIdx == slots.size()) { slotIdx = 0; }
 				}
@@ -102,14 +107,14 @@ namespace
 		{
 			if (slots_.empty()) { return nullptr; }
 			const uint32_t entryIdx = slots_[FindSlot(cell)];
-			return entryIdx == InvalidEntryIdx ? nullptr : &entries_[entryIdx].value;
+			return entryIdx == InvalidCellEntryIdx ? nullptr : &entries_[entryIdx].value;
 		}
 
 		Value& GetOrInsert(const CellCoord& cell)
 		{
 			if (slots_.empty()) { Reserve(1); }
 			size_t slotIdx = FindSlot(cell);
-			if (slots_[slotIdx] != InvalidEntryIdx) { return entries_[slots_[slotIdx]].value; }
+			if (slots_[slotIdx] != InvalidCellEntryIdx) { return entries_[slots_[slotIdx]].value; }
 
 			const uint64_t N_entries = entries_.size() + 1ull;
 			if (N_entries > std::numeric_limits<uint32_t>::max())
@@ -134,9 +139,46 @@ namespace
 			return entries_.back().value;
 		}
 
-	private:
+		uint32_t Size() const { return static_cast<uint32_t>(entries_.size()); }
 
-		static constexpr uint32_t InvalidEntryIdx = std::numeric_limits<uint32_t>::max();
+		// entry index of a cell, InvalidCellEntryIdx for a cell without an entry
+		uint32_t FindEntryIdx(const CellCoord& cell) const
+		{
+			return slots_.empty() ? InvalidCellEntryIdx : slots_[FindSlot(cell)];
+		}
+
+		Value& EntryValue(const uint32_t entryIdx) { return entries_[entryIdx].value; }
+
+		// appends unlinked entries up to N cells, each linked by one LinkEntry call
+		void ResizeEntries(const uint32_t N)
+		{
+			// grow before insertion to keep the hash load near two thirds
+			if (N > entries_.capacity() ||
+				N > slots_.size() - slots_.size() / 3)
+			{
+				const uint32_t N_reserve = static_cast<uint32_t>(std::min<uint64_t>(
+					std::numeric_limits<uint32_t>::max(),
+					std::max<uint64_t>(16ull, static_cast<uint64_t>(N) + N / 2ull)));
+				Reserve(N_reserve);
+			}
+			entries_.resize(N);
+		}
+
+		// writes the entry of a new cell and claims its slot, concurrent calls take different cells
+		void LinkEntry(const uint32_t entryIdx, const CellCoord& cell, const Value& value)
+		{
+			entries_[entryIdx] = Entry{ .cell = cell, .value = value };
+
+			size_t slotIdx = CellCoordHash{}(cell) % slots_.size();
+			for (;;)
+			{
+				uint32_t expected = InvalidCellEntryIdx;
+				if (std::atomic_ref<uint32_t>(slots_[slotIdx]).compare_exchange_strong(expected, entryIdx)) { return; }
+				if (++slotIdx == slots_.size()) { slotIdx = 0; }
+			}
+		}
+
+	private:
 
 		struct Entry
 		{
@@ -147,7 +189,7 @@ namespace
 		size_t FindSlot(const CellCoord& cell) const
 		{
 			size_t slotIdx = CellCoordHash{}(cell) % slots_.size();
-			while (slots_[slotIdx] != InvalidEntryIdx && entries_[slots_[slotIdx]].cell != cell)
+			while (slots_[slotIdx] != InvalidCellEntryIdx && entries_[slots_[slotIdx]].cell != cell)
 			{
 				if (++slotIdx == slots_.size()) { slotIdx = 0; }
 			}
@@ -212,6 +254,9 @@ namespace
 	// divisor of the estimated sample count giving the selection batch size
 	constexpr uint32_t SelectionBatchDivisor = 16;
 
+	// smallest range of accepted candidates inserted as one parallel task
+	constexpr uint32_t N_insertGrain = 256;
+
 	float SurfaceDistance(
 		const glm::vec3& sampleA,
 		const glm::vec3& sampleB)
@@ -265,6 +310,46 @@ namespace
 			bucket.lastSampleIdx = sampleIdx;
 		}
 
+		uint32_t CellCount() const { return cellBuckets_.Size(); }
+
+		// cell of a position in the sample grid
+		CellCoord CellOf(const glm::vec3& pos) const { return MakeCellCoord(pos, cellSizeInv_); }
+
+		// entry index of the cell's bucket, InvalidCellEntryIdx for a cell without samples
+		uint32_t FindCellEntry(const CellCoord& cell) const
+		{
+			return cellBuckets_.FindEntryIdx(cell);
+		}
+
+		// grows the cell table and sample links ahead of InsertConcurrent calls
+		void ResizeForInsert(const uint32_t N_samples, const uint32_t N_cells)
+		{
+			cellBuckets_.ResizeEntries(N_cells);
+			nextSampleIdx_.resize(N_samples, InvalidSampleIdx);
+		}
+
+		// appends a sample to its cell, concurrent calls take samples of different cells
+		void InsertConcurrent(
+			const uint32_t sampleIdx,
+			const CellCoord& cell,
+			const uint32_t cellEntryIdx,
+			const bool isNewCell)
+		{
+			if (isNewCell)
+			{
+				cellBuckets_.LinkEntry(cellEntryIdx, cell, CellBucket
+					{
+						.firstSampleIdx = sampleIdx,
+						.lastSampleIdx = sampleIdx,
+					});
+				return;
+			}
+
+			CellBucket& bucket = cellBuckets_.EntryValue(cellEntryIdx);
+			nextSampleIdx_[bucket.lastSampleIdx] = sampleIdx;
+			bucket.lastSampleIdx = sampleIdx;
+		}
+
 		template<typename Func>
 		bool AnyNearby(const glm::vec3& pos, const float queryRadius, Func&& func) const
 		{
@@ -279,7 +364,9 @@ namespace
 				1,
 				static_cast<int64_t>(cellQueryReachD));
 
-			const auto makeRange = [&](const float value, int64_t& begin, int64_t& end) -> bool
+			constexpr int64_t cellMin = std::numeric_limits<int32_t>::min();
+			constexpr int64_t cellMax = std::numeric_limits<int32_t>::max();
+			const auto makeBaseCell = [&](const float value, int64_t& baseCell) -> bool
 				{
 					const long double scaled = std::floor(
 						static_cast<long double>(value) * static_cast<long double>(cellSizeInv_));
@@ -287,49 +374,58 @@ namespace
 					{
 						throw std::runtime_error("Surface sample grid query coordinate must be finite.");
 					}
-					constexpr int64_t cellMin = std::numeric_limits<int32_t>::min();
-					constexpr int64_t cellMax = std::numeric_limits<int32_t>::max();
 					if (scaled < cellMin - cellQueryReach || scaled > cellMax + cellQueryReach)
 					{
 						return false;
 					}
-					const int64_t baseCell = static_cast<int64_t>(scaled);
-					begin = std::max(cellMin, baseCell - cellQueryReach);
-					end = std::min(cellMax, baseCell + cellQueryReach);
+					baseCell = static_cast<int64_t>(scaled);
 					return true;
 				};
-			int64_t cxBegin = 0;
-			int64_t cxEnd = 0;
-			int64_t cyBegin = 0;
-			int64_t cyEnd = 0;
-			int64_t czBegin = 0;
-			int64_t czEnd = 0;
-			if (!makeRange(pos.x, cxBegin, cxEnd) || !makeRange(pos.y, cyBegin, cyEnd) ||
-				!makeRange(pos.z, czBegin, czEnd))
+			int64_t cxBase = 0;
+			int64_t cyBase = 0;
+			int64_t czBase = 0;
+			if (!makeBaseCell(pos.x, cxBase) || !makeBaseCell(pos.y, cyBase) ||
+				!makeBaseCell(pos.z, czBase))
 			{
 				return false;
 			}
 
-			for (int64_t cz = czBegin; cz <= czEnd; cz++)
+			// visit the query cell first, then shells of growing cell distance around it
+			for (int64_t shell = 0; shell <= cellQueryReach; shell++)
 			{
-				for (int64_t cy = cyBegin; cy <= cyEnd; cy++)
+				for (int64_t dz = -shell; dz <= shell; dz++)
 				{
-					for (int64_t cx = cxBegin; cx <= cxEnd; cx++)
-					{
-						const CellCoord cell
-						{
-							.x = static_cast<int32_t>(cx),
-							.y = static_cast<int32_t>(cy),
-							.z = static_cast<int32_t>(cz),
-						};
-						const CellBucket* bucket = cellBuckets_.Find(cell);
-						if (!bucket) { continue; }
+					const int64_t cz = czBase + dz;
+					if (cz < cellMin || cz > cellMax) { continue; }
 
-						for (uint32_t sampleIdx = bucket->firstSampleIdx;
-							sampleIdx != InvalidSampleIdx;
-							sampleIdx = nextSampleIdx_[sampleIdx])
+					for (int64_t dy = -shell; dy <= shell; dy++)
+					{
+						const int64_t cy = cyBase + dy;
+						if (cy < cellMin || cy > cellMax) { continue; }
+
+						// rows inside the shell hold only its two end cells
+						const bool isShellRow = dz == -shell || dz == shell || dy == -shell || dy == shell;
+						const int64_t dxStep = isShellRow ? 1 : 2 * shell;
+						for (int64_t dx = -shell; dx <= shell; dx += dxStep)
 						{
-							if (func(sampleIdx)) { return true; }
+							const int64_t cx = cxBase + dx;
+							if (cx < cellMin || cx > cellMax) { continue; }
+
+							const CellCoord cell
+							{
+								.x = static_cast<int32_t>(cx),
+								.y = static_cast<int32_t>(cy),
+								.z = static_cast<int32_t>(cz),
+							};
+							const CellBucket* bucket = cellBuckets_.Find(cell);
+							if (!bucket) { continue; }
+
+							for (uint32_t sampleIdx = bucket->firstSampleIdx;
+								sampleIdx != InvalidSampleIdx;
+								sampleIdx = nextSampleIdx_[sampleIdx])
+							{
+								if (func(sampleIdx)) { return true; }
+							}
 						}
 					}
 				}
@@ -444,6 +540,7 @@ namespace Scene
 		double surfaceArea = 0.0;
 		std::vector<TriangleData> triangles;
 		std::vector<glm::vec3> acceptedSamples;
+		std::optional<SampleSpatialHash> spatialHash; // shared by selection and coverage repair
 		SurfaceSamplingStats stats;
 	};
 
@@ -602,9 +699,8 @@ namespace Scene
 
 		// reserve persistent selection state from estimated sample count
 		acceptedSamples.reserve(N_estimatedSamples);
-		SampleSpatialHash spatialHash(minDistance_, acceptedSamples);
+		SampleSpatialHash& spatialHash = storage_->spatialHash.emplace(minDistance_, acceptedSamples);
 		spatialHash.Reserve(N_estimatedSamples);
-		const float cellSizeInv = 1.0f / minDistance_;
 
 		// generate and select candidate batches in stable global order
 		const uint32_t N_candidateBatch = SurfaceSamplingBatchSize(N_candidates, std::min(
@@ -615,6 +711,9 @@ namespace Scene
 		std::vector<uint32_t> cellCandidateIdxs(N_candidateBatch);
 		std::vector<uint32_t> cellCandidateBegins(N_candidateBatch + 1);
 		std::vector<uint8_t> isCandidateAccepted(N_candidateBatch, 0u);
+		std::vector<uint32_t> cellEntryIdxs(N_candidateBatch);
+		std::vector<uint32_t> acceptedCellIdxs;
+		acceptedCellIdxs.reserve(N_candidateBatch);
 
 		for (uint64_t candidateBegin = 0; candidateBegin < N_candidates;)
 		{
@@ -660,7 +759,7 @@ namespace Scene
 						candidates[batchIdx] = MakeSurfacePoint(
 							triangles[triangleIdx],
 							barycentric);
-						candidateCells[batchIdx] = MakeCellCoord(candidates[batchIdx], cellSizeInv);
+						candidateCells[batchIdx] = spatialHash.CellOf(candidates[batchIdx]);
 						cellCandidateIdxs[batchIdx] = batchIdx;
 					}
 				},
@@ -768,7 +867,8 @@ namespace Scene
 									continue;
 								}
 
-								const glm::vec3& candidate = candidates[cellCandidateIdxs[sortedIdx]];
+								const uint32_t batchIdx = cellCandidateIdxs[sortedIdx];
+								const glm::vec3& candidate = candidates[batchIdx];
 								const bool hasDistanceConflict = spatialHash.AnyNearby(
 									candidate,
 									minDistance_,
@@ -779,25 +879,57 @@ namespace Scene
 											acceptedSamples[sampleIdx]) < minDistance_;
 									});
 								isCandidateAccepted[cellIdx] = static_cast<uint8_t>(!hasDistanceConflict);
+								if (!hasDistanceConflict)
+								{
+									cellEntryIdxs[cellIdx] = spatialHash.FindCellEntry(candidateCells[batchIdx]);
+								}
 							}
 						},
 						tbb::auto_partitioner{}
 					);
 
-					// insert accepted candidates in stable cell order
+					// collect accepted candidates and assign entries to new cells in stable cell order
+					acceptedCellIdxs.clear();
+					const uint32_t N_cellsBegin = spatialHash.CellCount();
+					uint32_t N_cells = N_cellsBegin;
 					for (uint32_t cellIdx = cellBegin; cellIdx < cellEnd; cellIdx++)
 					{
 						if (isCandidateAccepted[cellIdx] == 0u) { continue; }
-						if (acceptedSamples.size() >= Sim::MaxLocalParticleCount)
-						{
-							throw std::runtime_error("Surface sample count exceeds the local particle limit.");
-						}
-
-						const uint32_t sortedIdx = cellCandidateBegins[cellIdx] + candidateRound;
-						const uint32_t sampleIdx = static_cast<uint32_t>(acceptedSamples.size());
-						acceptedSamples.push_back(candidates[cellCandidateIdxs[sortedIdx]]);
-						spatialHash.Insert(sampleIdx);
+						if (cellEntryIdxs[cellIdx] == InvalidCellEntryIdx) { cellEntryIdxs[cellIdx] = N_cells++; }
+						acceptedCellIdxs.push_back(cellIdx);
 					}
+
+					const uint32_t sampleBegin = static_cast<uint32_t>(acceptedSamples.size());
+					const uint32_t N_accepted = static_cast<uint32_t>(acceptedCellIdxs.size());
+					if (N_accepted > Sim::MaxLocalParticleCount - sampleBegin)
+					{
+						throw std::runtime_error("Surface sample count exceeds the local particle limit.");
+					}
+					acceptedSamples.resize(sampleBegin + N_accepted);
+					spatialHash.ResizeForInsert(sampleBegin + N_accepted, N_cells);
+
+					// insert accepted candidates in parallel, each into a different cell
+					tbb::parallel_for(
+						tbb::blocked_range<uint32_t>(0, N_accepted, N_insertGrain),
+						[&](const tbb::blocked_range<uint32_t>& r)
+						{
+							for (uint32_t acceptedIdx = r.begin(); acceptedIdx != r.end(); acceptedIdx++)
+							{
+								const uint32_t cellIdx = acceptedCellIdxs[acceptedIdx];
+								const uint32_t batchIdx =
+									cellCandidateIdxs[cellCandidateBegins[cellIdx] + candidateRound];
+								const uint32_t sampleIdx = sampleBegin + acceptedIdx;
+
+								acceptedSamples[sampleIdx] = candidates[batchIdx];
+								spatialHash.InsertConcurrent(
+									sampleIdx,
+									candidateCells[batchIdx],
+									cellEntryIdxs[cellIdx],
+									cellEntryIdxs[cellIdx] >= N_cellsBegin);
+							}
+						},
+						tbb::auto_partitioner{}
+					);
 				}
 			}
 
@@ -852,13 +984,8 @@ namespace Scene
 		uint32_t& N_repairs = storage_->stats.N_coverageRepairs;
 		N_repairs = 0;
 
-		// rebuild the spatial hash using the probe target distance as cell size
-		SampleSpatialHash spatialHash(probeTargetDistance, acceptedSamples);
-		spatialHash.Reserve(static_cast<uint32_t>(acceptedSamples.size()));
-		for (uint32_t sampleIdx = 0; sampleIdx < static_cast<uint32_t>(acceptedSamples.size()); sampleIdx++)
-		{
-			spatialHash.Insert(sampleIdx);
-		}
+		// query and extend the spatial hash built by the Poisson selection
+		SampleSpatialHash& spatialHash = *storage_->spatialHash;
 
 		// locates a probe in stable triangle and barycentric lattice order
 		const auto locateProbe = [&](const uint64_t probeIdx) -> ProbeLatticePoint
@@ -1001,6 +1128,7 @@ namespace Scene
 
 		// detect and repair remaining surface coverage gaps
 		RepairCoverage();
+		storage_->spatialHash.reset();
 		ValidateSamples();
 
 		SurfaceSamplingResult result;
