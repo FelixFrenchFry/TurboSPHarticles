@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -526,7 +527,7 @@ void DistSimulationMgr::SelectDomainDecomp(const Base::DomainDecompMethod method
 	{
 		SPDLOG_ERROR(
 			"[rank {}/{}] Failed to create distributed domain decomp ({}): {} "
-			"AABB_Slabs, AABB_Columns and AABB_Orb are the domain decomps.",
+			"AABB_Slabs, AABB_Columns, AABB_Orb and SFC_Hilbert are the domain decomps.",
 			mpiContext_.Rank(), mpiContext_.Size(),
 			static_cast<int>(method), ex.what());
 		return;
@@ -535,7 +536,7 @@ void DistSimulationMgr::SelectDomainDecomp(const Base::DomainDecompMethod method
 	{
 		SPDLOG_ERROR(
 			"[rank {}/{}] Failed to create distributed domain decomp ({}). "
-			"AABB_Slabs, AABB_Columns and AABB_Orb are the domain decomps.",
+			"AABB_Slabs, AABB_Columns, AABB_Orb and SFC_Hilbert are the domain decomps.",
 			mpiContext_.Rank(), mpiContext_.Size(), static_cast<int>(method));
 		return;
 	}
@@ -1155,7 +1156,16 @@ void DistSimulationMgr::BuildGlobalSimState(Sync::UniversalSimState& globalSimSt
 	const AABB buildRegion = domainDecomp_->HaloExtentAABB(mpiContext_.Rank())
 		.Expanded(simParams_.kernelRadius);
 
-	scenarioMgr_.BeginBuildRegion(buildRegion.min, buildRegion.max);
+	// cell regions narrow the build region to the positions near the cells of this rank
+	std::function<bool(const glm::vec3&)> regionFilter;
+	if (const SfcHilbertCells* const sfcCells = domainDecomp_->SfcHilbertCellLookup())
+	{
+		regionFilter = [filter = SfcRegionFilter(
+			*sfcCells, mpiContext_.Rank(), sfcCells->grid.storedHaloRadius + simParams_.kernelRadius)]
+			(const glm::vec3& position) mutable { return filter.Contains(position); };
+	}
+
+	scenarioMgr_.BeginBuildRegion(buildRegion.min, buildRegion.max, std::move(regionFilter));
 	simScenario_->Build(globalSimState, simParams_);
 	meshIdBeginB_ = scenarioMgr_.GetBoundaryMeshParticleIdBegin();
 	scenarioMgr_.FinalizeGeneratedParticleCounts(globalSimState);

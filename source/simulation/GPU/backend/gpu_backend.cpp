@@ -430,10 +430,12 @@ GPU::DomainDecompLookupDevice DomainDecompLookupDeviceData::Upload(
 	}
 
 	// all arrays are packed back to back for a single copy
-	// (every array holds 4-byte aligned values of a multiple of 4 bytes, so each one stays aligned behind the others)
+	// (the 8-byte SFC keys first, then arrays of 4-byte aligned values of a multiple of 4 bytes,
+	// each one aligned behind the others)
 	static_assert(sizeof(Dist::DomainDecompLookupOrbNode) % sizeof(float) == 0
 		&& alignof(Dist::DomainDecompLookupOrbNode) == alignof(float));
 	std::vector<std::byte> h_packedArrays;
+	const uint64_t sfcFirstKeysBegin = AppendArrayBytes(h_packedArrays, data.sfcFirstKey_ByRank);
 	const uint64_t splitPositionsBegin = AppendArrayBytes(h_packedArrays, data.splitPositions);
 	const uint64_t xSplitPositionsBegin = AppendArrayBytes(h_packedArrays, data.xSplitPositions);
 	const uint64_t zSplitPositionsBegin = AppendArrayBytes(h_packedArrays, data.zSplitPositions);
@@ -461,6 +463,12 @@ GPU::DomainDecompLookupDevice DomainDecompLookupDeviceData::Upload(
 		.xSplitPositions = reinterpret_cast<const float*>(d_packedArrays + xSplitPositionsBegin),
 		.zSplitPositions = reinterpret_cast<const float*>(d_packedArrays + zSplitPositionsBegin),
 		.orbNodes = reinterpret_cast<const Dist::DomainDecompLookupOrbNode*>(d_packedArrays + orbNodesBegin),
+		.sfcOrigin = { data.sfcGrid.origin.x, data.sfcGrid.origin.y, data.sfcGrid.origin.z },
+		.sfcCellLengthInv = data.sfcGrid.cellLengthInv,
+		.N_sfcCells_ByAxis = { data.sfcGrid.N_cells_ByAxis[0], data.sfcGrid.N_cells_ByAxis[1], data.sfcGrid.N_cells_ByAxis[2] },
+		.sfcKeyBits = data.sfcGrid.keyBits,
+		.sfcStoredHaloRadius = data.sfcGrid.storedHaloRadius,
+		.sfcFirstKey_ByRank = reinterpret_cast<const uint64_t*>(d_packedArrays + sfcFirstKeysBegin),
 		.haloExtentBounds_ByRank = reinterpret_cast<const float*>(d_packedArrays + haloExtentBoundsBegin),
 		.neighborRankOffsets_ByRank = reinterpret_cast<const uint32_t*>(d_packedArrays + neighborRankOffsetsBegin),
 		.neighborRanks = reinterpret_cast<const int*>(d_packedArrays + neighborRanksBegin)
@@ -3016,7 +3024,9 @@ bool SimBackend_GPU::BuildFluidSolverSyncLists(
 		{
 			recvSingleBounds.min.x, recvSingleBounds.min.y, recvSingleBounds.min.z,
 			recvSingleBounds.max.x, recvSingleBounds.max.y, recvSingleBounds.max.z
-		}
+		},
+		.rank = input.rank,
+		.singleHaloRadius = input.singleHaloRadius
 	};
 
 	// the per-particle entry counts and ends use the shared particle count scratch

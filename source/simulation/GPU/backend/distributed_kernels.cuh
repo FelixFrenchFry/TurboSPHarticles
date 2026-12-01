@@ -36,6 +36,14 @@ namespace GPU
 		// ORB
 		const Dist::DomainDecompLookupOrbNode* orbNodes = nullptr;
 
+		// SFC: cube cell grid and the first Hilbert key of every rank
+		float sfcOrigin[3] = {};
+		float sfcCellLengthInv = 0.0f;
+		uint32_t N_sfcCells_ByAxis[3] = { 1, 1, 1 };
+		uint32_t sfcKeyBits = 1;
+		float sfcStoredHaloRadius = 0.0f;
+		const uint64_t* sfcFirstKey_ByRank = nullptr;
+
 		// halo destinations
 		const float* haloExtentBounds_ByRank = nullptr;
 		const uint32_t* neighborRankOffsets_ByRank = nullptr;
@@ -128,6 +136,10 @@ namespace GPU
 		const float* sendSingleBounds_ByPeer = nullptr;
 		const float* sendDoubleBounds_ByPeer = nullptr;
 		float recvSingleBounds[6] = {};
+
+		// this rank and the single halo radius, for the cell regions of the SFC decomp
+		int rank = 0;
+		float singleHaloRadius = 0.0f;
 	};
 
 	// solver sync entry buckets are haloExtentIdx * N_peers + peerIdx, so each extent's list is peer-major

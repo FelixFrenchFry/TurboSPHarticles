@@ -122,7 +122,8 @@ namespace Base
 	{
 		AABB_Slabs,   // 0 dynamically sized AABB slabs, split along the selected axis
 		AABB_Columns, // 1 dynamically sized AABB columns, split along the global X and Z axes
-		AABB_Orb      // 2 dynamically sized AABB boxes, split by orthogonal recursive bisection
+		AABB_Orb,     // 2 dynamically sized AABB boxes, split by orthogonal recursive bisection
+		SFC_Hilbert   // 3 dynamically sized key ranges of a Hilbert curve over cube cells
 	};
 	constexpr const char* ToCString(const DomainDecompMethod v) noexcept
 	{
@@ -134,6 +135,8 @@ namespace Base
 			return "AABB_Columns";
 		case DomainDecompMethod::AABB_Orb:
 			return "AABB_Orb";
+		case DomainDecompMethod::SFC_Hilbert:
+			return "SFC_Hilbert";
 		}
 		return "DomainDecompMethod::<unknown>";
 	}

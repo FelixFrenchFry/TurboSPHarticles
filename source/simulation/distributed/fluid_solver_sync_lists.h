@@ -50,6 +50,10 @@ namespace Dist
 
 		// single halo extent of this rank, which holds the first halo layer
 		AABB recvSingleBounds;
+
+		// this rank and the single halo radius, for the cell regions of the SFC decomp
+		int rank = 0;
+		float singleHaloRadius = 0.0f;
 	};
 
 	// peer slices of the send and receive lists of one halo extent, offsets indexed by [peerIdx] up to N_peers (inclusive)
@@ -151,6 +155,9 @@ namespace Dist
 	// (the single halo extent of this rank, with every send bound clipped off along the axis that removes the least)
 	inline AABB FluidSolverSyncInnerBounds(const FluidSolverSyncListInput& input)
 	{
+		// cell regions have no box interior
+		if (input.domainDecomp.SfcHilbertCellLookup()) { return AABB{}; }
+
 		AABB innerBounds = input.recvSingleBounds;
 		const auto clipOff = [&innerBounds](const AABB& sendBounds)
 		{
@@ -260,6 +267,9 @@ namespace Dist
 
 		const AABB innerBounds = FluidSolverSyncInnerBounds(input);
 
+		// cell regions replace the send and receive boxes
+		const SfcHilbertCells* const sfcCells = input.domainDecomp.SfcHilbertCellLookup();
+
 		// count the send entries of every owned particle per peer and halo extent, and the outer owned particles
 		tbb::parallel_for(
 			tbb::blocked_range<uint32_t>(0, N_sendChunks),
@@ -277,6 +287,7 @@ namespace Dist
 					workBuffers.sendCounts_ByChunkBucket.data() +
 					static_cast<uint64_t>(chunkIdx) * N_sendBuckets;
 				std::fill(chunkCounts, chunkCounts + N_sendBuckets, uint32_t{ 0 });
+				SfcCellOwnerCache sfcCache;
 
 				for (uint32_t localIdx = beginLocalIdx; localIdx != endLocalIdx; localIdx++)
 				{
@@ -284,6 +295,26 @@ namespace Dist
 					if (IsStrictlyInsideFluidSolverSyncInnerBounds(innerBounds, position)) { continue; }
 
 					bool isOuterOwned = false;
+					if (sfcCells)
+					{
+						std::array<int, SFC_HILBERT_MAX_NEAR_RANKS> nearRanks{};
+						std::array<bool, SFC_HILBERT_MAX_NEAR_RANKS> isSingleNear{};
+						const uint32_t N_near = SfcNearRanks(
+							*sfcCells, position, input.rank, input.singleHaloRadius, sfcCache, nearRanks, isSingleNear);
+						for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++)
+						{
+							// (destinations outside the peers are skipped)
+							const int peerIdx = input.peerIdx_ByRank[nearRanks[nearIdx]];
+							if (peerIdx < 0) { continue; }
+
+							const uint32_t bucketBase = static_cast<uint32_t>(peerIdx) * N_HALO_EXTENTS;
+							if (isSingleNear[nearIdx]) { chunkCounts[bucketBase + singleHaloIdx]++; }
+							if (useDoubleHalo) { chunkCounts[bucketBase + doubleHaloIdx]++; }
+							isOuterOwned = isOuterOwned || isSingleNear[nearIdx] || useDoubleHalo;
+						}
+						if (isOuterOwned) { chunkCounts[outerBucketIdx]++; }
+						continue;
+					}
 					for (uint32_t peerIdx = 0; peerIdx != N_peers; peerIdx++)
 					{
 						const uint32_t bucketBase = peerIdx * N_HALO_EXTENTS;
@@ -341,6 +372,7 @@ namespace Dist
 				uint32_t* const chunkWriteIdxs =
 					workBuffers.sendWriteOffsets_ByChunkBucket.data() +
 					static_cast<uint64_t>(chunkIdx) * N_sendBuckets;
+				SfcCellOwnerCache sfcCache;
 
 				for (uint32_t localIdx = beginLocalIdx; localIdx != endLocalIdx; localIdx++)
 				{
@@ -349,6 +381,40 @@ namespace Dist
 
 					const uint64_t particleId = particleIds[localIdx];
 					bool isOuterOwned = false;
+					if (sfcCells)
+					{
+						std::array<int, SFC_HILBERT_MAX_NEAR_RANKS> nearRanks{};
+						std::array<bool, SFC_HILBERT_MAX_NEAR_RANKS> isSingleNear{};
+						const uint32_t N_near = SfcNearRanks(
+							*sfcCells, position, input.rank, input.singleHaloRadius, sfcCache, nearRanks, isSingleNear);
+						for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++)
+						{
+							const int peerIdx = input.peerIdx_ByRank[nearRanks[nearIdx]];
+							if (peerIdx < 0) { continue; }
+
+							const uint32_t bucketBase = static_cast<uint32_t>(peerIdx) * N_HALO_EXTENTS;
+							if (isSingleNear[nearIdx])
+							{
+								FluidSolverSyncPeerSlices& slices = peerSlices[singleHaloIdx];
+								const uint64_t writeIdx = slices.sendOffsets_ByPeer[peerIdx] +
+									chunkWriteIdxs[bucketBase + singleHaloIdx]++;
+								sendLocalIdxs[singleHaloIdx][writeIdx] = localIdx;
+								slices.sendParticleIds[writeIdx] = particleId;
+								isOuterOwned = true;
+							}
+							if (useDoubleHalo)
+							{
+								FluidSolverSyncPeerSlices& slices = peerSlices[doubleHaloIdx];
+								const uint64_t writeIdx = slices.sendOffsets_ByPeer[peerIdx] +
+									chunkWriteIdxs[bucketBase + doubleHaloIdx]++;
+								sendLocalIdxs[doubleHaloIdx][writeIdx] = localIdx;
+								slices.sendParticleIds[writeIdx] = particleId;
+								isOuterOwned = true;
+							}
+						}
+						if (isOuterOwned) { outerLocalIdxs[chunkWriteIdxs[outerBucketIdx]++] = localIdx; }
+						continue;
+					}
 					for (uint32_t peerIdx = 0; peerIdx != N_peers; peerIdx++)
 					{
 						const uint32_t bucketBase = peerIdx * N_HALO_EXTENTS;
@@ -394,6 +460,7 @@ namespace Dist
 					workBuffers.recvCounts_ByChunkBucket.data() +
 					static_cast<uint64_t>(chunkIdx) * N_buckets;
 				std::fill(chunkCounts, chunkCounts + N_buckets, uint32_t{ 0 });
+				SfcCellOwnerCache sfcCache;
 
 				for (uint32_t haloIdx = beginHaloIdx;
 					 haloIdx != endHaloIdx;
@@ -401,7 +468,9 @@ namespace Dist
 				{
 					const uint32_t localIdx = N_owned + haloIdx;
 					const glm::vec3 position{ xPos[localIdx], yPos[localIdx], zPos[localIdx] };
-					const int ownerRank = input.domainDecomp.OwnerRank(position);
+					const int ownerRank = sfcCells
+						? SfcOwnerRank(*sfcCells, position, sfcCache)
+						: input.domainDecomp.OwnerRank(position);
 					int peerIdx = -1;
 					if (ownerRank >= 0 &&
 						static_cast<uint64_t>(ownerRank) < input.peerIdx_ByRank.size())
@@ -419,7 +488,10 @@ namespace Dist
 					workBuffers.recvPeerIdx_ByHaloIdx[haloIdx] = peerIdx;
 					const uint32_t bucketBase =
 						static_cast<uint32_t>(peerIdx) * N_HALO_EXTENTS;
-					if (input.recvSingleBounds.Contains(position))
+					const bool isSingleHalo = sfcCells
+						? SfcTouchesRank(*sfcCells, position, input.singleHaloRadius, input.rank, sfcCache)
+						: input.recvSingleBounds.Contains(position);
+					if (isSingleHalo)
 					{
 						chunkCounts[bucketBase + singleHaloIdx]++;
 					}
@@ -474,6 +546,7 @@ namespace Dist
 				uint32_t* const chunkWriteIdxs =
 					workBuffers.recvWriteOffsets_ByChunkBucket.data() +
 					static_cast<uint64_t>(chunkIdx) * N_buckets;
+				SfcCellOwnerCache sfcCache;
 
 				for (uint32_t haloIdx = beginHaloIdx;
 					 haloIdx != endHaloIdx;
@@ -488,8 +561,11 @@ namespace Dist
 					const glm::vec3 position{ xPos[localIdx], yPos[localIdx], zPos[localIdx] };
 					const uint32_t bucketBase =
 						static_cast<uint32_t>(peerIdx) * N_HALO_EXTENTS;
+					const bool isSingleHalo = sfcCells
+						? SfcTouchesRank(*sfcCells, position, input.singleHaloRadius, input.rank, sfcCache)
+						: input.recvSingleBounds.Contains(position);
 
-					if (input.recvSingleBounds.Contains(position))
+					if (isSingleHalo)
 					{
 						FluidSolverSyncPeerSlices& slices = peerSlices[singleHaloIdx];
 						const uint64_t writeIdx = slices.recvOffsets_ByPeer[peerIdx] +

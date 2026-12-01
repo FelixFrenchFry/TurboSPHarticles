@@ -331,6 +331,199 @@ namespace GPU
 		return domainDecomp.orbNodes[nodeIdx].rankBegin;
 	}
 
+	// mirrors SfcHilbertKey
+	__device__
+	uint64_t SfcHilbertKey(const uint32_t cellX, const uint32_t cellY, const uint32_t cellZ, const uint32_t keyBits)
+	{
+		uint32_t X[3] = { cellX, cellY, cellZ };
+		const uint32_t M = 1u << (keyBits - 1);
+		for (uint32_t Q = M; Q > 1; Q >>= 1)
+		{
+			const uint32_t P = Q - 1;
+			for (int i = 0; i < 3; i++)
+			{
+				if (X[i] & Q) { X[0] ^= P; }
+				else
+				{
+					const uint32_t t = (X[0] ^ X[i]) & P;
+					X[0] ^= t;
+					X[i] ^= t;
+				}
+			}
+		}
+		X[1] ^= X[0];
+		X[2] ^= X[1];
+		uint32_t t = 0;
+		for (uint32_t Q = M; Q > 1; Q >>= 1)
+		{
+			if (X[2] & Q) { t ^= Q - 1; }
+		}
+		X[0] ^= t;
+		X[1] ^= t;
+		X[2] ^= t;
+
+		uint64_t key = 0;
+		for (int bit = static_cast<int>(keyBits) - 1; bit >= 0; bit--)
+		{
+			key = (key << 3) |
+				(static_cast<uint64_t>((X[0] >> bit) & 1u) << 2) |
+				(static_cast<uint64_t>((X[1] >> bit) & 1u) << 1) |
+				static_cast<uint64_t>((X[2] >> bit) & 1u);
+		}
+		return key;
+	}
+
+	// mirrors SfcCellCoordinate
+	__device__ __forceinline__
+	uint32_t SfcCellCoordinate(
+		const float position,
+		const float origin,
+		const float cellLengthInv,
+		const uint32_t N_cells)
+	{
+		const float cell = floorf((position - origin) * cellLengthInv);
+		if (!(cell > 0.0f)) { return 0; }
+		return cell < static_cast<float>(N_cells - 1) ? static_cast<uint32_t>(cell) : N_cells - 1;
+	}
+
+	// mirrors SfcOwnerOfKey
+	__device__
+	int SfcOwnerOfKey(const DomainDecompLookupDevice& domainDecomp, const uint64_t key)
+	{
+		int first = 0;
+		int count = domainDecomp.N_ranks;
+		while (count > 0)
+		{
+			const int step = count / 2;
+			if (!(key < domainDecomp.sfcFirstKey_ByRank[first + step]))
+			{
+				first += step + 1;
+				count -= step + 1;
+			}
+			else
+			{
+				count = step;
+			}
+		}
+		return first - 1;
+	}
+
+	// mirrors SfcCellOwnerRank
+	__device__ __forceinline__
+	int SfcCellOwnerRank(
+		const DomainDecompLookupDevice& domainDecomp,
+		const uint32_t cellX, const uint32_t cellY, const uint32_t cellZ)
+	{
+		return SfcOwnerOfKey(domainDecomp, SfcHilbertKey(cellX, cellY, cellZ, domainDecomp.sfcKeyBits));
+	}
+
+	// mirrors SfcOwnerRank
+	__device__
+	int SfcOwnerRank(const DomainDecompLookupDevice& domainDecomp, const float x, const float y, const float z)
+	{
+		if (!isfinite(x) || !isfinite(y) || !isfinite(z)) { return -1; }
+
+		return SfcCellOwnerRank(domainDecomp,
+			SfcCellCoordinate(x,
+				domainDecomp.sfcOrigin[0], domainDecomp.sfcCellLengthInv, domainDecomp.N_sfcCells_ByAxis[0]),
+			SfcCellCoordinate(y,
+				domainDecomp.sfcOrigin[1], domainDecomp.sfcCellLengthInv, domainDecomp.N_sfcCells_ByAxis[1]),
+			SfcCellCoordinate(z,
+				domainDecomp.sfcOrigin[2], domainDecomp.sfcCellLengthInv, domainDecomp.N_sfcCells_ByAxis[2]));
+	}
+
+	// mirrors SfcBoxCells
+	__device__ __forceinline__
+	void SfcBoxCells(
+		const DomainDecompLookupDevice& domainDecomp,
+		const float x, const float y, const float z,
+		const float radius,
+		uint32_t lowerCells[3],
+		uint32_t upperCells[3])
+	{
+		const float position[3] = { x, y, z };
+		for (int axis = 0; axis < 3; axis++)
+		{
+			lowerCells[axis] = SfcCellCoordinate(position[axis] - radius,
+				domainDecomp.sfcOrigin[axis], domainDecomp.sfcCellLengthInv, domainDecomp.N_sfcCells_ByAxis[axis]);
+			upperCells[axis] = SfcCellCoordinate(position[axis] + radius,
+				domainDecomp.sfcOrigin[axis], domainDecomp.sfcCellLengthInv, domainDecomp.N_sfcCells_ByAxis[axis]);
+		}
+	}
+
+	// mirrors SfcNearRanks
+	__device__
+	uint32_t SfcNearRanks(
+		const DomainDecompLookupDevice& domainDecomp,
+		const float x, const float y, const float z,
+		const int ownerRank,
+		const float singleHaloRadius,
+		int nearRanks[Dist::SFC_HILBERT_MAX_NEAR_RANKS],
+		bool isSingleNear[Dist::SFC_HILBERT_MAX_NEAR_RANKS])
+	{
+		uint32_t lower[3];
+		uint32_t upper[3];
+		uint32_t singleLower[3];
+		uint32_t singleUpper[3];
+		SfcBoxCells(domainDecomp, x, y, z, domainDecomp.sfcStoredHaloRadius, lower, upper);
+		SfcBoxCells(domainDecomp, x, y, z, singleHaloRadius, singleLower, singleUpper);
+
+		uint32_t N_near = 0;
+		for (uint32_t cellX = lower[0]; cellX <= upper[0]; cellX++)
+		{
+			for (uint32_t cellY = lower[1]; cellY <= upper[1]; cellY++)
+			{
+				for (uint32_t cellZ = lower[2]; cellZ <= upper[2]; cellZ++)
+				{
+					const int rank = SfcCellOwnerRank(domainDecomp, cellX, cellY, cellZ);
+					if (rank == ownerRank) { continue; }
+
+					const bool isSingle =
+						cellX >= singleLower[0] && cellX <= singleUpper[0] &&
+						cellY >= singleLower[1] && cellY <= singleUpper[1] &&
+						cellZ >= singleLower[2] && cellZ <= singleUpper[2];
+					uint32_t nearIdx = 0;
+					while (nearIdx != N_near && nearRanks[nearIdx] != rank) { nearIdx++; }
+					if (nearIdx == N_near)
+					{
+						nearRanks[N_near] = rank;
+						isSingleNear[N_near] = isSingle;
+						N_near++;
+					}
+					else
+					{
+						isSingleNear[nearIdx] = isSingleNear[nearIdx] || isSingle;
+					}
+				}
+			}
+		}
+		return N_near;
+	}
+
+	// mirrors SfcTouchesRank
+	__device__
+	bool SfcTouchesRank(
+		const DomainDecompLookupDevice& domainDecomp,
+		const float x, const float y, const float z,
+		const float radius,
+		const int rank)
+	{
+		uint32_t lower[3];
+		uint32_t upper[3];
+		SfcBoxCells(domainDecomp, x, y, z, radius, lower, upper);
+		for (uint32_t cellX = lower[0]; cellX <= upper[0]; cellX++)
+		{
+			for (uint32_t cellY = lower[1]; cellY <= upper[1]; cellY++)
+			{
+				for (uint32_t cellZ = lower[2]; cellZ <= upper[2]; cellZ++)
+				{
+					if (SfcCellOwnerRank(domainDecomp, cellX, cellY, cellZ) == rank) { return true; }
+				}
+			}
+		}
+		return false;
+	}
+
 	__device__
 	int DomainDecompOwnerRank(const DomainDecompLookupDevice& domainDecomp, const float x, const float y, const float z)
 	{
@@ -339,6 +532,7 @@ namespace GPU
 		case Base::DomainDecompMethod::AABB_Slabs: return SlabOwnerRank(domainDecomp, x, y, z);
 		case Base::DomainDecompMethod::AABB_Columns: return ColumnOwnerRank(domainDecomp, x, z);
 		case Base::DomainDecompMethod::AABB_Orb: return OrbOwnerRank(domainDecomp, x, y, z);
+		case Base::DomainDecompMethod::SFC_Hilbert: return SfcOwnerRank(domainDecomp, x, y, z);
 		}
 		return -1;
 	}
@@ -374,7 +568,16 @@ namespace GPU
 
 		int ownerRank = DomainDecompOwnerRank(domainDecomp, x, y, z);
 		uint32_t N_haloDsts = 0;
-		if (ownerRank >= 0 && ownerRank < domainDecomp.N_ranks)
+		if (ownerRank >= 0 && ownerRank < domainDecomp.N_ranks &&
+			domainDecomp.method == Base::DomainDecompMethod::SFC_Hilbert)
+		{
+			// cell regions replace the halo boxes
+			int nearRanks[Dist::SFC_HILBERT_MAX_NEAR_RANKS];
+			bool isSingleNear[Dist::SFC_HILBERT_MAX_NEAR_RANKS];
+			N_haloDsts = SfcNearRanks(
+				domainDecomp, x, y, z, ownerRank, domainDecomp.sfcStoredHaloRadius, nearRanks, isSingleNear);
+		}
+		else if (ownerRank >= 0 && ownerRank < domainDecomp.N_ranks)
 		{
 			// testing every neighbor halo of the owner directly, like the host routing
 			const uint32_t neighborBegin = domainDecomp.neighborRankOffsets_ByRank[ownerRank];
@@ -421,6 +624,20 @@ namespace GPU
 
 		// halo destinations in the neighbor order of the owner, like the host routing
 		uint32_t routeIdx = outerIdx == 0 ? 0u : haloRouteEnd_ByOuterIdx[outerIdx - 1];
+		if (domainDecomp.method == Base::DomainDecompMethod::SFC_Hilbert)
+		{
+			int nearRanks[Dist::SFC_HILBERT_MAX_NEAR_RANKS];
+			bool isSingleNear[Dist::SFC_HILBERT_MAX_NEAR_RANKS];
+			const uint32_t N_near = SfcNearRanks(
+				domainDecomp, x, y, z, ownerRank, domainDecomp.sfcStoredHaloRadius, nearRanks, isSingleNear);
+			for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++)
+			{
+				haloDstRanks[routeIdx] = nearRanks[nearIdx];
+				haloLocalIdxs[routeIdx] = localIdx;
+				routeIdx++;
+			}
+			return;
+		}
 		const uint32_t neighborBegin = domainDecomp.neighborRankOffsets_ByRank[ownerRank];
 		const uint32_t neighborEnd = domainDecomp.neighborRankOffsets_ByRank[ownerRank + 1];
 		for (uint32_t neighborIdx = neighborBegin; neighborIdx != neighborEnd; neighborIdx++)
@@ -456,6 +673,18 @@ namespace GPU
 			binCountPerAxis - 1);
 	}
 
+	// mirrors Dist::ProfileCellBinAtPosition
+	__device__ __forceinline__
+	uint32_t ProfileCellBinAtPosition(
+		const float position,
+		const float axisMin,
+		const float cellLengthInv,
+		const uint32_t N_cells,
+		const uint32_t cellBlockBits)
+	{
+		return SfcCellCoordinate(position, axisMin, cellLengthInv, N_cells) >> cellBlockBits;
+	}
+
 	__global__
 	void K_AccumulateRepartitionProfile(
 		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
@@ -464,15 +693,25 @@ namespace GPU
 		const float extentX, const float extentY, const float extentZ,
 		const uint32_t binCountX, const uint32_t binCountY, const uint32_t binCountZ,
 		const bool isPerAxisHistogram,
+		const bool isCellGrid,
+		const float cellLengthInv,
+		const uint32_t N_cellsX, const uint32_t N_cellsY, const uint32_t N_cellsZ,
+		const uint32_t cellBlockBits,
 		// destinations
 		unsigned long long* __restrict__ profileByUnit)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N) { return; }
 
-		const uint32_t binX = ProfileBinAtPosition(xPos[i], minX, extentX, binCountX);
-		const uint32_t binY = ProfileBinAtPosition(yPos[i], minY, extentY, binCountY);
-		const uint32_t binZ = ProfileBinAtPosition(zPos[i], minZ, extentZ, binCountZ);
+		const uint32_t binX = isCellGrid
+			? ProfileCellBinAtPosition(xPos[i], minX, cellLengthInv, N_cellsX, cellBlockBits)
+			: ProfileBinAtPosition(xPos[i], minX, extentX, binCountX);
+		const uint32_t binY = isCellGrid
+			? ProfileCellBinAtPosition(yPos[i], minY, cellLengthInv, N_cellsY, cellBlockBits)
+			: ProfileBinAtPosition(yPos[i], minY, extentY, binCountY);
+		const uint32_t binZ = isCellGrid
+			? ProfileCellBinAtPosition(zPos[i], minZ, cellLengthInv, N_cellsZ, cellBlockBits)
+			: ProfileBinAtPosition(zPos[i], minZ, extentZ, binCountZ);
 		if (isPerAxisHistogram)
 		{
 			atomicAdd(&profileByUnit[binX], 1ull);
@@ -705,6 +944,23 @@ namespace GPU
 		const float z = zPosF[i];
 
 		uint32_t N_entries = 0;
+		if (syncList.domainDecomp.method == Base::DomainDecompMethod::SFC_Hilbert)
+		{
+			// cell regions replace the send boxes
+			// (destinations outside the peers are skipped)
+			int nearRanks[Dist::SFC_HILBERT_MAX_NEAR_RANKS];
+			bool isSingleNear[Dist::SFC_HILBERT_MAX_NEAR_RANKS];
+			const uint32_t N_near = SfcNearRanks(
+				syncList.domainDecomp, x, y, z, syncList.rank, syncList.singleHaloRadius, nearRanks, isSingleNear);
+			for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++)
+			{
+				if (syncList.peerIdx_ByRank[nearRanks[nearIdx]] < 0) { continue; }
+				if (isSingleNear[nearIdx]) { N_entries++; }
+				if (syncList.useDoubleHalo) { N_entries++; }
+			}
+			sendEntryCount_ByOwnedIdx[i] = N_entries;
+			return;
+		}
 		for (uint32_t peerIdx = 0; peerIdx != syncList.N_peers; peerIdx++)
 		{
 			if (BoundsContain(syncList.sendSingleBounds_ByPeer + 6 * peerIdx, x, y, z)) { N_entries++; }
@@ -738,6 +994,34 @@ namespace GPU
 		const float z = zPosF[localIdx];
 
 		uint32_t entryIdx = outerIdx == 0 ? 0u : entryEnd_ByOuterIdx[outerIdx - 1];
+		if (syncList.domainDecomp.method == Base::DomainDecompMethod::SFC_Hilbert)
+		{
+			int nearRanks[Dist::SFC_HILBERT_MAX_NEAR_RANKS];
+			bool isSingleNear[Dist::SFC_HILBERT_MAX_NEAR_RANKS];
+			const uint32_t N_near = SfcNearRanks(
+				syncList.domainDecomp, x, y, z, syncList.rank, syncList.singleHaloRadius, nearRanks, isSingleNear);
+			for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++)
+			{
+				const int peerIdx = syncList.peerIdx_ByRank[nearRanks[nearIdx]];
+				if (peerIdx < 0) { continue; }
+
+				if (isSingleNear[nearIdx])
+				{
+					entryBuckets[entryIdx] = static_cast<uint32_t>(peerIdx);
+					entryIds[entryIdx] = particleId;
+					entryLocalIdxs[entryIdx] = localIdx;
+					entryIdx++;
+				}
+				if (syncList.useDoubleHalo)
+				{
+					entryBuckets[entryIdx] = syncList.N_peers + static_cast<uint32_t>(peerIdx);
+					entryIds[entryIdx] = particleId;
+					entryLocalIdxs[entryIdx] = localIdx;
+					entryIdx++;
+				}
+			}
+			return;
+		}
 		for (uint32_t peerIdx = 0; peerIdx != syncList.N_peers; peerIdx++)
 		{
 			if (BoundsContain(syncList.sendSingleBounds_ByPeer + 6 * peerIdx, x, y, z))
@@ -780,12 +1064,15 @@ namespace GPU
 		const int ownerRank = DomainDecompOwnerRank(syncList.domainDecomp, x, y, z);
 		const int peerIdx = (ownerRank >= 0 && static_cast<uint32_t>(ownerRank) < syncList.N_peerIdx_ByRank)
 			? syncList.peerIdx_ByRank[ownerRank] : -1;
+		const bool isSingleHalo = syncList.domainDecomp.method == Base::DomainDecompMethod::SFC_Hilbert
+			? SfcTouchesRank(syncList.domainDecomp, x, y, z, syncList.singleHaloRadius, syncList.rank)
+			: BoundsContain(syncList.recvSingleBounds, x, y, z);
 		uint32_t N_entries = 0;
 		if (peerIdx < 0)
 		{
 			atomicOr(failFlags, FLUID_SYNC_FAIL_NOT_NEIGHBOR);
 		}
-		else if (BoundsContain(syncList.recvSingleBounds, x, y, z))
+		else if (isSingleHalo)
 		{
 			N_entries = syncList.useDoubleHalo ? 2u : 1u;
 		}
@@ -826,8 +1113,11 @@ namespace GPU
 		const float z = zPosF[localIdx];
 		const int ownerRank = DomainDecompOwnerRank(syncList.domainDecomp, x, y, z);
 		const uint32_t peerIdx = static_cast<uint32_t>(syncList.peerIdx_ByRank[ownerRank]);
+		const bool isSingleHalo = syncList.domainDecomp.method == Base::DomainDecompMethod::SFC_Hilbert
+			? SfcTouchesRank(syncList.domainDecomp, x, y, z, syncList.singleHaloRadius, syncList.rank)
+			: BoundsContain(syncList.recvSingleBounds, x, y, z);
 
-		if (BoundsContain(syncList.recvSingleBounds, x, y, z))
+		if (isSingleHalo)
 		{
 			entryBuckets[entryIdx] = peerIdx;
 			entryIds[entryIdx] = particleId;
@@ -1211,6 +1501,10 @@ namespace GPU
 			extents.x, extents.y, extents.z,
 			binning.binCountByAxis[0], binning.binCountByAxis[1], binning.binCountByAxis[2],
 			binning.isPerAxisHistogram,
+			binning.isCellGrid,
+			binning.cellLengthInv,
+			binning.N_cells_ByAxis[0], binning.N_cells_ByAxis[1], binning.N_cells_ByAxis[2],
+			binning.cellBlockBits,
 			reinterpret_cast<unsigned long long*>(profileByUnit));
 
 		GPU::CheckLastKernel("K_AccumulateRepartitionProfile()");

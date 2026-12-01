@@ -209,7 +209,9 @@ bool FluidSolverSyncMgr::Rebuild(
 		.peerIdx_ByRank = peerIdx_ByRank_,
 		.sendSingleBounds_ByPeer = sendSingleBounds_ByPeer_,
 		.sendDoubleBounds_ByPeer = sendDoubleBounds_ByPeer_,
-		.recvSingleBounds = singleHaloBounds
+		.recvSingleBounds = singleHaloBounds,
+		.rank = mpiContext.Rank(),
+		.singleHaloRadius = singleHaloRadius
 	};
 	if (!distParticleBackend.BuildFluidSolverSyncLists(listInput, listOutput_, &localFailMsg))
 	{

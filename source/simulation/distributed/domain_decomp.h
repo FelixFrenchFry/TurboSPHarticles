@@ -12,6 +12,7 @@
 #include "domain_decomp_lookup.h"
 #include "domain_geometry.h"
 #include "repartition_profile.h"
+#include "layouts/sfc_hilbert_cells.h"
 
 
 
@@ -58,6 +59,10 @@ namespace Dist
 
 		// copies the owner lookup, halo extents, and neighbor ranks into plain arrays
 		virtual void FillLookupData(DomainDecompLookupData& data) const = 0;
+
+		// cell lookup of decomps whose rank regions are cell sets instead of boxes
+		// (nullptr for the AABB decomps)
+		virtual const SfcHilbertCells* SfcHilbertCellLookup() const { return nullptr; }
 	};
 
 	// domain decomp factory

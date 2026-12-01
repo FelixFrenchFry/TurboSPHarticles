@@ -375,10 +375,13 @@ void ScenarioMgr::ComputeParticleCoefficients(
 	);
 }
 
-void ScenarioMgr::BeginBuildRegion(const glm::vec3& min, const glm::vec3& max)
+void ScenarioMgr::BeginBuildRegion(
+	const glm::vec3& min, const glm::vec3& max,
+	std::function<bool(const glm::vec3&)> regionFilter)
 {
 	buildRegionMin_ = min;
 	buildRegionMax_ = max;
+	buildRegionFilter_ = std::move(regionFilter);
 	hasBuildRegion_ = true;
 
 	N_builtGlobalF_ = 0;
@@ -391,6 +394,7 @@ void ScenarioMgr::BeginBuildRegion(const glm::vec3& min, const glm::vec3& max)
 void ScenarioMgr::EndBuildRegion()
 {
 	hasBuildRegion_ = false;
+	buildRegionFilter_ = {};
 }
 
 void ScenarioMgr::FinalizeGeneratedParticleCounts(const Sync::UniversalSimState& state)
@@ -409,7 +413,8 @@ bool ScenarioMgr::IsInsideBuildRegion(const glm::vec3& pos) const
 
 	return pos.x >= buildRegionMin_.x && pos.x <= buildRegionMax_.x
 		&& pos.y >= buildRegionMin_.y && pos.y <= buildRegionMax_.y
-		&& pos.z >= buildRegionMin_.z && pos.z <= buildRegionMax_.z;
+		&& pos.z >= buildRegionMin_.z && pos.z <= buildRegionMax_.z
+		&& (!buildRegionFilter_ || buildRegionFilter_(pos));
 }
 
 void ScenarioMgr::BuildBoundaryContainer_OBB(const OBB& box,

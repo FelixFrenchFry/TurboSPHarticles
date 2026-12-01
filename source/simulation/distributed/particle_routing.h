@@ -3,6 +3,7 @@
 
 // external
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -139,6 +140,9 @@ namespace Dist
 		const std::vector<AABB>& haloExtentAABB_ByRank =
 			workBuffers.haloExtentAABB_ByRank;
 
+		// cell regions replace the halo boxes
+		const SfcHilbertCells* const sfcCells = domainDecomp.SfcHilbertCellLookup();
+
 		// first failure seen by the counting pass, reported once it completes
 		std::atomic<const char*> routeFailMsg{ nullptr };
 
@@ -158,6 +162,7 @@ namespace Dist
 					workBuffers.routeCounts_ByChunkBucket.data() +
 					static_cast<uint64_t>(chunkIdx) * N_buckets;
 				std::fill(chunkCounts, chunkCounts + N_buckets, uint32_t{ 0 });
+				SfcCellOwnerCache sfcCache;
 
 				for (uint32_t ownedIdx = beginOwnedIdx; ownedIdx != endOwnedIdx; ownedIdx++)
 				{
@@ -172,7 +177,9 @@ namespace Dist
 							continue;
 						}
 					}
-					const int ownerRank = domainDecomp.OwnerRank(position);
+					const int ownerRank = sfcCells
+						? SfcOwnerRank(*sfcCells, position, sfcCache)
+						: domainDecomp.OwnerRank(position);
 					if (ownerRank < 0 || ownerRank >= N_ranks)
 					{
 						routeFailMsg.store(
@@ -186,6 +193,21 @@ namespace Dist
 					// testing every neighbor halo directly, so inclusive halo boundaries stay
 					// symmetric with the distributed solver exchange plan
 					uint8_t isOuterOwned = 0;
+					if (sfcCells)
+					{
+						std::array<int, SFC_HILBERT_MAX_NEAR_RANKS> nearRanks{};
+						std::array<bool, SFC_HILBERT_MAX_NEAR_RANKS> isSingleNear{};
+						const uint32_t N_near = SfcNearRanks(
+							*sfcCells, position, ownerRank, sfcCells->grid.storedHaloRadius,
+							sfcCache, nearRanks, isSingleNear);
+						for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++)
+						{
+							isOuterOwned = 1;
+							chunkCounts[N_ranks_U32 + static_cast<uint32_t>(nearRanks[nearIdx])]++;
+						}
+						isOuterOwned_ByLocalIdx[localIdx] = isOuterOwned;
+						continue;
+					}
 					for (const int haloRank : domainDecomp.NeighborRanks(ownerRank))
 					{
 						#if defined(_DEBUG)
@@ -261,6 +283,7 @@ namespace Dist
 				uint32_t* const chunkWriteIdxs =
 					workBuffers.routeWriteOffsets_ByChunkBucket.data() +
 					static_cast<uint64_t>(chunkIdx) * N_buckets;
+				SfcCellOwnerCache sfcCache;
 
 				for (uint32_t ownedIdx = beginOwnedIdx; ownedIdx != endOwnedIdx; ownedIdx++)
 				{
@@ -277,6 +300,28 @@ namespace Dist
 
 					// halo destinations are re-tested on the outer subset
 					const glm::vec3 position = positionAtLocalIdx(localIdx);
+					if (sfcCells)
+					{
+						std::array<int, SFC_HILBERT_MAX_NEAR_RANKS> nearRanks{};
+						std::array<bool, SFC_HILBERT_MAX_NEAR_RANKS> isSingleNear{};
+						const uint32_t N_near = SfcNearRanks(
+							*sfcCells, position, ownerRank, sfcCells->grid.storedHaloRadius,
+							sfcCache, nearRanks, isSingleNear);
+						for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++)
+						{
+							const int haloRank = nearRanks[nearIdx];
+							if (haloRank == rank)
+							{
+								localHaloDst[chunkWriteIdxs[N_ranks_U32 + rank_U32]++] = localIdx;
+							}
+							else
+							{
+								outputs.haloLocalIdxs_ByDstRank[haloRank][
+									chunkWriteIdxs[N_ranks_U32 + static_cast<uint32_t>(haloRank)]++] = localIdx;
+							}
+						}
+						continue;
+					}
 					for (const int haloRank : domainDecomp.NeighborRanks(ownerRank))
 					{
 						if (!haloExtentAABB_ByRank[haloRank].Contains(position)) { continue; }

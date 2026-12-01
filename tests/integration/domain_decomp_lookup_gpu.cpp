@@ -1,6 +1,8 @@
 // domain_decomp_lookup_gpu.cpp
 
 // external
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
@@ -38,6 +40,16 @@ namespace
 	{
 		const int ownerRank = decomp.OwnerRank(position);
 		if (ownerRank < 0 || ownerRank >= N_ranks) { return {}; }
+
+		// cell regions replace the halo boxes
+		if (const Dist::SfcHilbertCells* const sfcCells = decomp.SfcHilbertCellLookup())
+		{
+			Dist::SfcCellOwnerCache cache;
+			std::array<int, Dist::SFC_HILBERT_MAX_NEAR_RANKS> nearRanks{};
+			std::array<bool, Dist::SFC_HILBERT_MAX_NEAR_RANKS> isSingleNear{};
+			return { ownerRank, Dist::SfcNearRanks(
+				*sfcCells, position, ownerRank, sfcCells->grid.storedHaloRadius, cache, nearRanks, isSingleNear) };
+		}
 
 		uint32_t N_haloDsts = 0;
 		for (const int haloRank : decomp.NeighborRanks(ownerRank))
@@ -307,7 +319,8 @@ namespace
 		testing::Values(
 			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Slabs, 4 },
 			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Columns, 6 },
-			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Orb, 5 }));
+			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Orb, 5 },
+			DomainDecompLookupCase{ Base::DomainDecompMethod::SFC_Hilbert, 7 }));
 }
 #endif
 
@@ -365,6 +378,182 @@ namespace
 	{
 		return RepartitionSlabs(
 			decomp, MakeBoxPositions(boxMin, boxMax, 20000, 91), {}, Base::LoadBalanceWeightModel::MemoryWeighted).splitAxis;
+	}
+
+	// consecutive Hilbert keys are face neighbors, and every cell has its own key
+	TEST(SfcHilbertDecompTests, KeysWalkFaceNeighbors)
+	{
+		constexpr uint32_t keyBits = 3;
+		constexpr uint32_t N_axisCells = 1u << keyBits;
+		std::vector<std::array<uint32_t, 3>> cell_ByKey(N_axisCells * N_axisCells * N_axisCells, { ~0u, ~0u, ~0u });
+		for (uint32_t x = 0; x < N_axisCells; x++)
+		{
+			for (uint32_t y = 0; y < N_axisCells; y++)
+			{
+				for (uint32_t z = 0; z < N_axisCells; z++)
+				{
+					const uint64_t key = Dist::SfcHilbertKey(x, y, z, keyBits);
+					ASSERT_LT(key, cell_ByKey.size());
+					EXPECT_EQ(cell_ByKey[key][0], ~0u);
+					cell_ByKey[key] = { x, y, z };
+				}
+			}
+		}
+		for (uint64_t key = 1; key < cell_ByKey.size(); key++)
+		{
+			int distance = 0;
+			for (int axis = 0; axis < 3; axis++)
+			{
+				distance += std::abs(static_cast<int>(cell_ByKey[key][axis]) - static_cast<int>(cell_ByKey[key - 1][axis]));
+			}
+			EXPECT_EQ(distance, 1) << "key " << key;
+		}
+	}
+
+	// repartitions 9 key ranges from a skewed fluid profile and checks the layout against the particles
+	TEST(SfcHilbertDecompTests, BalancedRangesWithCompleteSymmetricNeighbors)
+	{
+		constexpr int N_ranks = 9;
+		constexpr float sfcHaloRadius = 0.02f;
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::SFC_Hilbert);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = sfcHaloRadius, .N_ranks = N_ranks });
+
+		BoxPositions fluid = MakeBoxPositions(slabTestBounds.min, slabTestBounds.max, 60000, 17);
+		for (float& x : fluid.x)
+		{
+			x = slabTestBounds.min.x + (x - slabTestBounds.min.x) * (x - slabTestBounds.min.x) / 2.0f;
+		}
+		Dist::DomainDecompProfileBinning binning;
+		decomp->FillProfileBinning(binning);
+		Dist::DomainDecompRepartitionProfile profile;
+		Dist::ResetRepartitionProfile(binning, profile);
+		Dist::AccumulateRepartitionProfile(
+			{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, binning, profile.ownedFluidByUnit, "fluid");
+		decomp->Repartition(profile, std::vector<double>(N_ranks, 1.0), Base::LoadBalanceWeightModel::MemoryWeighted);
+		ASSERT_TRUE(decomp->IsValidForRankCount(N_ranks));
+
+		const Dist::SfcHilbertCells* const cells = decomp->SfcHilbertCellLookup();
+		ASSERT_NE(cells, nullptr);
+		Dist::SfcCellOwnerCache cache;
+		std::vector<uint32_t> N_owned_ByRank(N_ranks, 0);
+		for (uint64_t i = 0; i < fluid.x.size(); i++)
+		{
+			const glm::vec3 position{ fluid.x[i], fluid.y[i], fluid.z[i] };
+			const int owner = decomp->OwnerRank(position);
+			ASSERT_GE(owner, 0);
+			ASSERT_EQ(owner, Dist::SfcOwnerRank(*cells, position, cache));
+			N_owned_ByRank[owner]++;
+
+			// the owned extent bounds the particle, and every halo destination is a neighbor of the owner
+			EXPECT_TRUE(decomp->OwnedExtentAABB(owner).Expanded(1e-5f).Contains(position));
+			std::array<int, Dist::SFC_HILBERT_MAX_NEAR_RANKS> nearRanks{};
+			std::array<bool, Dist::SFC_HILBERT_MAX_NEAR_RANKS> isSingleNear{};
+			const uint32_t N_near = Dist::SfcNearRanks(
+				*cells, position, owner, sfcHaloRadius, cache, nearRanks, isSingleNear);
+			const std::vector<int>& neighbors = decomp->NeighborRanks(owner);
+			for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++)
+			{
+				EXPECT_NE(std::find(neighbors.begin(), neighbors.end(), nearRanks[nearIdx]), neighbors.end())
+					<< "rank " << nearRanks[nearIdx] << " is near a particle of rank " << owner << " but not its neighbor";
+				EXPECT_TRUE(Dist::SfcTouchesRank(*cells, position, sfcHaloRadius, nearRanks[nearIdx], cache));
+			}
+		}
+
+		// cell granularity leaves a small imbalance
+		const double meanOwned = static_cast<double>(fluid.x.size()) / N_ranks;
+		for (int rank = 0; rank < N_ranks; rank++)
+		{
+			EXPECT_NEAR(N_owned_ByRank[rank] / meanOwned, 1.0, 0.05) << "rank " << rank;
+			for (const int neighbor : decomp->NeighborRanks(rank))
+			{
+				const std::vector<int>& back = decomp->NeighborRanks(neighbor);
+				EXPECT_NE(std::find(back.begin(), back.end(), rank), back.end());
+			}
+		}
+	}
+
+	// four equally weighted cells split evenly between two ranks
+	TEST(SfcHilbertDecompTests, CutsAfterTheCellThatCompletesAShare)
+	{
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::SFC_Hilbert);
+		decomp->Build({
+			.globalBounds = Dist::AABB{ { 0.0f, 0.0f, 0.0f }, { 2.0f, 0.5f, 0.5f } }, .haloRadius = 0.25f, .N_ranks = 2 });
+
+		const BoxPositions fluid{
+			{ 0.25f, 0.75f, 1.25f, 1.75f }, std::vector<float>(4, 0.25f), std::vector<float>(4, 0.25f) };
+		Dist::DomainDecompProfileBinning binning;
+		decomp->FillProfileBinning(binning);
+		Dist::DomainDecompRepartitionProfile profile;
+		Dist::ResetRepartitionProfile(binning, profile);
+		Dist::AccumulateRepartitionProfile(
+			{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, binning, profile.ownedFluidByUnit, "fluid");
+		decomp->Repartition(profile, std::vector<double>(2, 1.0), Base::LoadBalanceWeightModel::MemoryWeighted);
+
+		uint32_t N_ownedByFirstRank = 0;
+		for (uint64_t i = 0; i < fluid.x.size(); i++)
+		{
+			if (decomp->OwnerRank({ fluid.x[i], fluid.y[i], fluid.z[i] }) == 0) { N_ownedByFirstRank++; }
+		}
+		EXPECT_EQ(N_ownedByFirstRank, 2u);
+	}
+
+	// positions on cell faces fall into the profile bin of their ownership cell
+	TEST(SfcHilbertDecompTests, ProfileBinsMatchOwnershipCells)
+	{
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::SFC_Hilbert);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 4 });
+		const Dist::SfcHilbertGrid& grid = decomp->SfcHilbertCellLookup()->grid;
+		Dist::DomainDecompProfileBinning binning;
+		decomp->FillProfileBinning(binning);
+
+		const std::vector<float> y{ 0.55f }, z{ 0.55f };
+		const uint64_t binY = Dist::SfcCellCoordinate(
+			y[0], grid.origin.y, grid.cellLengthInv, grid.N_cells_ByAxis[1]) >> binning.cellBlockBits;
+		const uint64_t binZ = Dist::SfcCellCoordinate(
+			z[0], grid.origin.z, grid.cellLengthInv, grid.N_cells_ByAxis[2]) >> binning.cellBlockBits;
+		for (uint32_t face = 0; face <= grid.N_cells_ByAxis[0]; face++)
+		{
+			const std::vector<float> x{ grid.origin.x + static_cast<float>(face) * grid.cellLength };
+			Dist::DomainDecompRepartitionProfile profile;
+			Dist::ResetRepartitionProfile(binning, profile);
+			Dist::AccumulateRepartitionProfile({ .x = x, .y = y, .z = z }, binning, profile.ownedFluidByUnit, "fluid");
+
+			const uint64_t binX = Dist::SfcCellCoordinate(
+				x[0], grid.origin.x, grid.cellLengthInv, grid.N_cells_ByAxis[0]) >> binning.cellBlockBits;
+			const uint64_t binIdx = (binX * binning.binCountByAxis[1] + binY) * binning.binCountByAxis[2] + binZ;
+			EXPECT_EQ(profile.ownedFluidByUnit[binIdx], 1u) << "face " << face;
+		}
+	}
+
+	// the region filter accepts exactly the positions whose box touches a cell of the rank
+	TEST(SfcHilbertDecompTests, RegionFilterMatchesTouchedCells)
+	{
+		constexpr int N_ranks = 9;
+		constexpr float radius = 0.04f;
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::SFC_Hilbert);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.02f, .N_ranks = N_ranks });
+		const Dist::SfcHilbertCells* const cells = decomp->SfcHilbertCellLookup();
+		ASSERT_NE(cells, nullptr);
+
+		const BoxPositions positions = MakeBoxPositions(
+			slabTestBounds.min - glm::vec3(0.1f), slabTestBounds.max + glm::vec3(0.1f), 20000, 23);
+		Dist::SfcCellOwnerCache cache;
+		uint32_t N_mismatches = 0;
+		uint32_t N_accepted = 0;
+		for (int rank = 0; rank < N_ranks; rank++)
+		{
+			Dist::SfcRegionFilter filter(*cells, rank, radius);
+			for (uint64_t i = 0; i < positions.x.size(); i++)
+			{
+				const glm::vec3 position{ positions.x[i], positions.y[i], positions.z[i] };
+				const bool isAccepted = filter.Contains(position);
+				if (isAccepted != Dist::SfcTouchesRank(*cells, position, radius, rank, cache)) { N_mismatches++; }
+				if (isAccepted) { N_accepted++; }
+			}
+		}
+		EXPECT_EQ(N_mismatches, 0u);
+		EXPECT_GT(N_accepted, 0u);
+		EXPECT_LT(N_accepted, N_ranks * positions.x.size());
 	}
 
 	// slabs split along the widest fluid axis, and later repartitions switch only when another axis is 1.25x wider

@@ -14,6 +14,7 @@
 // internal
 #include "source/base/enum_hub.h"
 #include "domain_geometry.h"
+#include "layouts/sfc_hilbert_cells.h"
 
 
 
@@ -45,6 +46,13 @@ namespace Dist
 		// one 1D histogram per axis instead of the grid, the x bins, then the y bins, then the z bins
 		bool isPerAxisHistogram = false;
 
+		// bins of 2^cellBlockBits cells per axis of the cube cell grid at globalBounds.min,
+		// instead of equal parts of globalBounds
+		bool isCellGrid = false;
+		float cellLengthInv = 0.0f;
+		std::array<uint32_t, 3> N_cells_ByAxis{ 1, 1, 1 };
+		uint32_t cellBlockBits = 0;
+
 		uint64_t BinCount() const
 		{
 			if (isPerAxisHistogram)
@@ -69,6 +77,18 @@ namespace Dist
 		return std::min(
 			static_cast<uint32_t>(normalizedCoordinate * binCountPerAxis),
 			binCountPerAxis - 1);
+	}
+
+	// profile bin of the cell grid containing the coordinate on one axis
+	// (the block of the cell from SfcCellCoordinate)
+	inline uint32_t ProfileCellBinAtPosition(
+		const float position,
+		const float axisMin,
+		const float cellLengthInv,
+		const uint32_t N_cells,
+		const uint32_t cellBlockBits)
+	{
+		return SfcCellCoordinate(position, axisMin, cellLengthInv, N_cells) >> cellBlockBits;
 	}
 
 	inline void ValidateProfileBinning(const DomainDecompProfileBinning& binning)
@@ -112,6 +132,9 @@ namespace Dist
 		const glm::vec3 globalMin = binning.globalBounds.min;
 		const glm::vec3 extents = binning.globalBounds.max - binning.globalBounds.min;
 		const std::array<uint32_t, 3>& binCounts = binning.binCountByAxis;
+		const float cellLengthInv = binning.cellLengthInv;
+		const std::array<uint32_t, 3>& N_cells = binning.N_cells_ByAxis;
+		const uint32_t cellBlockBits = binning.cellBlockBits;
 		for (uint64_t localIdx = 0; localIdx != particles.x.size(); localIdx++)
 		{
 			const float xCoordinate = particles.x[localIdx];
@@ -124,9 +147,15 @@ namespace Dist
 					particleTypeName + " particle position.");
 			}
 
-			const uint32_t binX = ProfileBinAtPosition(xCoordinate, globalMin.x, extents.x, binCounts[0]);
-			const uint32_t binY = ProfileBinAtPosition(yCoordinate, globalMin.y, extents.y, binCounts[1]);
-			const uint32_t binZ = ProfileBinAtPosition(zCoordinate, globalMin.z, extents.z, binCounts[2]);
+			const uint32_t binX = binning.isCellGrid
+				? ProfileCellBinAtPosition(xCoordinate, globalMin.x, cellLengthInv, N_cells[0], cellBlockBits)
+				: ProfileBinAtPosition(xCoordinate, globalMin.x, extents.x, binCounts[0]);
+			const uint32_t binY = binning.isCellGrid
+				? ProfileCellBinAtPosition(yCoordinate, globalMin.y, cellLengthInv, N_cells[1], cellBlockBits)
+				: ProfileBinAtPosition(yCoordinate, globalMin.y, extents.y, binCounts[1]);
+			const uint32_t binZ = binning.isCellGrid
+				? ProfileCellBinAtPosition(zCoordinate, globalMin.z, cellLengthInv, N_cells[2], cellBlockBits)
+				: ProfileBinAtPosition(zCoordinate, globalMin.z, extents.z, binCounts[2]);
 			if (binning.isPerAxisHistogram)
 			{
 				profileByUnit[binX] += 1;

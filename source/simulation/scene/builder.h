@@ -61,7 +61,10 @@ namespace Scene
 
 		// restricts F/B/R particle generation to the given world-space region,
 		// distributed ranks build their own regions while particle IDs stay the global scenario indices
-		void BeginBuildRegion(const glm::vec3& min, const glm::vec3& max);
+		// (the region filter narrows the region to the positions it accepts, called from one thread)
+		void BeginBuildRegion(
+			const glm::vec3& min, const glm::vec3& max,
+			std::function<bool(const glm::vec3&)> regionFilter = {});
 		void EndBuildRegion();
 		void FinalizeGeneratedParticleCounts(const Sync::UniversalSimState& state);
 
@@ -191,6 +194,7 @@ namespace Scene
 		// build region state, reset by every BeginBuildRegion() call
 		glm::vec3 buildRegionMin_{ 0.0f };
 		glm::vec3 buildRegionMax_{ 0.0f };
+		std::function<bool(const glm::vec3&)> buildRegionFilter_;
 		bool hasBuildRegion_ = false;
 		// total F/B/R particles generated during build, before the region filter
 		uint64_t N_builtGlobalF_ = 0;

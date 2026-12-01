@@ -8,6 +8,7 @@
 // internal
 #include "source/base/enum_hub.h"
 #include "domain_geometry.h"
+#include "layouts/sfc_hilbert_cells.h"
 
 
 
@@ -41,6 +42,10 @@ namespace Dist
 
 		// ORB: bisection tree, root first
 		std::vector<DomainDecompLookupOrbNode> orbNodes;
+
+		// SFC: cube cell grid and the first Hilbert key of every rank
+		SfcHilbertGrid sfcGrid;
+		std::vector<uint64_t> sfcFirstKey_ByRank;
 
 		// halo extent and neighbor ranks of every rank
 		// (neighbor ranks of a rank lie in [ neighborRankOffsets_ByRank[rank], neighborRankOffsets_ByRank[rank + 1] ))

@@ -194,6 +194,8 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 					{ out = Base::DomainDecompMethod::AABB_Columns; return true; }
 				if (s == "AABB_Orb")
 					{ out = Base::DomainDecompMethod::AABB_Orb; return true; }
+				if (s == "SFC_Hilbert")
+					{ out = Base::DomainDecompMethod::SFC_Hilbert; return true; }
 				return false;
 			}
 			else if (v.is_number_integer())
@@ -209,6 +211,9 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 					return true;
 				case 2:
 					out = Base::DomainDecompMethod::AABB_Orb;
+					return true;
+				case 3:
+					out = Base::DomainDecompMethod::SFC_Hilbert;
 					return true;
 				default:
 					return false;

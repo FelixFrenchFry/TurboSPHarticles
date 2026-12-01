@@ -59,13 +59,19 @@ namespace
 		};
 	}
 
+	// (cell regions replace the halo bounds)
 	bool IsHaloParticleForRank(
 		const glm::vec3& position,
 		const int ownerRank,
 		const AABB& haloBounds,
-		const int rank)
+		const int rank,
+		const SfcHilbertCells* const sfcCells,
+		SfcCellOwnerCache& sfcCache)
 	{
-		return ownerRank >= 0 && ownerRank != rank && haloBounds.Contains(position);
+		return ownerRank >= 0 && ownerRank != rank &&
+			(sfcCells
+				? SfcTouchesRank(*sfcCells, position, sfcCells->grid.storedHaloRadius, rank, sfcCache)
+				: haloBounds.Contains(position));
 	}
 
 	// TODO: reimplement the callsite of this function with bulk copies of contiguous arrays instead of per-particle copies?
@@ -161,6 +167,7 @@ namespace
 					PARTICLE_BUILD_CHUNK_SIZE,
 					N_source - beginSrcIdx);
 				const uint32_t chunkClassBase = chunkIdx * N_PARTICLE_BUILD_CLASSES;
+				SfcCellOwnerCache sfcCache;
 
 				for (uint32_t srcIdx = beginSrcIdx; srcIdx != endSrcIdx; srcIdx++)
 				{
@@ -176,7 +183,9 @@ namespace
 						classCounts_ByChunkClass[
 							chunkClassBase + PARTICLE_BUILD_CLASS_OWNED]++;
 					}
-					else if (IsHaloParticleForRank(position, ownerRank, haloBounds, rank))
+					else if (IsHaloParticleForRank(
+						position, ownerRank, haloBounds, rank,
+						domainDecomp.SfcHilbertCellLookup(), sfcCache))
 					{
 						classCounts_ByChunkClass[
 							chunkClassBase + PARTICLE_BUILD_CLASS_HALO]++;
@@ -227,6 +236,7 @@ namespace
 				uint32_t haloLocalIdx = N_owned +
 					classWriteOffsets_ByChunkClass[
 						chunkClassBase + PARTICLE_BUILD_CLASS_HALO];
+				SfcCellOwnerCache sfcCache;
 
 				for (uint32_t srcIdx = beginSrcIdx; srcIdx != endSrcIdx; srcIdx++)
 				{
@@ -237,7 +247,9 @@ namespace
 					{
 						copyParticleSourceToLocal(srcIdx, ownedLocalIdx++);
 					}
-					else if (IsHaloParticleForRank(position, ownerRank, haloBounds, rank))
+					else if (IsHaloParticleForRank(
+						position, ownerRank, haloBounds, rank,
+						domainDecomp.SfcHilbertCellLookup(), sfcCache))
 					{
 						copyParticleSourceToLocal(srcIdx, haloLocalIdx++);
 					}

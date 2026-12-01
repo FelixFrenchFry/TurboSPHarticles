@@ -9,6 +9,7 @@
 #include "layouts/decomp_aabb_columns.h"
 #include "layouts/decomp_aabb_orb.h"
 #include "layouts/decomp_aabb_slabs.h"
+#include "layouts/decomp_sfc_hilbert.h"
 
 
 
@@ -29,6 +30,10 @@ namespace Dist
 			case Base::DomainDecompMethod::AABB_Orb:
 			{
 				return std::make_unique<Decomp_AABB_Orb>();
+			}
+			case Base::DomainDecompMethod::SFC_Hilbert:
+			{
+				return std::make_unique<Decomp_SFC_Hilbert>();
 			}
 		}
 
