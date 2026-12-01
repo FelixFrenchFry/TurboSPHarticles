@@ -455,16 +455,25 @@ namespace
 		mpiContext.WaitAll(requests, "progress diagnostic reports");
 	}
 
-	uint64_t SumReportField(
-		const std::vector<DistRankStepReport>& reports,
-		uint32_t DistRankStepReport::* field)
+	// sum, min, avg and max of a report field over all ranks
+	template <typename Report, typename T>
+	std::array<uint64_t, 4> ReportFieldStats(
+		const std::vector<Report>& reports,
+		T Report::* field)
 	{
+		if (reports.empty()) { return {}; }
+
 		uint64_t sum = 0;
-		for (const DistRankStepReport& report : reports)
+		uint64_t minValue = reports.front().*field;
+		uint64_t maxValue = 0;
+		for (const Report& report : reports)
 		{
-			sum += report.*field;
+			const uint64_t value = report.*field;
+			sum += value;
+			minValue = std::min(minValue, value);
+			maxValue = std::max(maxValue, value);
 		}
-		return sum;
+		return { sum, minValue, sum / static_cast<uint64_t>(reports.size()), maxValue };
 	}
 
 	uint64_t SumReportField(
@@ -848,43 +857,93 @@ namespace
 
 		std::array<int, 7> widths{ 3, 1, Sim::N_CLI_TABLE_CHARS - 80, 10, 10, 19, 19 };
 		std::vector<std::array<std::string, 7>> rows;
-		rows.reserve(reports.size() * 3);
-		for (const DistRankStepReport& report : reports)
+		char blockLabel[32];
+		auto AppendRow = [&](const char* type,
+			const uint64_t N_owned,
+			const uint64_t N_outer, const uint64_t N_halo,
+			const uint64_t N_sentMigrated, const uint64_t N_recvMigrated,
+			const uint64_t N_sentHalo, const uint64_t N_recvHalo)
 		{
-			char rankLabel[32];
-			FormatRankLabel(rankLabel, sizeof(rankLabel), report.rank);
-			auto AppendRow = [&](const char* type,
-				const uint32_t N_owned,
-				const uint32_t N_outer, const uint32_t N_halo,
-				const uint32_t N_sentMigrated, const uint32_t N_recvMigrated,
-				const uint64_t N_sentHalo, const uint64_t N_recvHalo)
+			rows.push_back({ blockLabel, type, std::to_string(N_owned),
+				type[0] == 'F' ? std::to_string(N_outer) : "-",
+				std::to_string(N_halo),
+				std::to_string(N_sentMigrated) + "/" + std::to_string(N_recvMigrated),
+				std::to_string(N_sentHalo) + "/" + std::to_string(N_recvHalo) });
+			for (size_t i = 0; i < widths.size(); i++)
 			{
-				rows.push_back({ rankLabel, type, std::to_string(N_owned),
-					type[0] == 'F' ? std::to_string(N_outer) : "-",
-					std::to_string(N_halo),
-					std::to_string(N_sentMigrated) + "/" + std::to_string(N_recvMigrated),
-					std::to_string(N_sentHalo) + "/" + std::to_string(N_recvHalo) });
-				for (size_t i = 0; i < widths.size(); i++)
-				{
-					widths[i] = std::max(widths[i], static_cast<int>(rows.back()[i].size()));
-				}
-				rankLabel[0] = '\0';
-			};
+				widths[i] = std::max(widths[i], static_cast<int>(rows.back()[i].size()));
+			}
+			blockLabel[0] = '\0';
+		};
 
-			if (hasF)
+		if (static_cast<int>(reports.size()) <= DIST_DIAGNOSTICS_RANK_TABLE_LIMIT)
+		{
+			// one block per rank
+			rows.reserve(reports.size() * 3);
+			for (const DistRankStepReport& report : reports)
 			{
-				AppendRow("F", report.N_ownedF, report.N_outerF, report.N_haloF,
-					report.N_sentMigratedF, report.N_recvMigratedF, report.N_sentHaloF, report.N_recvHaloF);
+				FormatRankLabel(blockLabel, sizeof(blockLabel), report.rank);
+				if (hasF)
+				{
+					AppendRow("F", report.N_ownedF, report.N_outerF, report.N_haloF,
+						report.N_sentMigratedF, report.N_recvMigratedF, report.N_sentHaloF, report.N_recvHaloF);
+				}
+				if (hasB)
+				{
+					AppendRow("B", report.N_ownedB, 0, report.N_haloB,
+						report.N_sentMigratedB, report.N_recvMigratedB, report.N_sentHaloB, report.N_recvHaloB);
+				}
+				if (hasR)
+				{
+					AppendRow("R", report.N_ownedR, 0, report.N_haloR,
+						report.N_sentMigratedR, report.N_recvMigratedR, report.N_sentHaloR, report.N_recvHaloR);
+				}
 			}
-			if (hasB)
+		}
+		else
+		{
+			// one block per statistic over all ranks
+			const auto ownedF = ReportFieldStats(reports, &DistRankStepReport::N_ownedF);
+			const auto outerF = ReportFieldStats(reports, &DistRankStepReport::N_outerF);
+			const auto haloF = ReportFieldStats(reports, &DistRankStepReport::N_haloF);
+			const auto sentMigratedF = ReportFieldStats(reports, &DistRankStepReport::N_sentMigratedF);
+			const auto recvMigratedF = ReportFieldStats(reports, &DistRankStepReport::N_recvMigratedF);
+			const auto sentHaloF = ReportFieldStats(reports, &DistRankStepReport::N_sentHaloF);
+			const auto recvHaloF = ReportFieldStats(reports, &DistRankStepReport::N_recvHaloF);
+
+			const auto ownedB = ReportFieldStats(reports, &DistRankStepReport::N_ownedB);
+			const auto haloB = ReportFieldStats(reports, &DistRankStepReport::N_haloB);
+			const auto sentMigratedB = ReportFieldStats(reports, &DistRankStepReport::N_sentMigratedB);
+			const auto recvMigratedB = ReportFieldStats(reports, &DistRankStepReport::N_recvMigratedB);
+			const auto sentHaloB = ReportFieldStats(reports, &DistRankStepReport::N_sentHaloB);
+			const auto recvHaloB = ReportFieldStats(reports, &DistRankStepReport::N_recvHaloB);
+
+			const auto ownedR = ReportFieldStats(reports, &DistRankStepReport::N_ownedR);
+			const auto haloR = ReportFieldStats(reports, &DistRankStepReport::N_haloR);
+			const auto sentMigratedR = ReportFieldStats(reports, &DistRankStepReport::N_sentMigratedR);
+			const auto recvMigratedR = ReportFieldStats(reports, &DistRankStepReport::N_recvMigratedR);
+			const auto sentHaloR = ReportFieldStats(reports, &DistRankStepReport::N_sentHaloR);
+			const auto recvHaloR = ReportFieldStats(reports, &DistRankStepReport::N_recvHaloR);
+
+			const std::array<const char*, 4> statLabels{ "sum", "min", "avg", "max" };
+			for (size_t s = 0; s < statLabels.size(); s++)
 			{
-				AppendRow("B", report.N_ownedB, 0, report.N_haloB,
-					report.N_sentMigratedB, report.N_recvMigratedB, report.N_sentHaloB, report.N_recvHaloB);
-			}
-			if (hasR)
-			{
-				AppendRow("R", report.N_ownedR, 0, report.N_haloR,
-					report.N_sentMigratedR, report.N_recvMigratedR, report.N_sentHaloR, report.N_recvHaloR);
+				std::snprintf(blockLabel, sizeof(blockLabel), "%s", statLabels[s]);
+				if (hasF)
+				{
+					AppendRow("F", ownedF[s], outerF[s], haloF[s],
+						sentMigratedF[s], recvMigratedF[s], sentHaloF[s], recvHaloF[s]);
+				}
+				if (hasB)
+				{
+					AppendRow("B", ownedB[s], 0, haloB[s],
+						sentMigratedB[s], recvMigratedB[s], sentHaloB[s], recvHaloB[s]);
+				}
+				if (hasR)
+				{
+					AppendRow("R", ownedR[s], 0, haloR[s],
+						sentMigratedR[s], recvMigratedR[s], sentHaloR[s], recvHaloR[s]);
+				}
 			}
 		}
 
@@ -1033,22 +1092,53 @@ namespace
 			"r", "redist", "plan", "halo", "load", "misc", "");
 		PrintLine(N_lines, "%s", Sim::CLI_SEPARATOR.c_str());
 
-		for (const DistRankTimingSummary& summary : summaries)
+		auto PrintRow = [&](const char* label,
+			const uint64_t redistributionAvgNs, const uint64_t planRebuildAvgNs,
+			const uint64_t haloFieldExchangeAvgNs, const uint64_t loadBalancingAvgNs,
+			const uint64_t miscAvgNs)
 		{
-			char rankLabel[32];
-			FormatRankLabel(rankLabel, sizeof(rankLabel), summary.rank);
-
 			PrintLine(N_lines,
 				"%-3s | %12.2f | %12.2f | %12.2f | %12.2f | %12.2f | %9s",
-				rankLabel,
-				Bench::ConvertFromNs(
-					unit,
-					summary.redistributionAvgNs),
-				Bench::ConvertFromNs(unit, summary.planRebuildAvgNs),
-				Bench::ConvertFromNs(unit, summary.haloFieldExchangeAvgNs),
-				Bench::ConvertFromNs(unit, summary.loadBalancingAvgNs),
-				Bench::ConvertFromNs(unit, summary.miscAvgNs),
+				label,
+				Bench::ConvertFromNs(unit, redistributionAvgNs),
+				Bench::ConvertFromNs(unit, planRebuildAvgNs),
+				Bench::ConvertFromNs(unit, haloFieldExchangeAvgNs),
+				Bench::ConvertFromNs(unit, loadBalancingAvgNs),
+				Bench::ConvertFromNs(unit, miscAvgNs),
 				unitLabel);
+		};
+
+		if (static_cast<int>(summaries.size()) <= DIST_DIAGNOSTICS_RANK_TABLE_LIMIT)
+		{
+			// one row per rank
+			for (const DistRankTimingSummary& summary : summaries)
+			{
+				char rankLabel[32];
+				FormatRankLabel(rankLabel, sizeof(rankLabel), summary.rank);
+				PrintRow(rankLabel,
+					summary.redistributionAvgNs, summary.planRebuildAvgNs,
+					summary.haloFieldExchangeAvgNs, summary.loadBalancingAvgNs,
+					summary.miscAvgNs);
+			}
+		}
+		else
+		{
+			// one row per statistic over all ranks
+			const auto redistribution = ReportFieldStats(summaries, &DistRankTimingSummary::redistributionAvgNs);
+			const auto planRebuild = ReportFieldStats(summaries, &DistRankTimingSummary::planRebuildAvgNs);
+			const auto haloFieldExchange = ReportFieldStats(summaries, &DistRankTimingSummary::haloFieldExchangeAvgNs);
+			const auto loadBalancing = ReportFieldStats(summaries, &DistRankTimingSummary::loadBalancingAvgNs);
+			const auto misc = ReportFieldStats(summaries, &DistRankTimingSummary::miscAvgNs);
+
+			// index 0 of the field statistics is the sum
+			const std::array<const char*, 3> statLabels{ "min", "avg", "max" };
+			for (size_t s = 0; s < statLabels.size(); s++)
+			{
+				PrintRow(statLabels[s],
+					redistribution[s + 1], planRebuild[s + 1],
+					haloFieldExchange[s + 1], loadBalancing[s + 1],
+					misc[s + 1]);
+			}
 		}
 	}
 
@@ -1105,48 +1195,11 @@ namespace
 		std::printf("%s", table.c_str());
 	}
 
-	void PrintAggregateTable(
+	void PrintStepTimeLine(
 		int& N_lines,
 		const std::vector<DistRankStepReport>& reports,
 		const Sim::SimParams& params)
 	{
-		const uint64_t totalOwnedFluid =
-			SumReportField(reports, &DistRankStepReport::N_ownedF);
-		const uint64_t totalHaloFluid =
-			SumReportField(reports, &DistRankStepReport::N_haloF);
-		const uint64_t totalOwnedBoundary =
-			SumReportField(reports, &DistRankStepReport::N_ownedB);
-		const uint64_t totalHaloBoundary =
-			SumReportField(reports, &DistRankStepReport::N_haloB);
-		const uint64_t totalOwnedRigid =
-			SumReportField(reports, &DistRankStepReport::N_ownedR);
-		const uint64_t totalHaloRigid =
-			SumReportField(reports, &DistRankStepReport::N_haloR);
-		const uint64_t totalMigrationSent =
-			SumReportField(reports, &DistRankStepReport::N_sentMigratedF);
-		const uint64_t totalMigrationReceived =
-			SumReportField(reports, &DistRankStepReport::N_recvMigratedF);
-		const uint64_t totalHaloFluidSent =
-			SumReportField(reports, &DistRankStepReport::N_sentHaloF);
-		const uint64_t totalHaloFluidReceived =
-			SumReportField(reports, &DistRankStepReport::N_recvHaloF);
-		const uint64_t totalBoundaryMigrationSent =
-			SumReportField(reports, &DistRankStepReport::N_sentMigratedB);
-		const uint64_t totalBoundaryMigrationReceived =
-			SumReportField(reports, &DistRankStepReport::N_recvMigratedB);
-		const uint64_t totalHaloBoundarySent =
-			SumReportField(reports, &DistRankStepReport::N_sentHaloB);
-		const uint64_t totalHaloBoundaryReceived =
-			SumReportField(reports, &DistRankStepReport::N_recvHaloB);
-		const uint64_t totalRigidMigrationSent =
-			SumReportField(reports, &DistRankStepReport::N_sentMigratedR);
-		const uint64_t totalRigidMigrationReceived =
-			SumReportField(reports, &DistRankStepReport::N_recvMigratedR);
-		const uint64_t totalHaloRigidSent =
-			SumReportField(reports, &DistRankStepReport::N_sentHaloR);
-		const uint64_t totalHaloRigidReceived =
-			SumReportField(reports, &DistRankStepReport::N_recvHaloR);
-
 		const double latestMin =
 			Bench::ConvertFromNs(params.timeUnit,
 				MinReportField(reports, &DistRankStepReport::totalStepLatestNs));
@@ -1160,27 +1213,7 @@ namespace
 
 		const char* timeUnitStr = Bench::UnitLabel(params.timeUnit);
 		PrintLine(N_lines,
-			"particles | owned F %" PRIu64 " | halo F %" PRIu64
-			" | owned B %" PRIu64 " | halo B %" PRIu64
-			" | owned R %" PRIu64 " | halo R %" PRIu64,
-			totalOwnedFluid, totalHaloFluid,
-			totalOwnedBoundary, totalHaloBoundary,
-			totalOwnedRigid, totalHaloRigid);
-		PrintLine(N_lines,
-			"traffic   | migrated F %" PRIu64 " / %" PRIu64
-			" | halo F sent/recv %" PRIu64 " / %" PRIu64
-			" | migrated B %" PRIu64 " / %" PRIu64
-			" | halo B sent/recv %" PRIu64 " / %" PRIu64
-			" | migrated R %" PRIu64 " / %" PRIu64
-			" | halo R sent/recv %" PRIu64 " / %" PRIu64,
-			totalMigrationSent, totalMigrationReceived,
-			totalHaloFluidSent, totalHaloFluidReceived,
-			totalBoundaryMigrationSent, totalBoundaryMigrationReceived,
-			totalHaloBoundarySent, totalHaloBoundaryReceived,
-			totalRigidMigrationSent, totalRigidMigrationReceived,
-			totalHaloRigidSent, totalHaloRigidReceived);
-		PrintLine(N_lines,
-			"timing    | min/avg/max %.3f / %.3f / %.3f %s | slowest rank %d",
+			"step time | min/avg/max %.3f / %.3f / %.3f %s | slowest rank %d",
 			latestMin, latestAvg, latestMax, timeUnitStr, slowestRank);
 	}
 
@@ -1222,22 +1255,17 @@ namespace
 		elapsedS = std::max(elapsedS, 1e-14);
 
 		int N_lines = 0;
-		if (static_cast<int>(reports.size()) <= DIST_DIAGNOSTICS_RANK_TABLE_LIMIT)
+		PrintParticleTable(N_lines, reports);
+		if (static_cast<int>(reports.size()) > DIST_DIAGNOSTICS_RANK_TABLE_LIMIT)
 		{
-			PrintParticleTable(N_lines, reports);
-		}
-		else
-		{
-			PrintAggregateTable(N_lines, reports, params);
+			PrintLine(N_lines);
+			PrintStepTimeLine(N_lines, reports, params);
 		}
 
 		PrintLine(N_lines);
 		PrintBenchmarkSummaryTable(N_lines, benchReports, benchOps, params.timeUnit);
-		if (static_cast<int>(benchReports.size()) <= DIST_DIAGNOSTICS_RANK_TABLE_LIMIT)
-		{
-			PrintLine(N_lines);
-			PrintRankTimingTable(N_lines, benchReports, benchOps, params.timeUnit);
-		}
+		PrintLine(N_lines);
+		PrintRankTimingTable(N_lines, benchReports, benchOps, params.timeUnit);
 		PrintLine(N_lines);
 		const uint64_t processResidentMax = MaxReportField(
 			reports, &DistRankStepReport::N_processResidentBytes);
