@@ -319,7 +319,6 @@ bool DistSimulationMgr::SaveCheckpoint(
 			manifest["globalFluidCount"] = N_expectedGlobalF_;
 			manifest["globalBoundaryCount"] = N_expectedGlobalB_;
 			manifest["globalRigidCount"] = N_expectedGlobalR_;
-			manifest["boundaryParticleIdEnd"] = particleIdEndB_;
 			manifest["fluidIdChecksum"] = expectedOwnedIdChecksumF_;
 			manifest["boundaryIdChecksum"] = expectedOwnedIdChecksumB_;
 			manifest["rigidIdChecksum"] = expectedOwnedIdChecksumR_;
@@ -392,7 +391,6 @@ bool DistSimulationMgr::LoadCheckpoint(
 		N_expectedGlobalF_ = Export::CheckpointUint64(manifest.at("globalFluidCount"));
 		N_expectedGlobalB_ = Export::CheckpointUint64(manifest.at("globalBoundaryCount"));
 		N_expectedGlobalR_ = Export::CheckpointUint64(manifest.at("globalRigidCount"));
-		particleIdEndB_ = Export::CheckpointUint64(manifest.at("boundaryParticleIdEnd"));
 		expectedOwnedIdChecksumF_ = Export::CheckpointUint64(manifest.at("fluidIdChecksum"));
 		expectedOwnedIdChecksumB_ = Export::CheckpointUint64(manifest.at("boundaryIdChecksum"));
 		expectedOwnedIdChecksumR_ = Export::CheckpointUint64(manifest.at("rigidIdChecksum"));
@@ -400,7 +398,7 @@ bool DistSimulationMgr::LoadCheckpoint(
 		meshIdBeginB_ = meshId.is_null()
 			? std::nullopt
 			: std::optional<uint64_t>(Export::CheckpointUint64(meshId));
-		if (meshIdBeginB_ && *meshIdBeginB_ >= particleIdEndB_)
+		if (meshIdBeginB_ && *meshIdBeginB_ >= N_expectedGlobalB_)
 		{
 			throw std::runtime_error("Checkpoint boundary mesh particle ID is outside the global boundary range.");
 		}

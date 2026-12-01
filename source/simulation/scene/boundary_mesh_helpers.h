@@ -147,21 +147,11 @@ namespace Scene
 				params.surfaceSamplingMinDistanceB,
 				params.surfaceSamplingMaxDistanceB,
 				params.surfaceSamplingCoverageProbeSpacingB);
-
-			// sample only the part of the surface inside an active build region
-			SurfaceSamplingRegion region
-			{
-				.meshCenter = boundaryMeshCenterOfPosition,
-				.meshOrientation = boundaryMeshOrientation,
-			};
-			const bool hasRegion = scenarioMgr.GetBuildRegion(region.min, region.max);
-			sampling = sampler.Sample(hasRegion ? &region : nullptr);
+			sampling = sampler.Sample();
 		}
 
 		scenarioMgr.BuildBoundary_FromSurfaceSamples(
 			std::move(sampling.acceptedSamples),
-			std::move(sampling.sampleKeys),
-			sampling.N_sampleKeys,
 			boundaryMeshCenterOfPosition,
 			boundaryMeshOrientation,
 			dst,

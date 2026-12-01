@@ -3,7 +3,6 @@
 
 // external
 #include <cstdint>
-#include <glm/mat3x3.hpp>
 #include <glm/vec3.hpp>
 #include <memory>
 #include <vector>
@@ -26,20 +25,9 @@ namespace Scene
 		float surfaceArea = 0.0f;
 	};
 
-	// world-space bounds and mesh pose restricting the sampling to a part of the surface
-	struct SurfaceSamplingRegion
-	{
-		glm::vec3 min{ 0.0f };
-		glm::vec3 max{ 0.0f };
-		glm::vec3 meshCenter{ 0.0f };      // world position of the mesh-local origin
-		glm::mat3 meshOrientation{ 1.0f }; // mesh-local to world rotation
-	};
-
 	struct SurfaceSamplingResult
 	{
 		std::vector<glm::vec3> acceptedSamples;
-		std::vector<uint64_t> sampleKeys; // key per sample, independent of the sampled region
-		uint64_t N_sampleKeys = 0;        // exclusive end of the key range of the whole surface
 		SurfaceSamplingStats stats;
 	};
 
@@ -60,9 +48,7 @@ namespace Scene
 		SurfaceSampler(const SurfaceSampler&) = delete;
 		SurfaceSampler& operator=(const SurfaceSampler&) = delete;
 
-		// samples the whole surface, or the part inside a region plus a margin
-		// (samples in the margin can differ from those of the whole surface)
-		SurfaceSamplingResult Sample(const SurfaceSamplingRegion* region = nullptr);
+		SurfaceSamplingResult Sample();
 
 	private:
 

@@ -212,7 +212,6 @@ namespace Dist
 		uint64_t N_expectedGlobalF_ = 0;
 		uint64_t N_expectedGlobalB_ = 0;
 		uint64_t N_expectedGlobalR_ = 0;
-		uint64_t particleIdEndB_ = 0; // exclusive end of the boundary particle IDs
 		uint64_t expectedOwnedIdChecksumF_ = 0;
 		uint64_t expectedOwnedIdChecksumB_ = 0;
 		uint64_t expectedOwnedIdChecksumR_ = 0;
