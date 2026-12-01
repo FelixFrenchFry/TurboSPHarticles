@@ -17,27 +17,6 @@
 
 using namespace Dist;
 
-const char* RankOwnedParticleCountMetric::Name() const
-{
-	return "RankOwnedParticleCount";
-}
-
-double RankOwnedParticleCountMetric::Evaluate(const RankLoadSample& sample)
-{
-	// TODO: restore a boundary-particle weight when boundary work is modeled?
-	return static_cast<double>(sample.N_ownedF);
-}
-
-const char* RankBackendStepTimeMetric::Name() const
-{
-	return "RankBackendStepTime";
-}
-
-double RankBackendStepTimeMetric::Evaluate(const RankLoadSample& sample)
-{
-	return static_cast<double>(sample.rankBackendStepTimeNs);
-}
-
 PeriodicTrigger::PeriodicTrigger(const uint32_t intervalSteps)
 	: intervalSteps_(intervalSteps)
 {
@@ -108,21 +87,6 @@ bool SustainedImbalanceTrigger::ShouldRebalance(const LoadBalanceSnapshot& snaps
 	return true;
 }
 
-std::unique_ptr<ILoadMetric> Dist::MakeLoadMetric(const Base::LoadBalanceMetric method)
-{
-	switch (method)
-	{
-	case Base::LoadBalanceMetric::Disabled:
-		return nullptr;
-	case Base::LoadBalanceMetric::RankOwnedParticleCount:
-		return std::make_unique<RankOwnedParticleCountMetric>();
-	case Base::LoadBalanceMetric::RankBackendStepTime:
-		return std::make_unique<RankBackendStepTimeMetric>();
-	}
-
-	throw std::runtime_error("Unsupported load balance metric requested.");
-}
-
 std::unique_ptr<IRebalanceTrigger> Dist::MakeRebalanceTrigger(
 	const Base::LoadBalanceTrigger method,
 	const uint32_t intervalSteps,
@@ -151,14 +115,12 @@ bool LoadBalanceMgr::Configure(
 	if (failMsg) { failMsg->clear(); }
 
 	// reset selected policies
-	loadMetric_.reset();
 	rebalanceTrigger_.reset();
 	weightModel_ = params.loadBalanceWeightModel;
+	if (!Enabled()) { return true; }
 
 	try
 	{
-		loadMetric_ = MakeLoadMetric(params.loadBalanceMetric);
-		if (!loadMetric_) { return true; }
 
 		// create trigger with the configured limits
 		rebalanceTrigger_ = MakeRebalanceTrigger(
@@ -171,7 +133,7 @@ bool LoadBalanceMgr::Configure(
 	catch (const std::exception& ex)
 	{
 		if (failMsg) { *failMsg = ex.what(); }
-		loadMetric_.reset();
+		weightModel_ = Base::LoadBalanceWeightModel::Disabled;
 		rebalanceTrigger_.reset();
 		return false;
 	}
@@ -196,10 +158,15 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	{
 		try
 		{
-			localLoad = loadMetric_->Evaluate(localSample);
+			// owned particles weighted like the repartition profile bins
+			const ParticleTypeWeights weights = ParticleTypeWeightsOf(weightModel_);
+			localLoad =
+				static_cast<double>(weights.weightF) * localSample.N_ownedF +
+				static_cast<double>(weights.weightB) * localSample.N_ownedB +
+				static_cast<double>(weights.weightR) * localSample.N_ownedR;
 			if (!std::isfinite(localLoad) || localLoad < 0.0)
 			{
-				throw std::runtime_error("Load balance metric produced an invalid rank load.");
+				throw std::runtime_error("Load balance weight model produced an invalid rank load.");
 			}
 		}
 		catch (const std::exception& ex)

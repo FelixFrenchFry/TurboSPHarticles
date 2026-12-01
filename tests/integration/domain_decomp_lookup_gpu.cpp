@@ -183,7 +183,7 @@ namespace
 			{ .x = xPos, .y = yPos, .z = zPos }, binning, profile.ownedFluidByUnit, "fluid");
 
 		const std::vector<double> loadByRank(static_cast<uint64_t>(N_ranks), 1.0);
-		decomp.Repartition(profile, loadByRank, Base::LoadBalanceWeightModel::OwnedParticleCount);
+		decomp.Repartition(profile, loadByRank, Base::LoadBalanceWeightModel::MemoryWeighted);
 	}
 
 	// device profile bins match the host binning, also next to the bin edges and outside the global domain
@@ -314,31 +314,56 @@ namespace
 {
 	const Dist::AABB slabTestBounds{ { 0.0f, 0.0f, 0.0f }, { 2.0f, 1.0f, 1.5f } };
 
-	// repartitions with uniformly random fluid inside the box and returns the chosen slab axis
-	int RepartitionSlabsWithFluidBox(Dist::IDomainDecomp& decomp, const glm::vec3& boxMin, const glm::vec3& boxMax)
+	struct BoxPositions
 	{
-		std::mt19937 rng(91);
-		std::uniform_real_distribution<float> unit(0.0f, 1.0f);
-		std::vector<float> xPos(20000), yPos(20000), zPos(20000);
-		for (uint64_t i = 0; i < xPos.size(); i++)
-		{
-			xPos[i] = boxMin.x + (boxMax.x - boxMin.x) * unit(rng);
-			yPos[i] = boxMin.y + (boxMax.y - boxMin.y) * unit(rng);
-			zPos[i] = boxMin.z + (boxMax.z - boxMin.z) * unit(rng);
-		}
+		std::vector<float> x;
+		std::vector<float> y;
+		std::vector<float> z;
+	};
 
+	// uniformly random positions inside the box
+	BoxPositions MakeBoxPositions(const glm::vec3& boxMin, const glm::vec3& boxMax, const uint32_t N, const uint32_t seed)
+	{
+		std::mt19937 rng(seed);
+		std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+		BoxPositions positions{ std::vector<float>(N), std::vector<float>(N), std::vector<float>(N) };
+		for (uint32_t i = 0; i < N; i++)
+		{
+			positions.x[i] = boxMin.x + (boxMax.x - boxMin.x) * unit(rng);
+			positions.y[i] = boxMin.y + (boxMax.y - boxMin.y) * unit(rng);
+			positions.z[i] = boxMin.z + (boxMax.z - boxMin.z) * unit(rng);
+		}
+		return positions;
+	}
+
+	// repartitions four slabs from fluid and boundary positions and returns the new layout
+	Dist::DomainDecompLookupData RepartitionSlabs(
+		Dist::IDomainDecomp& decomp,
+		const BoxPositions& fluid,
+		const BoxPositions& boundary,
+		const Base::LoadBalanceWeightModel weightModel)
+	{
 		Dist::DomainDecompProfileBinning binning;
 		decomp.FillProfileBinning(binning);
 		Dist::DomainDecompRepartitionProfile profile;
 		Dist::ResetRepartitionProfile(binning, profile);
 		Dist::AccumulateRepartitionProfile(
-			{ .x = xPos, .y = yPos, .z = zPos }, binning, profile.ownedFluidByUnit, "fluid");
+			{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, binning, profile.ownedFluidByUnit, "fluid");
+		Dist::AccumulateRepartitionProfile(
+			{ .x = boundary.x, .y = boundary.y, .z = boundary.z }, binning, profile.ownedBoundaryByUnit, "boundary");
 		const std::vector<double> loadByRank(4, 1.0);
-		decomp.Repartition(profile, loadByRank, Base::LoadBalanceWeightModel::OwnedParticleCount);
+		decomp.Repartition(profile, loadByRank, weightModel);
 
 		Dist::DomainDecompLookupData data;
 		decomp.FillLookupData(data);
-		return data.splitAxis;
+		return data;
+	}
+
+	// repartitions with uniformly random fluid inside the box and returns the chosen slab axis
+	int RepartitionSlabsWithFluidBox(Dist::IDomainDecomp& decomp, const glm::vec3& boxMin, const glm::vec3& boxMax)
+	{
+		return RepartitionSlabs(
+			decomp, MakeBoxPositions(boxMin, boxMax, 20000, 91), {}, Base::LoadBalanceWeightModel::MemoryWeighted).splitAxis;
 	}
 
 	// slabs split along the widest fluid axis, and later repartitions switch only when another axis is 1.25x wider
@@ -359,5 +384,46 @@ namespace
 		// a new build forgets the previous axis, so the first repartition takes the widest axis outright
 		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 4 });
 		EXPECT_EQ(RepartitionSlabsWithFluidBox(*decomp, { 0.0f, 0.0f, 0.0f }, { 0.9f, 1.0f, 0.2f }), 1);
+	}
+
+	// thin boundary walls at both x faces of the domain do not widen the weighted spread of the x axis
+	TEST(SlabDecompTests, IgnoresThinBoundaryWallsInAxisChoice)
+	{
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Slabs);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 4 });
+
+		const BoxPositions fluid = MakeBoxPositions({ 0.0f, 0.0f, 0.0f }, { 0.2f, 0.2f, 1.5f }, 20000, 92);
+		BoxPositions walls = MakeBoxPositions({ 0.0f, 0.0f, 0.0f }, { 0.001f, 1.0f, 1.5f }, 100, 93);
+		const BoxPositions farWall = MakeBoxPositions({ 1.999f, 0.0f, 0.0f }, { 2.0f, 1.0f, 1.5f }, 100, 94);
+		walls.x.insert(walls.x.end(), farWall.x.begin(), farWall.x.end());
+		walls.y.insert(walls.y.end(), farWall.y.begin(), farWall.y.end());
+		walls.z.insert(walls.z.end(), farWall.z.begin(), farWall.z.end());
+
+		EXPECT_EQ(RepartitionSlabs(*decomp, fluid, walls, Base::LoadBalanceWeightModel::MemoryWeighted).splitAxis, 2);
+	}
+
+	// memory weights count the boundary particles into the slab walls far more than compute weights
+	TEST(SlabDecompTests, MemoryWeightsCountBoundaryParticles)
+	{
+		const BoxPositions fluid = MakeBoxPositions({ 0.0f, 0.0f, 0.0f }, { 2.0f, 0.2f, 0.2f }, 20000, 95);
+		const BoxPositions boundary = MakeBoxPositions({ 1.5f, 0.0f, 0.0f }, { 2.0f, 0.2f, 0.2f }, 20000, 96);
+
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Slabs);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 4 });
+		const Dist::DomainDecompLookupData memoryLayout =
+			RepartitionSlabs(*decomp, fluid, boundary, Base::LoadBalanceWeightModel::MemoryWeighted);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 4 });
+		const Dist::DomainDecompLookupData computeLayout =
+			RepartitionSlabs(*decomp, fluid, boundary, Base::LoadBalanceWeightModel::ComputeWeighted);
+
+		// the middle wall splits the weight in half, at x = 1 + weightB / weightF while that stays within [1, 1.5]
+		const auto expectedWall = [](const Dist::ParticleTypeWeights& weights)
+		{
+			return 1.0f + static_cast<float>(weights.weightB) / static_cast<float>(weights.weightF);
+		};
+		ASSERT_EQ(memoryLayout.splitAxis, 0);
+		ASSERT_EQ(computeLayout.splitAxis, 0);
+		EXPECT_NEAR(memoryLayout.splitPositions[2], expectedWall(Dist::MEMORY_PARTICLE_WEIGHTS), 0.05f);
+		EXPECT_NEAR(computeLayout.splitPositions[2], expectedWall(Dist::COMPUTE_PARTICLE_WEIGHTS), 0.05f);
 	}
 }

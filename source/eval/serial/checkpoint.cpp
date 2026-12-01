@@ -47,7 +47,7 @@ namespace Export
 		{
 			// a shared checkpoint is assigned to a new layout with fresh balancing history
 			for (const char* key : { "domainDecompMethod", "distHaloMode", "distHaloRadius",
-				"loadBalanceMetric", "loadBalanceTrigger", "loadBalanceWeightModel",
+				"loadBalanceTrigger", "loadBalanceWeightModel",
 				"loadBalanceThreshold", "loadBalanceSustainSteps", "loadBalanceCooldownSteps",
 				"loadBalanceIntervalSteps" })
 			{

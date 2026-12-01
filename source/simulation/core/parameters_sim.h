@@ -37,12 +37,10 @@ namespace Sim
 			Base::DomainDecompMethod::AABB_Slabs; // (distributed only)
 		Base::DistHaloMode distHaloMode =
 			Base::DistHaloMode::SingleHalo; // (distributed only)
-		Base::LoadBalanceMetric loadBalanceMetric =
-			Base::LoadBalanceMetric::Disabled; // (distributed only)
 		Base::LoadBalanceTrigger loadBalanceTrigger =
 			Base::LoadBalanceTrigger::SustainedImbalance; // (distributed only)
 		Base::LoadBalanceWeightModel loadBalanceWeightModel =
-			Base::LoadBalanceWeightModel::OwnedParticleCount; // (distributed only)
+			Base::LoadBalanceWeightModel::MemoryWeighted; // (distributed only)
 
 		// simulation state
 		bool simRunning         = false;

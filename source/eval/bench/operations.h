@@ -52,7 +52,7 @@ namespace Bench
 		Dist_HaloFieldExchange,             // field values of halo particles repeatedly exchanged during the solver steps
 		Dist_LoadBalancing,                 // evaluation of rank loads, load balancing policy, and optional domain repartitioning
 		Dist_Misc,                          // sim step barriers, metadata validation, and rigid body sync, etc...
-		Dist_RankBackendStep,               // rank-local backend step time used only for load balancing (OVERLAPS WITH THE OTHERS)
+		Dist_RankBackendStep,               // rank-local backend step time (OVERLAPS WITH THE OTHERS)
 
 		// totals
 		Total,                              // total time for one simulation step

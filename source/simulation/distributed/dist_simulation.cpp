@@ -1061,6 +1061,12 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 			AccumulateRepartitionProfile(
 				{ .x = probeXPosR, .y = probeYPosR, .z = probeZPosR },
 				binning, profile.ownedRigidByUnit, "rigid");
+
+			// the probe thins volumes by the particle size multiplier cubed and surfaces by its square,
+			// so scaling the fluid by the multiplier restores the real fluid to boundary and rigid ratio
+			const uint64_t probeFluidScale =
+				static_cast<uint64_t>(INITIAL_DOMAIN_DECOMP_PROFILE_PARTICLE_SIZE_MULTIPLIER);
+			for (uint64_t& binCount : profile.ownedFluidByUnit) { binCount *= probeFluidScale; }
 		}
 	}
 	catch (const std::exception& ex)
@@ -1095,6 +1101,7 @@ void DistSimulationMgr::ApplyInitialDomainDecompProfile(DomainDecompRepartitionP
 			throw std::runtime_error(
 				"Initial domain decomposition produced an invalid rank layout.");
 		}
+		LogSlabSplitAxis();
 	}
 	catch (const std::exception& ex)
 	{
@@ -1927,6 +1934,19 @@ void DistSimulationMgr::DisplayDistributedProgress(
 		BuildRankBenchReport());
 }
 
+void DistSimulationMgr::LogSlabSplitAxis()
+{
+	if (simParams_.domainDecompMethod != Base::DomainDecompMethod::AABB_Slabs || !mpiContext_.IsRoot()) { return; }
+
+	DomainDecompLookupData data{};
+	domainDecomp_->FillLookupData(data);
+	if (data.splitAxis == loggedSlabSplitAxis_) { return; }
+
+	constexpr const char* axisNames[] = { "X", "Y", "Z" };
+	SPDLOG_INFO("Slab domain decomp splits along the {} axis.", axisNames[data.splitAxis]);
+	loggedSlabSplitAxis_ = data.splitAxis;
+}
+
 bool DistSimulationMgr::UpdateLoadBalancing()
 {
 	if (!loadBalanceMgr_.Enabled()) { return true; }
@@ -1939,10 +1959,7 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 		.N_ownedR = particleStateR_.N_owned,
 		.N_haloF = particleStateF_.N_halo,
 		.N_haloB = particleStateB_.N_halo,
-		.N_haloR = particleStateR_.N_halo,
-		// (measurement is already one step old, since the record is finalized after load balancing)
-		.rankBackendStepTimeNs =
-			benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_RankBackendStep)
+		.N_haloR = particleStateR_.N_halo
 	};
 	std::string failMsg{};
 	bool shouldRebalance = false;
@@ -1964,6 +1981,7 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 		if (ok)
 		{
 			boundaryRedistributionRequired_ = true;
+			LogSlabSplitAxis();
 		}
 	}
 	if (!ok)

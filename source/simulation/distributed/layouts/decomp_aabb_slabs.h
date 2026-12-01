@@ -12,7 +12,7 @@
 
 namespace Dist
 {
-	// dynamically sized AABB slabs, split along the axis the fluid stretches the widest along
+	// dynamically sized AABB slabs, split along the axis the weighted particles spread the widest along
 	class Decomp_AABB_Slabs final : public IDomainDecomp
 	{
 	public:

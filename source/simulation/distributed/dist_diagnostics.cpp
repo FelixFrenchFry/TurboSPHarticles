@@ -1330,7 +1330,6 @@ namespace Dist
 
 		std::printf("%-30s = %s\n", "domain decomp method", Base::ToCString(params.domainDecompMethod));
 		std::printf("%-30s = %s\n", "distributed halo mode", Base::ToCString(params.distHaloMode));
-		std::printf("%-30s = %s\n", "load balance metric", Base::ToCString(params.loadBalanceMetric));
 		std::printf("%-30s = %s\n", "load balance trigger", Base::ToCString(params.loadBalanceTrigger));
 		std::printf("%-30s = %s\n", "load balance weight model",
 			Base::ToCString(params.loadBalanceWeightModel));

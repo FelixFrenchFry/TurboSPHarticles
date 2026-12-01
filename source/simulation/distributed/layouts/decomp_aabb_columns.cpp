@@ -193,12 +193,6 @@ void Decomp_AABB_Columns::Repartition(
 	const std::span<const double> loadByRank,
 	const Base::LoadBalanceWeightModel weightModel)
 {
-	if (weightModel != Base::LoadBalanceWeightModel::OwnedParticleCount)
-	{
-		throw std::runtime_error(
-			"Decomp_AABB_Columns does not support the requested repartition weight model.");
-	}
-
 	// validate rank loads against the current column layout
 	const int N_ranks = static_cast<int>(loadByRank.size());
 	if (!columnLayout_.IsValidForRankCount(N_ranks))
@@ -231,8 +225,8 @@ void Decomp_AABB_Columns::Repartition(
 	const AABBColumnCounts columnCounts = columnLayout_.ColumnCounts();
 	const float minSectionExtent = columnLayout_.HaloRadius();
 
-	// TODO: restore a boundary-particle weight when boundary work is modeled?
-	const std::span<const uint64_t> weightByBin = profile.ownedFluidByUnit;
+	// fluid, boundary, and rigid particles weighted by the load balance weight model
+	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile, ParticleTypeWeightsOf(weightModel));
 
 	// an empty profile carries no balancing information, so the current layout is kept
 	uint64_t totalWeight = 0;

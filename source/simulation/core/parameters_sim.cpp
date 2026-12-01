@@ -246,40 +246,6 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			return false;
 		};
 
-	auto ParseLoadBalanceMetric = [](const nlohmann::json& v, Base::LoadBalanceMetric& out) -> bool
-		{
-			if (v.is_string())
-			{
-				const std::string s = v.get<std::string>();
-				if (s == "Disabled")
-					{ out = Base::LoadBalanceMetric::Disabled; return true; }
-				if (s == "RankOwnedParticleCount")
-					{ out = Base::LoadBalanceMetric::RankOwnedParticleCount; return true; }
-				if (s == "RankBackendStepTime")
-					{ out = Base::LoadBalanceMetric::RankBackendStepTime; return true; }
-				return false;
-			}
-			else if (v.is_number_integer())
-			{
-				const int i = v.get<int>();
-				switch (i)
-				{
-				case 0:
-					out = Base::LoadBalanceMetric::Disabled;
-					return true;
-				case 1:
-					out = Base::LoadBalanceMetric::RankOwnedParticleCount;
-					return true;
-				case 2:
-					out = Base::LoadBalanceMetric::RankBackendStepTime;
-					return true;
-				default:
-					return false;
-				}
-			}
-			return false;
-		};
-
 	auto ParseLoadBalanceTrigger = [](const nlohmann::json& v, Base::LoadBalanceTrigger& out) -> bool
 		{
 			if (v.is_string())
@@ -316,19 +282,31 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			if (v.is_string())
 			{
 				const std::string s = v.get<std::string>();
-				if (s == "OwnedParticleCount")
-					{ out = Base::LoadBalanceWeightModel::OwnedParticleCount; return true; }
+				if (s == "Disabled")
+					{ out = Base::LoadBalanceWeightModel::Disabled; return true; }
+				if (s == "MemoryWeighted")
+					{ out = Base::LoadBalanceWeightModel::MemoryWeighted; return true; }
+				if (s == "ComputeWeighted")
+					{ out = Base::LoadBalanceWeightModel::ComputeWeighted; return true; }
 				return false;
 			}
 			else if (v.is_number_integer())
 			{
 				const int i = v.get<int>();
-				if (i == 0)
+				switch (i)
 				{
-					out = Base::LoadBalanceWeightModel::OwnedParticleCount;
+				case 0:
+					out = Base::LoadBalanceWeightModel::Disabled;
 					return true;
+				case 1:
+					out = Base::LoadBalanceWeightModel::MemoryWeighted;
+					return true;
+				case 2:
+					out = Base::LoadBalanceWeightModel::ComputeWeighted;
+					return true;
+				default:
+					return false;
 				}
-				return false;
 			}
 			return false;
 		};
@@ -429,20 +407,6 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			else
 			{
 				SPDLOG_WARN("Invalid 'distHaloMode' value in JSON.");
-				return false;
-			}
-		}
-
-		if (auto it = j.find("loadBalanceMetric"); it != j.end())
-		{
-			Base::LoadBalanceMetric metric;
-			if (ParseLoadBalanceMetric(*it, metric))
-			{
-				params_.loadBalanceMetric = metric;
-			}
-			else
-			{
-				SPDLOG_WARN("Invalid 'loadBalanceMetric' value in JSON.");
 				return false;
 			}
 		}
@@ -1112,7 +1076,6 @@ nlohmann::json Sim::ToJson(const SimParams& par)
 	j["rigidContactDiagonal"] = Base::ToCString(par.rigidContactDiagonal);
 	j["domainDecompMethod"] = Base::ToCString(par.domainDecompMethod);
 	j["distHaloMode"] = Base::ToCString(par.distHaloMode);
-	j["loadBalanceMetric"] = Base::ToCString(par.loadBalanceMetric);
 	j["loadBalanceTrigger"] = Base::ToCString(par.loadBalanceTrigger);
 	j["loadBalanceWeightModel"] = Base::ToCString(par.loadBalanceWeightModel);
 

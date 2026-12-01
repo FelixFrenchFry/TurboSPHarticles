@@ -5,9 +5,8 @@
   "rigidContactDiagonal": "Full",
   "domainDecompMethod": 0,
   "distHaloMode": 0,
-  "loadBalanceMetric": 1,
   "loadBalanceTrigger": 0,
-  "loadBalanceWeightModel": 0,
+  "loadBalanceWeightModel": 1,
 
   "maxSteps": -1,
   "timeStep": 0.0004,

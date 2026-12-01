@@ -166,6 +166,9 @@ namespace Dist
 		// [ rank-reduced ] evaluates load balancing after a completed and measured step
 		bool UpdateLoadBalancing();
 
+		// logs the split axis of slab decomps when it differs from the last logged one
+		void LogSlabSplitAxis();
+
 		// [ rank-reduced ] routes owned particles and replaces backend [ owned ][ halo ] storage
 		bool RedistributeRankLocalParticles(const Sim::SimParams& params);
 
@@ -220,6 +223,7 @@ namespace Dist
 		bool boundaryRedistributionRequired_ = true;
 		FluidSolverSyncMgr fluidSolverSyncMgr_{};
 		LoadBalanceMgr loadBalanceMgr_{};
+		int loggedSlabSplitAxis_ = -1;
 
 		// distributed step preparation
 		Sim::RigidBodyForceTorque rigidBodyForceTorque_{};

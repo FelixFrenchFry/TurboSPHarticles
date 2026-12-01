@@ -12,6 +12,7 @@
 #include <vector>
 
 // internal
+#include "source/base/enum_hub.h"
 #include "domain_geometry.h"
 
 
@@ -63,8 +64,7 @@ namespace Dist
 	{
 		// positions outside the global domain fall into the nearest bin
 		const double normalizedCoordinate = std::clamp(
-			static_cast<double>(position - axisMin) / static_cast<double>(axisExtent),
-			0.0, 1.0);
+			static_cast<double>(position - axisMin) / static_cast<double>(axisExtent), 0.0, 1.0);
 
 		return std::min(
 			static_cast<uint32_t>(normalizedCoordinate * binCountPerAxis),
@@ -138,18 +138,77 @@ namespace Dist
 		}
 	}
 
-	// span from the first occupied bin of a 1D histogram to the last
-	inline float WeightedAxisExtent(const std::vector<uint64_t>& axisWeightByBin, const float binLength)
+	// per-particle weights of the particle types under one load balance weight model
+	struct ParticleTypeWeights
 	{
-		const auto first = std::find_if(axisWeightByBin.begin(), axisWeightByBin.end(),
-			[](const uint64_t binWeight) { return binWeight > 0; });
-		if (first == axisWeightByBin.end()) { return 0.0f; }
+		uint64_t weightF = 0;
+		uint64_t weightB = 0;
+		uint64_t weightR = 0;
+	};
 
-		const auto last = std::find_if(axisWeightByBin.rbegin(), axisWeightByBin.rend(),
-			[](const uint64_t binWeight) { return binWeight > 0; });
-		const int64_t N_weightedBins = (axisWeightByBin.rend() - last) - (first - axisWeightByBin.begin());
+	// estimated relative memory usage per particle
+	inline constexpr ParticleTypeWeights MEMORY_PARTICLE_WEIGHTS{ .weightF = 100, .weightB = 30, .weightR = 150 };
 
-		return static_cast<float>(N_weightedBins) * binLength;
+	// estimated relative compute cost per particle
+	inline constexpr ParticleTypeWeights COMPUTE_PARTICLE_WEIGHTS{ .weightF = 100, .weightB = 5, .weightR = 25 };
+
+	// the disabled model keeps the memory weights for the startup decomp
+	inline ParticleTypeWeights ParticleTypeWeightsOf(const Base::LoadBalanceWeightModel weightModel)
+	{
+		return weightModel == Base::LoadBalanceWeightModel::ComputeWeighted
+			? COMPUTE_PARTICLE_WEIGHTS
+			: MEMORY_PARTICLE_WEIGHTS;
+	}
+
+	// weight of every profile bin, the weighted sum of its fluid, boundary, and rigid particles
+	inline std::vector<uint64_t> WeightedProfileBins(
+		const DomainDecompRepartitionProfile& profile,
+		const ParticleTypeWeights& weights)
+	{
+		const uint64_t N_bins = profile.ownedFluidByUnit.size();
+		if (profile.ownedBoundaryByUnit.size() != N_bins || profile.ownedRigidByUnit.size() != N_bins)
+		{
+			throw std::runtime_error("Cannot weight a repartition profile with inconsistent particle type bins.");
+		}
+
+		std::vector<uint64_t> weightByBin(N_bins);
+		for (uint64_t binIdx = 0; binIdx != N_bins; binIdx++)
+		{
+			weightByBin[binIdx] =
+				weights.weightF * profile.ownedFluidByUnit[binIdx] +
+				weights.weightB * profile.ownedBoundaryByUnit[binIdx] +
+				weights.weightR * profile.ownedRigidByUnit[binIdx];
+		}
+		return weightByBin;
+	}
+
+	// percentage of a 1D histogram's weight left out at each end by the weighted axis spread
+	inline constexpr uint64_t PROFILE_SPREAD_TAIL_PERCENT = 1;
+
+	// span between the bins where PROFILE_SPREAD_TAIL_PERCENT and 100 - PROFILE_SPREAD_TAIL_PERCENT
+	// percent of a 1D histogram's weight is reached
+	inline float WeightedAxisSpread(const std::vector<uint64_t>& axisWeightByBin, const float binLength)
+	{
+		uint64_t totalWeight = 0;
+		for (const uint64_t binWeight : axisWeightByBin) { totalWeight += binWeight; }
+		if (totalWeight == 0) { return 0.0f; }
+
+		const uint64_t tailWeight = totalWeight / 100 * PROFILE_SPREAD_TAIL_PERCENT;
+		const uint64_t N_bins = axisWeightByBin.size();
+		uint64_t firstBin = 0;
+		for (uint64_t cumulativeWeight = 0; firstBin != N_bins; firstBin++)
+		{
+			cumulativeWeight += axisWeightByBin[firstBin];
+			if (cumulativeWeight > tailWeight) { break; }
+		}
+		uint64_t lastBin = N_bins - 1;
+		for (uint64_t cumulativeWeight = 0; lastBin != 0; lastBin--)
+		{
+			cumulativeWeight += axisWeightByBin[lastBin];
+			if (cumulativeWeight > tailWeight) { break; }
+		}
+
+		return static_cast<float>(lastBin >= firstBin ? lastBin - firstBin + 1 : 1) * binLength;
 	}
 
 } // namespace Dist

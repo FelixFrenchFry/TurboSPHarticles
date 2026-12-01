@@ -25,7 +25,7 @@ namespace Dist
 {
 	class MpiContext;
 
-	// rank-local load observations used to evaluate different load metrics
+	// rank-local load observations, weighted into the rank load by the load balance weight model
 	struct RankLoadSample
 	{
 		uint64_t step = 0;
@@ -36,8 +36,6 @@ namespace Dist
 		uint32_t N_haloF = 0;
 		uint32_t N_haloB = 0;
 		uint32_t N_haloR = 0;
-
-		uint64_t rankBackendStepTimeNs = 0;
 	};
 
 	// globally visible load state used by rebalance triggers
@@ -49,34 +47,6 @@ namespace Dist
 		double meanLoad = 0.0;
 		double maxLoad = 0.0;
 		double relativeImbalance = 0.0;
-	};
-
-	class ILoadMetric
-	{
-	public:
-
-		virtual ~ILoadMetric() = default;
-
-		virtual const char* Name() const = 0;
-		virtual double Evaluate(const RankLoadSample& sample) = 0;
-	};
-
-	// turns load sample into load value from owned fluid particle counts
-	class RankOwnedParticleCountMetric final : public ILoadMetric
-	{
-	public:
-
-		const char* Name() const override;
-		double Evaluate(const RankLoadSample& sample) override;
-	};
-
-	// turns load sample into load value from the rank-local backend step duration
-	class RankBackendStepTimeMetric final : public ILoadMetric
-	{
-	public:
-
-		const char* Name() const override;
-		double Evaluate(const RankLoadSample& sample) override;
 	};
 
 	class IRebalanceTrigger
@@ -126,8 +96,6 @@ namespace Dist
 		uint32_t cooldownRemaining_ = 0;
 	};
 
-	std::unique_ptr<ILoadMetric> MakeLoadMetric(Base::LoadBalanceMetric method);
-
 	std::unique_ptr<IRebalanceTrigger> MakeRebalanceTrigger(
 		Base::LoadBalanceTrigger method,
 		uint32_t intervalSteps,
@@ -143,7 +111,7 @@ namespace Dist
 			const Sim::SimParams& params,
 			std::string* failMsg = nullptr);
 
-		// [ rank-reduced ] evaluates the local metric, gathers the rank loads, and broadcasts the trigger decision
+		// [ rank-reduced ] evaluates the local weighted load, gathers the rank loads, and broadcasts the trigger decision
 		bool EvaluateRebalanceTrigger(
 			const RankLoadSample& localSample,
 			const MpiContext& mpiContext,
@@ -159,16 +127,15 @@ namespace Dist
 			const MpiContext& mpiContext,
 			std::string* failMsg = nullptr);
 
-		bool Enabled() const { return loadMetric_ != nullptr; }
+		bool Enabled() const { return weightModel_ != Base::LoadBalanceWeightModel::Disabled; }
 
 		Mem::MemUsage GetScratchMemoryUsage() const;
 
 	private:
 
-		std::unique_ptr<ILoadMetric> loadMetric_{ nullptr };
 		std::unique_ptr<IRebalanceTrigger> rebalanceTrigger_{ nullptr };
 		Base::LoadBalanceWeightModel weightModel_ =
-			Base::LoadBalanceWeightModel::OwnedParticleCount;
+			Base::LoadBalanceWeightModel::Disabled;
 
 		// reusable gathered rank loads and spatial particle profile
 		std::vector<double> loadByRank_;

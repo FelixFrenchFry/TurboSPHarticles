@@ -88,12 +88,6 @@ void Decomp_AABB_Slabs::Repartition(
 	const std::span<const double> loadByRank,
 	const Base::LoadBalanceWeightModel weightModel)
 {
-	if (weightModel != Base::LoadBalanceWeightModel::OwnedParticleCount)
-	{
-		throw std::runtime_error(
-			"Decomp_AABB_Slabs does not support the requested repartition weight model.");
-	}
-
 	// validate rank loads against the current slab layout
 	const int N_ranks = static_cast<int>(loadByRank.size());
 	if (!slabLayout_.IsValidForRankCount(N_ranks))
@@ -125,12 +119,13 @@ void Decomp_AABB_Slabs::Repartition(
 	const AABB globalBounds = slabLayout_.GlobalExtentAABB();
 	const glm::vec3 extents = globalBounds.Extents();
 
-	// TODO: restore a boundary-particle weight when boundary work is modeled?
+	// fluid, boundary, and rigid particles weighted by the load balance weight model
 	// (one histogram per axis, every particle is counted once on each axis)
+	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile, ParticleTypeWeightsOf(weightModel));
 	std::array<std::vector<uint64_t>, 3> axisWeightByBin{};
 	for (int axis = 0; axis < 3; axis++)
 	{
-		const auto axisBegin = profile.ownedFluidByUnit.begin() + static_cast<int64_t>(axis) * PROFILE_BIN_COUNT;
+		const auto axisBegin = weightByBin.begin() + static_cast<int64_t>(axis) * PROFILE_BIN_COUNT;
 		axisWeightByBin[axis].assign(axisBegin, axisBegin + PROFILE_BIN_COUNT);
 	}
 
@@ -144,7 +139,7 @@ void Decomp_AABB_Slabs::Repartition(
 	std::array<bool, 3> splittableAxes{};
 	for (int axis = 0; axis < 3; axis++)
 	{
-		weightedExtents[axis] = WeightedAxisExtent(
+		weightedExtents[axis] = WeightedAxisSpread(
 			axisWeightByBin[axis],
 			extents[axis] / static_cast<float>(PROFILE_BIN_COUNT));
 		splittableAxes[axis] = extents[axis] >= static_cast<float>(N_ranks) * slabLayout_.HaloRadius();

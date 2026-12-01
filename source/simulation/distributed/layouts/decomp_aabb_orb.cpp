@@ -48,37 +48,67 @@ namespace
 		const float axisExtent = axisMax - axisMin;
 		beginBin = ProfileBinAtPosition(minPosition, axisMin, axisExtent, binCountPerAxis);
 
-		// include the last bin at the global wall
-		endBin = maxPosition >= axisMax
-			? binCountPerAxis
-			: ProfileBinAtPosition(maxPosition, axisMin, axisExtent, binCountPerAxis);
-
-		// a node thinner than one bin still covers the bin it starts in
-		endBin = std::max(endBin, beginBin + 1);
+		// include the partly covered bin at the upper edge
+		endBin = ProfileBinAtPosition(maxPosition, axisMin, axisExtent, binCountPerAxis) + 1;
 	}
 
-	// sum the region's weights into one histogram per axis
+	// share of each bin of the region inside the node, per axis
+	void FillBinCoverage(
+		const AABB& bounds,
+		const AABB& globalBounds,
+		const uint32_t binCountPerAxis,
+		const ProfileBinRegion& region,
+		std::array<std::vector<double>, 3>& coverageByBin)
+	{
+		for (int axis = 0; axis < 3; axis++)
+		{
+			const double binLength =
+				static_cast<double>(globalBounds.max[axis] - globalBounds.min[axis]) / binCountPerAxis;
+			coverageByBin[axis].assign(binCountPerAxis, 0.0);
+			for (uint32_t bin = region.beginBins[axis]; bin != region.endBins[axis]; bin++)
+			{
+				const double binMin = static_cast<double>(globalBounds.min[axis]) + bin * binLength;
+				const double coveredMin = std::max(binMin, static_cast<double>(bounds.min[axis]));
+				const double coveredMax = std::min(binMin + binLength, static_cast<double>(bounds.max[axis]));
+				coverageByBin[axis][bin] = std::clamp((coveredMax - coveredMin) / binLength, 0.0, 1.0);
+			}
+		}
+	}
+
+	// sum the region's weights into one histogram per axis, each bin scaled by its share inside the node
 	void AccumulateAxisWeights(
 		const std::span<const uint64_t> weightByBin,
 		const uint32_t binCountPerAxis,
 		const ProfileBinRegion& region,
+		const std::array<std::vector<double>, 3>& coverageByBin,
 		std::array<std::vector<uint64_t>, 3>& axisWeightByBin)
 	{
-		for (std::vector<uint64_t>& weights : axisWeightByBin) { weights.assign(binCountPerAxis, 0); }
+		std::array<std::vector<double>, 3> coveredWeightByBin{};
+		for (std::vector<double>& weights : coveredWeightByBin) { weights.assign(binCountPerAxis, 0.0); }
 
 		for (uint32_t binX = region.beginBins[0]; binX != region.endBins[0]; binX++)
 		{
 			for (uint32_t binY = region.beginBins[1]; binY != region.endBins[1]; binY++)
 			{
+				const double coverageXY = coverageByBin[0][binX] * coverageByBin[1][binY];
 				for (uint32_t binZ = region.beginBins[2]; binZ != region.endBins[2]; binZ++)
 				{
-					const uint64_t binWeight =
-						weightByBin[ProfileBinIdx(binX, binY, binZ, binCountPerAxis)];
+					const double binWeight = coverageXY * coverageByBin[2][binZ] *
+						static_cast<double>(weightByBin[ProfileBinIdx(binX, binY, binZ, binCountPerAxis)]);
 
-					axisWeightByBin[0][binX] += binWeight;
-					axisWeightByBin[1][binY] += binWeight;
-					axisWeightByBin[2][binZ] += binWeight;
+					coveredWeightByBin[0][binX] += binWeight;
+					coveredWeightByBin[1][binY] += binWeight;
+					coveredWeightByBin[2][binZ] += binWeight;
 				}
+			}
+		}
+
+		for (int axis = 0; axis < 3; axis++)
+		{
+			axisWeightByBin[axis].assign(binCountPerAxis, 0);
+			for (uint32_t bin = 0; bin != binCountPerAxis; bin++)
+			{
+				axisWeightByBin[axis][bin] = static_cast<uint64_t>(std::llround(coveredWeightByBin[axis][bin]));
 			}
 		}
 	}
@@ -172,12 +202,6 @@ void Decomp_AABB_Orb::Repartition(
 	const std::span<const double> loadByRank,
 	const Base::LoadBalanceWeightModel weightModel)
 {
-	if (weightModel != Base::LoadBalanceWeightModel::OwnedParticleCount)
-	{
-		throw std::runtime_error(
-			"Decomp_AABB_Orb does not support the requested repartition weight model.");
-	}
-
 	// validate rank loads against the current box layout
 	const int N_ranks = static_cast<int>(loadByRank.size());
 	if (!orbLayout_.IsValidForRankCount(N_ranks))
@@ -209,8 +233,8 @@ void Decomp_AABB_Orb::Repartition(
 	const glm::vec3 extents = globalBounds.Extents();
 	const float minSectionExtent = orbLayout_.HaloRadius();
 
-	// TODO: restore a boundary-particle weight when boundary work is modeled?
-	const std::span<const uint64_t> weightByBin = profile.ownedFluidByUnit;
+	// fluid, boundary, and rigid particles weighted by the load balance weight model
+	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile, ParticleTypeWeightsOf(weightModel));
 
 	// keep the current layout when the profile has no fluid weight to balance
 	uint64_t totalWeight = 0;
@@ -221,6 +245,7 @@ void Decomp_AABB_Orb::Repartition(
 	std::vector<AABBOrbNode> nodes = orbLayout_.Nodes();
 	std::vector<AABB> nodeBounds(nodes.size());
 	nodeBounds.front() = globalBounds;
+	std::array<std::vector<double>, 3> coverageByBin{};
 	std::array<std::vector<uint64_t>, 3> axisWeightByBin{};
 
 	// place the splits top-down
@@ -239,7 +264,8 @@ void Decomp_AABB_Orb::Repartition(
 				PROFILE_BIN_COUNT_PER_AXIS,
 				nodeRegion.beginBins[axis], nodeRegion.endBins[axis]);
 		}
-		AccumulateAxisWeights(weightByBin, PROFILE_BIN_COUNT_PER_AXIS, nodeRegion, axisWeightByBin);
+		FillBinCoverage(bounds, globalBounds, PROFILE_BIN_COUNT_PER_AXIS, nodeRegion, coverageByBin);
+		AccumulateAxisWeights(weightByBin, PROFILE_BIN_COUNT_PER_AXIS, nodeRegion, coverageByBin, axisWeightByBin);
 
 		// axes too short for two sections at the minimum extent cannot be split
 		std::array<float, 3> weightedExtents{};
@@ -247,7 +273,7 @@ void Decomp_AABB_Orb::Repartition(
 		int widestAxis = -1;
 		for (int axis = 0; axis < 3; axis++)
 		{
-			weightedExtents[axis] = WeightedAxisExtent(
+			weightedExtents[axis] = WeightedAxisSpread(
 				axisWeightByBin[axis],
 				extents[axis] / static_cast<float>(PROFILE_BIN_COUNT_PER_AXIS));
 			const float lowerLimit = bounds.min[axis] + minSectionExtent;

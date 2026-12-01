@@ -39,7 +39,7 @@ namespace Dist
 	private:
 
 		// fixed-resolution X/Y/Z histogram over the global domain
-		static constexpr uint32_t PROFILE_BIN_COUNT_PER_AXIS = 64;
+		static constexpr uint32_t PROFILE_BIN_COUNT_PER_AXIS = 128;
 		static constexpr uint32_t PROFILE_BIN_COUNT =
 			PROFILE_BIN_COUNT_PER_AXIS * PROFILE_BIN_COUNT_PER_AXIS * PROFILE_BIN_COUNT_PER_AXIS;
 

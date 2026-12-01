@@ -156,27 +156,6 @@ namespace Base
 	}
 	constexpr inline uint8_t GetIdx(const DistHaloMode v) { return static_cast<uint8_t>(v); }
 
-	enum class LoadBalanceMetric : uint8_t
-	{
-		Disabled,               // 0
-		RankOwnedParticleCount, // 1
-		RankBackendStepTime     // 2
-		// TODO: add metric for owned + halo particle count?
-	};
-	constexpr const char* ToCString(const LoadBalanceMetric v) noexcept
-	{
-		switch (v)
-		{
-		case LoadBalanceMetric::Disabled:
-			return "Disabled";
-		case LoadBalanceMetric::RankOwnedParticleCount:
-			return "RankOwnedParticleCount";
-		case LoadBalanceMetric::RankBackendStepTime:
-			return "RankBackendStepTime";
-		}
-		return "LoadBalanceMetric::<unknown>";
-	}
-
 	enum class LoadBalanceTrigger : uint8_t
 	{
 		Periodic,               // 0
@@ -195,16 +174,23 @@ namespace Base
 		return "LoadBalanceTrigger::<unknown>";
 	}
 
+	// per-type particle weights of both the rank loads and the domain decomp walls
 	enum class LoadBalanceWeightModel : uint8_t
 	{
-		OwnedParticleCount       // 0 owned fluid particle count
+		Disabled,                // 0 no rebalancing (startup reparitions use MemoryWeighted)
+		MemoryWeighted,          // 1 estimated memory per particle type
+		ComputeWeighted          // 2 estimated compute cost per particle type
 	};
 	constexpr const char* ToCString(const LoadBalanceWeightModel v) noexcept
 	{
 		switch (v)
 		{
-		case LoadBalanceWeightModel::OwnedParticleCount:
-			return "OwnedParticleCount";
+		case LoadBalanceWeightModel::Disabled:
+			return "Disabled";
+		case LoadBalanceWeightModel::MemoryWeighted:
+			return "MemoryWeighted";
+		case LoadBalanceWeightModel::ComputeWeighted:
+			return "ComputeWeighted";
 		}
 		return "LoadBalanceWeightModel::<unknown>";
 	}
