@@ -254,8 +254,11 @@ namespace
 	// divisor of the estimated sample count giving the selection batch size
 	constexpr uint32_t SelectionBatchDivisor = 16;
 
-	// smallest range of accepted candidates inserted as one parallel task
-	constexpr uint32_t N_insertGrain = 256;
+	// cells tested and collected by one task of a phase group sweep
+	constexpr uint32_t N_selectionBlock = 16;
+
+	// smallest accepted candidate count of a sweep inserted in parallel
+	constexpr uint32_t N_parallelInsertMin = 256;
 
 	float SurfaceDistance(
 		const glm::vec3& sampleA,
@@ -710,10 +713,11 @@ namespace Scene
 		std::vector<CellCoord> candidateCells(N_candidateBatch);
 		std::vector<uint32_t> cellCandidateIdxs(N_candidateBatch);
 		std::vector<uint32_t> cellCandidateBegins(N_candidateBatch + 1);
-		std::vector<uint8_t> isCandidateAccepted(N_candidateBatch, 0u);
 		std::vector<uint32_t> cellEntryIdxs(N_candidateBatch);
-		std::vector<uint32_t> acceptedCellIdxs;
-		acceptedCellIdxs.reserve(N_candidateBatch);
+		std::vector<uint32_t> acceptedCellIdxs(N_candidateBatch);
+		const uint32_t N_maxBlocks = N_candidateBatch / N_selectionBlock + 1;
+		std::vector<uint32_t> blockSampleBegins(N_maxBlocks + 1);
+		std::vector<uint32_t> blockCellBegins(N_maxBlocks + 1);
 
 		for (uint64_t candidateBegin = 0; candidateBegin < N_candidates;)
 		{
@@ -850,82 +854,115 @@ namespace Scene
 					const uint32_t phaseGroup = isPhaseGroupOrderReversed
 						? N_phaseGroups - 1 - phaseGroupStep
 						: phaseGroupStep;
-					const uint32_t cellBegin = phaseGroupCellBegins[phaseGroup];
-					const uint32_t cellEnd = phaseGroupCellBegins[phaseGroup + 1];
 
-					// test one phase group in parallel against the read-only sample hash
+					const uint32_t sweepBegin = phaseGroupCellBegins[phaseGroup];
+					const uint32_t sweepEnd = phaseGroupCellBegins[phaseGroup + 1];
+					const uint32_t N_blocks = (sweepEnd - sweepBegin + N_selectionBlock - 1) / N_selectionBlock;
+
+					// test one phase group in parallel against the read-only sample hash,
+					// every block collects its accepted cells in stable cell order
 					tbb::parallel_for(
-						tbb::blocked_range<uint32_t>(cellBegin, cellEnd),
+						tbb::blocked_range<uint32_t>(0, N_blocks),
 						[&](const tbb::blocked_range<uint32_t>& r)
 						{
-							for (uint32_t cellIdx = r.begin(); cellIdx != r.end(); cellIdx++)
+							for (uint32_t blockIdx = r.begin(); blockIdx != r.end(); blockIdx++)
 							{
-								const uint32_t sortedIdx = cellCandidateBegins[cellIdx] + candidateRound;
-								if (sortedIdx >= cellCandidateBegins[cellIdx + 1])
+								const uint32_t blockBegin = sweepBegin + blockIdx * N_selectionBlock;
+								const uint32_t blockEnd = std::min(sweepEnd, blockBegin + N_selectionBlock);
+								uint32_t N_blockAccepted = 0;
+								uint32_t N_blockNewCells = 0;
+
+								for (uint32_t sweepIdx = blockBegin; sweepIdx < blockEnd; sweepIdx++)
 								{
-									isCandidateAccepted[cellIdx] = 0u;
-									continue;
+									const uint32_t cellIdx = sweepIdx;
+									const uint32_t sortedIdx = cellCandidateBegins[cellIdx] + candidateRound;
+									if (sortedIdx >= cellCandidateBegins[cellIdx + 1]) { continue; }
+
+									const uint32_t batchIdx = cellCandidateIdxs[sortedIdx];
+									const glm::vec3& candidate = candidates[batchIdx];
+									const bool hasDistanceConflict = spatialHash.AnyNearby(
+										candidate,
+										minDistance_,
+										[&](const uint32_t sampleIdx)
+										{
+											return SurfaceDistance(
+												candidate,
+												acceptedSamples[sampleIdx]) < minDistance_;
+										});
+									if (hasDistanceConflict) { continue; }
+
+									cellEntryIdxs[cellIdx] = spatialHash.FindCellEntry(candidateCells[batchIdx]);
+									if (cellEntryIdxs[cellIdx] == InvalidCellEntryIdx) { N_blockNewCells++; }
+									acceptedCellIdxs[blockBegin - sweepBegin + N_blockAccepted] = cellIdx;
+									N_blockAccepted++;
 								}
 
-								const uint32_t batchIdx = cellCandidateIdxs[sortedIdx];
-								const glm::vec3& candidate = candidates[batchIdx];
-								const bool hasDistanceConflict = spatialHash.AnyNearby(
-									candidate,
-									minDistance_,
-									[&](const uint32_t sampleIdx)
-									{
-										return SurfaceDistance(
-											candidate,
-											acceptedSamples[sampleIdx]) < minDistance_;
-									});
-								isCandidateAccepted[cellIdx] = static_cast<uint8_t>(!hasDistanceConflict);
-								if (!hasDistanceConflict)
-								{
-									cellEntryIdxs[cellIdx] = spatialHash.FindCellEntry(candidateCells[batchIdx]);
-								}
+								blockSampleBegins[blockIdx + 1] = N_blockAccepted;
+								blockCellBegins[blockIdx + 1] = N_blockNewCells;
 							}
 						},
 						tbb::auto_partitioner{}
 					);
 
-					// collect accepted candidates and assign entries to new cells in stable cell order
-					acceptedCellIdxs.clear();
-					const uint32_t N_cellsBegin = spatialHash.CellCount();
-					uint32_t N_cells = N_cellsBegin;
-					for (uint32_t cellIdx = cellBegin; cellIdx < cellEnd; cellIdx++)
+					// turn the per-block counts into sample and new cell entry offsets
+					blockSampleBegins[0] = 0;
+					blockCellBegins[0] = 0;
+					for (uint32_t blockIdx = 0; blockIdx < N_blocks; blockIdx++)
 					{
-						if (isCandidateAccepted[cellIdx] == 0u) { continue; }
-						if (cellEntryIdxs[cellIdx] == InvalidCellEntryIdx) { cellEntryIdxs[cellIdx] = N_cells++; }
-						acceptedCellIdxs.push_back(cellIdx);
+						blockSampleBegins[blockIdx + 1] += blockSampleBegins[blockIdx];
+						blockCellBegins[blockIdx + 1] += blockCellBegins[blockIdx];
 					}
 
+					const uint32_t N_accepted = blockSampleBegins[N_blocks];
+					if (N_accepted == 0) { continue; }
+
 					const uint32_t sampleBegin = static_cast<uint32_t>(acceptedSamples.size());
-					const uint32_t N_accepted = static_cast<uint32_t>(acceptedCellIdxs.size());
+					const uint32_t N_cellsBegin = spatialHash.CellCount();
 					if (N_accepted > Sim::MaxLocalParticleCount - sampleBegin)
 					{
 						throw std::runtime_error("Surface sample count exceeds the local particle limit.");
 					}
 					acceptedSamples.resize(sampleBegin + N_accepted);
-					spatialHash.ResizeForInsert(sampleBegin + N_accepted, N_cells);
+					spatialHash.ResizeForInsert(sampleBegin + N_accepted, N_cellsBegin + blockCellBegins[N_blocks]);
 
-					// insert accepted candidates in parallel, each into a different cell
-					tbb::parallel_for(
-						tbb::blocked_range<uint32_t>(0, N_accepted, N_insertGrain),
-						[&](const tbb::blocked_range<uint32_t>& r)
+					// inserts the accepted candidates of one block, each into a different cell
+					const auto insertBlock = [&](const uint32_t blockIdx)
 						{
-							for (uint32_t acceptedIdx = r.begin(); acceptedIdx != r.end(); acceptedIdx++)
+							const uint32_t N_blockAccepted =
+								blockSampleBegins[blockIdx + 1] - blockSampleBegins[blockIdx];
+							uint32_t sampleIdx = sampleBegin + blockSampleBegins[blockIdx];
+							uint32_t newCellEntryIdx = N_cellsBegin + blockCellBegins[blockIdx];
+
+							for (uint32_t acceptedIdx = 0; acceptedIdx < N_blockAccepted; acceptedIdx++)
 							{
-								const uint32_t cellIdx = acceptedCellIdxs[acceptedIdx];
+								const uint32_t cellIdx = acceptedCellIdxs[blockIdx * N_selectionBlock + acceptedIdx];
 								const uint32_t batchIdx =
 									cellCandidateIdxs[cellCandidateBegins[cellIdx] + candidateRound];
-								const uint32_t sampleIdx = sampleBegin + acceptedIdx;
+								const bool isNewCell = cellEntryIdxs[cellIdx] == InvalidCellEntryIdx;
 
 								acceptedSamples[sampleIdx] = candidates[batchIdx];
 								spatialHash.InsertConcurrent(
 									sampleIdx,
 									candidateCells[batchIdx],
-									cellEntryIdxs[cellIdx],
-									cellEntryIdxs[cellIdx] >= N_cellsBegin);
+									isNewCell ? newCellEntryIdx++ : cellEntryIdxs[cellIdx],
+									isNewCell);
+								sampleIdx++;
+							}
+						};
+
+					// insert the accepted candidates, in parallel for a large enough count
+					if (N_accepted < N_parallelInsertMin)
+					{
+						for (uint32_t blockIdx = 0; blockIdx < N_blocks; blockIdx++) { insertBlock(blockIdx); }
+						continue;
+					}
+					tbb::parallel_for(
+						tbb::blocked_range<uint32_t>(0, N_blocks),
+						[&](const tbb::blocked_range<uint32_t>& r)
+						{
+							for (uint32_t blockIdx = r.begin(); blockIdx != r.end(); blockIdx++)
+							{
+								insertBlock(blockIdx);
 							}
 						},
 						tbb::auto_partitioner{}
