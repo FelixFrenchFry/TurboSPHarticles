@@ -3,6 +3,7 @@
 
 // external
 #include <cstdint>
+#include <span>
 #include <vector>
 
 // internal
@@ -46,6 +47,15 @@ namespace CPU
 			indicesBR.clear();
 		}
 	};
+
+	// groups the rigid particle local indices by body, ascending within each body, matching Sync::BuildRigidParticleIndicesByBody
+	// (body indices must be valid, the scratch holds the per-chunk body counts and write offsets)
+	void BuildRigidParticleIndicesByBody_Parallel(
+		std::span<const uint32_t> bodyIds,
+		uint32_t N_bodies,
+		std::vector<uint32_t>& offsets,
+		std::vector<uint32_t>& localIdxs,
+		std::vector<uint32_t>& countScratch_ByChunkBody);
 
 	// returns whether any rigid particle has a rigid or boundary neighbor
 	bool BuildRigidBoundaryNeighbors(

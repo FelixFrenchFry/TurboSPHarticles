@@ -349,6 +349,7 @@ namespace Sim
 		// local particle indices grouped by body for force reduction
 		std::vector<uint32_t> particleOffsetsR_ByBody_;
 		std::vector<uint32_t> particleLocalIdxsR_ByBody_;
+		std::vector<uint32_t> particleCountsR_ByChunkBody_; // per-chunk body counts, then write offsets, of the grouping
 
 		// body state (in world frame)
 		std::vector<float> xCMRB_, yCMRB_, zCMRB_; // center of mass

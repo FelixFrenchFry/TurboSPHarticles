@@ -1664,6 +1664,7 @@ void SimBackend_CPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_Vector(outerFluidChunkIdxs_));
 		Add(usage, MemUsageOf_Vector(particleOffsetsR_ByBody_));
 		Add(usage, MemUsageOf_Vector(particleLocalIdxsR_ByBody_));
+		Add(usage, MemUsageOf_Vector(particleCountsR_ByChunkBody_));
 		Add(usage, MemUsageOf_Vector(newFluidLocalIdx_FromOldLocalIdx_));
 		Add(usage, MemUsageOf_Vector(chunkFlagsScratch_));
 		Add(usage, MemUsageOf_Vector(solverSyncSendLocalIdxsF_[0]));
@@ -2522,9 +2523,9 @@ void SimBackend_CPU::ReduceRigidParticleForcesToBody(const RigidForceSource sour
 	const uint32_t N_work = useDistributedStepWork_ ? N_ownedR_ : N_R_;
 	if (particleOffsetsR_ByBody_.empty() || particleLocalIdxsR_ByBody_.size() != N_work)
 	{
-		Sync::BuildRigidParticleIndicesByBody(
+		CPU::BuildRigidParticleIndicesByBody_Parallel(
 			std::span<const uint32_t>(bodyIdR_).first(N_work), N_RB_,
-			particleOffsetsR_ByBody_, particleLocalIdxsR_ByBody_);
+			particleOffsetsR_ByBody_, particleLocalIdxsR_ByBody_, particleCountsR_ByChunkBody_);
 	}
 
 	for (uint32_t bodyIdx = 0; bodyIdx < N_RB_; bodyIdx++)

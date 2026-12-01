@@ -5,11 +5,15 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <limits>
+#include <random>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 // internal
+#include "source/simulation/CPU/backend/rigid_solver.h"
 #include "source/simulation/scene/geometry/rigid_body_properties.h"
+#include "source/simulation/sync/state_sim.h"
 
 
 
@@ -326,4 +330,26 @@ namespace
 	INSTANTIATE_TEST_SUITE_P(NonFiniteVertex, RigidBodyNonFiniteVertexTests,
 		testing::Values(std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
 			std::numeric_limits<float>::quiet_NaN()));
+
+	// the parallel body grouping of the CPU backend matches the serial one, including empty bodies and a partial last chunk
+	TEST(RigidParticleIndicesByBody, ParallelMatchesSerial)
+	{
+		for (const uint32_t N : { 0u, 1u, 4096u, 100003u })
+		{
+			SCOPED_TRACE(N);
+			const uint32_t N_bodies = 7;
+			std::mt19937 rng(N + 1);
+			std::uniform_int_distribution<uint32_t> bodyIdx(0, N_bodies - 2); // the last body stays empty
+			std::vector<uint32_t> bodyIds(N);
+			for (uint32_t& bodyId : bodyIds) { bodyId = bodyIdx(rng); }
+
+			std::vector<uint32_t> expectedOffsets, expectedLocalIdxs;
+			Sync::BuildRigidParticleIndicesByBody(bodyIds, N_bodies, expectedOffsets, expectedLocalIdxs);
+			std::vector<uint32_t> offsets, localIdxs, countScratch;
+			CPU::BuildRigidParticleIndicesByBody_Parallel(bodyIds, N_bodies, offsets, localIdxs, countScratch);
+
+			EXPECT_EQ(offsets, expectedOffsets);
+			EXPECT_EQ(localIdxs, expectedLocalIdxs);
+		}
+	}
 }

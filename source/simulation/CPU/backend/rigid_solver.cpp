@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <spdlog/spdlog.h>
+#include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_reduce.h>
 
@@ -146,6 +147,68 @@ bool CPU::BuildRigidBoundaryNeighbors(
 		}
 	}
 	return true;
+}
+
+void CPU::BuildRigidParticleIndicesByBody_Parallel(
+	const std::span<const uint32_t> bodyIds,
+	const uint32_t N_bodies,
+	std::vector<uint32_t>& offsets,
+	std::vector<uint32_t>& localIdxs,
+	std::vector<uint32_t>& countScratch_ByChunkBody)
+{
+	constexpr uint32_t CHUNK_SIZE = 4096;
+	const uint32_t N = static_cast<uint32_t>(bodyIds.size());
+	const uint32_t N_chunks = static_cast<uint32_t>((static_cast<uint64_t>(N) + CHUNK_SIZE - 1) / CHUNK_SIZE);
+	countScratch_ByChunkBody.assign(static_cast<size_t>(N_chunks) * N_bodies, 0);
+	localIdxs.resize(N);
+
+	// count the particles of every body per chunk
+	tbb::parallel_for(
+		tbb::blocked_range<uint32_t>(0, N_chunks),
+		[&](const tbb::blocked_range<uint32_t>& r)
+		{
+			for (uint32_t chunkIdx = r.begin(); chunkIdx != r.end(); chunkIdx++)
+			{
+				uint32_t* const counts = countScratch_ByChunkBody.data() + static_cast<size_t>(chunkIdx) * N_bodies;
+				const uint32_t end = static_cast<uint32_t>(std::min<uint64_t>(N, (static_cast<uint64_t>(chunkIdx) + 1) * CHUNK_SIZE));
+				for (uint32_t localIdx = chunkIdx * CHUNK_SIZE; localIdx != end; localIdx++)
+				{
+					counts[bodyIds[localIdx]]++;
+				}
+			}
+		});
+
+	// turn the counts into write offsets, body after body, chunk after chunk within a body
+	offsets.assign(static_cast<size_t>(N_bodies) + 1, 0);
+	uint32_t writeOffset = 0;
+	for (uint32_t bodyIdx = 0; bodyIdx != N_bodies; bodyIdx++)
+	{
+		offsets[bodyIdx] = writeOffset;
+		for (uint32_t chunkIdx = 0; chunkIdx != N_chunks; chunkIdx++)
+		{
+			uint32_t& count = countScratch_ByChunkBody[static_cast<size_t>(chunkIdx) * N_bodies + bodyIdx];
+			const uint32_t N_chunkBody = count;
+			count = writeOffset;
+			writeOffset += N_chunkBody;
+		}
+	}
+	offsets[N_bodies] = writeOffset;
+
+	// scatter the local indices, ascending within every chunk and body
+	tbb::parallel_for(
+		tbb::blocked_range<uint32_t>(0, N_chunks),
+		[&](const tbb::blocked_range<uint32_t>& r)
+		{
+			for (uint32_t chunkIdx = r.begin(); chunkIdx != r.end(); chunkIdx++)
+			{
+				uint32_t* const writeOffsets = countScratch_ByChunkBody.data() + static_cast<size_t>(chunkIdx) * N_bodies;
+				const uint32_t end = static_cast<uint32_t>(std::min<uint64_t>(N, (static_cast<uint64_t>(chunkIdx) + 1) * CHUNK_SIZE));
+				for (uint32_t localIdx = chunkIdx * CHUNK_SIZE; localIdx != end; localIdx++)
+				{
+					localIdxs[writeOffsets[bodyIds[localIdx]]++] = localIdx;
+				}
+			}
+		});
 }
 
 void CPU::RigidContactGeometry(
