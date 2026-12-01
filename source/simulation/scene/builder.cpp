@@ -403,6 +403,15 @@ void ScenarioMgr::FinalizeGeneratedParticleCounts(const Sync::UniversalSimState&
 	}
 }
 
+bool ScenarioMgr::GetBuildRegion(glm::vec3& min, glm::vec3& max) const
+{
+	if (!hasBuildRegion_) { return false; }
+
+	min = buildRegionMin_;
+	max = buildRegionMax_;
+	return true;
+}
+
 bool ScenarioMgr::IsInsideBuildRegion(const glm::vec3& pos) const
 {
 	if (!hasBuildRegion_) { return true; }
@@ -1208,16 +1217,21 @@ uint32_t ScenarioMgr::BuildRigidBody_FromSurfaceSamples(
 
 void ScenarioMgr::BuildBoundary_FromSurfaceSamples(
 	std::vector<glm::vec3> meshLocalSamples,
+	std::vector<uint64_t> sampleKeys,
+	const uint64_t N_sampleKeys,
 	const glm::vec3& centerOfPosition,
 	const glm::mat3& orientation,
 	Sync::UniversalSimState& dst,
 	const Sim::SimParams& params)
 {
 	// validate supplied samples and boundary surface pose
-	if (meshLocalSamples.empty()) { return; }
 	if (meshLocalSamples.size() > Sim::MaxLocalParticleCount)
 	{
 		throw std::length_error("Boundary surface sample count exceeds the local particle limit.");
+	}
+	if (sampleKeys.size() != meshLocalSamples.size())
+	{
+		throw std::runtime_error("Boundary surface sample keys do not match the samples.");
 	}
 	if (!IsFinite(centerOfPosition) || !IsFinite(orientation) || !IsRotationMatrix(orientation))
 	{
@@ -1232,21 +1246,20 @@ void ScenarioMgr::BuildBoundary_FromSurfaceSamples(
 		}
 	}
 
-	// validate state growth before appending any particles
+	// validate state growth before appending any particles,
+	// the IDs span the sample keys of the whole surface for every build region
 	auto& B = dst.particlesB;
 	const uint32_t N_add = Sim::CheckedLocalParticleCount(
 		meshLocalSamples.size(), "Boundary surface sample count");
-	const uint64_t N_base = hasBuildRegion_
-		? N_builtGlobalB_
-		: B.xPos.size();
+	const size_t N_localBase = B.xPos.size();
+	const uint64_t N_base = meshIdBeginB_
+		? meshIdEndB_
+		: (hasBuildRegion_ ? N_builtGlobalB_ : B.xPos.size());
 	const uint64_t N_end = Sim::CheckedParticleAdd(
-		N_base, N_add, "Boundary surface");
+		N_base, N_sampleKeys, "Boundary surface");
 
-	// pre-reserve memory for all samples, unless a build region discards part of them
-	if (!hasBuildRegion_)
-	{
-		dst.ReserveBoundaryAdditional(N_add);
-	}
+	// pre-reserve memory for all samples
+	dst.ReserveBoundaryAdditional(N_add);
 
 	// append boundary particle IDs and world positions
 	const float defaultVolB = DefaultBoundaryVolB(params);
@@ -1256,7 +1269,7 @@ void ScenarioMgr::BuildBoundary_FromSurfaceSamples(
 	{
 		const glm::vec3 pos = centerOfPosition + orientation * meshLocalSamples[sampleIdx];
 		const uint64_t particleId = Sim::CheckedParticleId(
-			N_base, sampleIdx, "Boundary surface ID");
+			N_base, sampleKeys[sampleIdx], "Boundary surface ID");
 
 		if (!IsInsideBuildRegion(pos)) { continue; }
 		(void)Sim::CheckedLocalParticleCount(
@@ -1271,14 +1284,17 @@ void ScenarioMgr::BuildBoundary_FromSurfaceSamples(
 	}
 	N_builtGlobalB_ = N_end;
 
-	// record the first mesh boundary ID across all boundary meshes
+	// record the mesh boundary ID range across all boundary meshes
 	if (!meshIdBeginB_) { meshIdBeginB_ = N_base; }
+	meshIdEndB_ = N_end;
 
 	// update boundary particle count
 	B.N_ = Sim::CheckedLocalParticleCount(B.xPos.size(), "Boundary particle count");
 
 	// free samples before computing coefficients
 	std::vector<glm::vec3>{}.swap(meshLocalSamples);
+	std::vector<uint64_t>{}.swap(sampleKeys);
+	if (B.xPos.size() == N_localBase) { return; }
 
 	// derive per-particle volume and pseudo-mass for all boundary particles
 	// (including existing ones, so they are aware of the new neighbors)

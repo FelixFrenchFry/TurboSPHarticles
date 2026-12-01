@@ -566,15 +566,15 @@ bool DistSimulationMgr::ResetAndRebuildSimState()
 
 	// cached before the broadcast to confirm below that every rank generated the same particles
 	const uint64_t N_builtGlobalF = N_expectedGlobalF_;
-	const uint64_t N_builtGlobalB = N_expectedGlobalB_;
+	const uint64_t builtParticleIdEndB = particleIdEndB_;
 	const uint64_t N_builtGlobalR = N_expectedGlobalR_;
 	mpiContext_.BroadcastUint64(N_expectedGlobalF_, mpiContext_.RootRank());
-	mpiContext_.BroadcastUint64(N_expectedGlobalB_, mpiContext_.RootRank());
+	mpiContext_.BroadcastUint64(particleIdEndB_, mpiContext_.RootRank());
 	mpiContext_.BroadcastUint64(N_expectedGlobalR_, mpiContext_.RootRank());
 
 	const bool globalParticleCountsMatch =
 		N_builtGlobalF == N_expectedGlobalF_ &&
-		N_builtGlobalB == N_expectedGlobalB_ &&
+		builtParticleIdEndB == particleIdEndB_ &&
 		N_builtGlobalR == N_expectedGlobalR_;
 
 	if (!mpiContext_.AllTrue(globalParticleCountsMatch))
@@ -597,6 +597,19 @@ bool DistSimulationMgr::ResetAndRebuildSimState()
 		localOk = false;
 	}
 	if (!mpiContext_.AllTrue(localOk)) { return false; }
+
+	// boundary meshes are sampled per build region, so the owned particles give the global count
+	N_expectedGlobalB_ = mpiContext_.AllReduceSumUint64(particleStateB_.N_owned);
+
+	// the per-region samples of neighboring ranks have to agree inside their halos
+	std::string haloFailMsg{};
+	if (!ValidateBoundaryHaloAgreement(
+		localSimState_.particlesB, particleStateB_, *domainDecomp_, mpiContext_, &haloFailMsg))
+	{
+		SPDLOG_ERROR("[rank {}/{}] Boundary halo particles differ across ranks, {}",
+			mpiContext_.Rank(), mpiContext_.Size(), haloFailMsg);
+		return false;
+	}
 
 	// use initial partition to validate if per-step ownership checksums match across ranks
 	expectedOwnedIdChecksumF_ =
@@ -1161,10 +1174,10 @@ void DistSimulationMgr::BuildGlobalSimState(Sync::UniversalSimState& globalSimSt
 	scenarioMgr_.FinalizeGeneratedParticleCounts(globalSimState);
 	scenarioMgr_.EndBuildRegion();
 
-	// the generated particle set does not depend on the build region, so these counts are
-	// the full scenario counts and every rank arrives at the same values
+	// the generated fluid and rigid particle sets and the boundary ID range do not depend on
+	// the build region, so every rank arrives at the same values
 	N_expectedGlobalF_ = scenarioMgr_.GetBuiltGlobalFluidParticleCount();
-	N_expectedGlobalB_ = scenarioMgr_.GetBuiltGlobalBoundaryParticleCount();
+	particleIdEndB_ = scenarioMgr_.GetBuiltGlobalBoundaryParticleIdEnd();
 	N_expectedGlobalR_ = scenarioMgr_.GetBuiltGlobalRigidParticleCount();
 
 	globalSimState.particlesF.ensureParticleIdsPresent();
@@ -1213,7 +1226,7 @@ bool DistSimulationMgr::ValidateRankLocalSimState(
 
 	if (!particleStateB_.IsValidLocalParticleState(
 		localSimState_.particlesB.id,
-		N_expectedGlobalB_,
+		particleIdEndB_,
 		&failMsg))
 	{
 		SPDLOG_ERROR("[rank {}/{}] Invalid rank-local boundary particle state: {}",
@@ -1374,7 +1387,7 @@ bool DistSimulationMgr::ValidateGlobalOwnedParticleCounts(
 		if ((N_globalOwned[1] != N_expectedGlobalB_ ||
 			(includeIdChecksums && N_globalOwned[4] != expectedOwnedIdChecksumB_)) &&
 			!ReportOwnedIdConflict(
-				particleStateB_, particleIdsB, N_expectedGlobalB_, "boundary"))
+				particleStateB_, particleIdsB, particleIdEndB_, "boundary"))
 		{
 			return false;
 		}
@@ -2080,7 +2093,7 @@ bool DistSimulationMgr::RedistributeRankLocalParticles(
 			params,
 			redistributeParticlesB,
 			N_expectedGlobalF_,
-			N_expectedGlobalB_,
+			particleIdEndB_,
 			N_expectedGlobalR_,
 			&failMsg))
 		{
@@ -2298,7 +2311,7 @@ bool DistSimulationMgr::ValidateRankLocalParticleMetadata() const
 	const bool boundaryMetadataValid =
 		particleStateB_.IsValidLocalParticleState(
 			particlesB.id,
-			N_expectedGlobalB_,
+			particleIdEndB_,
 			&boundaryFailMsg);
 	const bool rigidMetadataValid =
 		particleStateR_.IsValidLocalParticleState(

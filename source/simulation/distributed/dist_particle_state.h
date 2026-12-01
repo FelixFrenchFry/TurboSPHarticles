@@ -62,6 +62,15 @@ namespace Dist
 		std::optional<OwnedParticleConflict>& conflict,
 		std::string* failMsg = nullptr);
 
+	// compares the boundary halo particles stored by all ranks with the owned boundary particles
+	// inside the halo extents of other ranks, by count and ID sum (collective call)
+	bool ValidateBoundaryHaloAgreement(
+		const Sync::BoundaryParticles& particlesB,
+		const DistParticleState& particleStateB,
+		const IDomainDecomp& domainDecomp,
+		const MpiContext& mpiContext,
+		std::string* failMsg = nullptr);
+
 	// memory accounting shared by distributed particle storage owners
 	Mem::MemUsage GetParticleMemoryUsage(const Sync::FluidParticles& particles);
 	Mem::MemUsage GetParticleMemoryUsage(const Sync::BoundaryParticles& particles);

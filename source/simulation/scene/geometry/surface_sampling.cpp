@@ -260,6 +260,29 @@ namespace
 	// smallest accepted candidate count of a sweep inserted in parallel
 	constexpr uint32_t N_parallelInsertMin = 256;
 
+	// min distances sampled beyond a sampling region
+	constexpr float RegionMarginMinDistances = 16.0f;
+
+	// world-space sampling bounds including the margin, tested with mesh-local positions
+	struct RegionFilter
+	{
+		bool isActive = false;
+		glm::vec3 min{ 0.0f };
+		glm::vec3 max{ 0.0f };
+		glm::vec3 meshCenter{ 0.0f };
+		glm::mat3 meshOrientation{ 1.0f };
+
+		bool Contains(const glm::vec3& meshLocalPos) const
+		{
+			if (!isActive) { return true; }
+
+			const glm::vec3 pos = meshCenter + meshOrientation * meshLocalPos;
+			return pos.x >= min.x && pos.x <= max.x
+				&& pos.y >= min.y && pos.y <= max.y
+				&& pos.z >= min.z && pos.z <= max.z;
+		}
+	};
+
 	float SurfaceDistance(
 		const glm::vec3& sampleA,
 		const glm::vec3& sampleB)
@@ -543,6 +566,8 @@ namespace Scene
 		double surfaceArea = 0.0;
 		std::vector<TriangleData> triangles;
 		std::vector<glm::vec3> acceptedSamples;
+		std::vector<uint64_t> sampleKeys; // candidate stream index, or candidate count plus probe index of a repair
+		RegionFilter regionFilter;
 		std::optional<SampleSpatialHash> spatialHash; // shared by selection and coverage repair
 		SurfaceSamplingStats stats;
 	};
@@ -688,6 +713,8 @@ namespace Scene
 		const double surfaceArea = storage_->surfaceArea;
 		const Sim::SimParams& params = params_;
 		auto& acceptedSamples = storage_->acceptedSamples;
+		auto& sampleKeys = storage_->sampleKeys;
+		const RegionFilter& regionFilter = storage_->regionFilter;
 		uint64_t& N_candidates = storage_->stats.N_candidates;
 
 		// derive candidate and estimated sample counts from surface area
@@ -700,10 +727,7 @@ namespace Scene
 			1,
 			static_cast<uint32_t>(N_estimatedSamplesD));
 
-		// reserve persistent selection state from estimated sample count
-		acceptedSamples.reserve(N_estimatedSamples);
 		SampleSpatialHash& spatialHash = storage_->spatialHash.emplace(minDistance_, acceptedSamples);
-		spatialHash.Reserve(N_estimatedSamples);
 
 		// generate and select candidate batches in stable global order
 		const uint32_t N_candidateBatch = SurfaceSamplingBatchSize(N_candidates, std::min(
@@ -711,6 +735,7 @@ namespace Scene
 			std::max<uint32_t>(1, N_estimatedSamples / SelectionBatchDivisor)));
 		std::vector<glm::vec3> candidates(N_candidateBatch);
 		std::vector<CellCoord> candidateCells(N_candidateBatch);
+		std::vector<uint8_t> isCandidateKept(N_candidateBatch);
 		std::vector<uint32_t> cellCandidateIdxs(N_candidateBatch);
 		std::vector<uint32_t> cellCandidateBegins(N_candidateBatch + 1);
 		std::vector<uint32_t> cellEntryIdxs(N_candidateBatch);
@@ -764,16 +789,51 @@ namespace Scene
 							triangles[triangleIdx],
 							barycentric);
 						candidateCells[batchIdx] = spatialHash.CellOf(candidates[batchIdx]);
-						cellCandidateIdxs[batchIdx] = batchIdx;
+						isCandidateKept[batchIdx] = static_cast<uint8_t>(regionFilter.Contains(candidates[batchIdx]));
 					}
 				},
 				tbb::auto_partitioner{}
 			);
 
+			// collect the candidates inside the sampled region, in candidate order
+			const uint32_t N_kept = tbb::parallel_scan(
+				tbb::blocked_range<uint32_t>(0, N_batch),
+				uint32_t{ 0 },
+				[&](const tbb::blocked_range<uint32_t>& r,
+					const uint32_t prefix,
+					const bool isFinalScan)
+				{
+					uint32_t keptIdx = prefix;
+					for (uint32_t batchIdx = r.begin(); batchIdx != r.end(); batchIdx++)
+					{
+						if (isCandidateKept[batchIdx] == 0u) { continue; }
+						if (isFinalScan) { cellCandidateIdxs[keptIdx] = batchIdx; }
+						keptIdx++;
+					}
+					return keptIdx;
+				},
+				[](const uint32_t lhs, const uint32_t rhs)
+				{
+					return lhs + rhs;
+				},
+				tbb::auto_partitioner{}
+			);
+
+			// reserve persistent selection state from the estimated sample count of the sampled region
+			if (candidateBegin == 0)
+			{
+				const uint32_t N_reserve = static_cast<uint32_t>(std::max<uint64_t>(
+					1ull,
+					static_cast<uint64_t>(N_estimatedSamples) * N_kept / N_batch));
+				acceptedSamples.reserve(N_reserve);
+				sampleKeys.reserve(N_reserve);
+				spatialHash.Reserve(N_reserve);
+			}
+
 			// group candidates by phase group and cell, in candidate order within each cell
 			tbb::parallel_sort(
 				cellCandidateIdxs.begin(),
-				cellCandidateIdxs.begin() + N_batch,
+				cellCandidateIdxs.begin() + N_kept,
 				[&](const uint32_t batchIdxA, const uint32_t batchIdxB)
 				{
 					const CellCoord& cellA = candidateCells[batchIdxA];
@@ -789,7 +849,7 @@ namespace Scene
 						candidateCells[cellCandidateIdxs[sortedIdx]] != candidateCells[cellCandidateIdxs[sortedIdx - 1]];
 				};
 			const uint32_t N_batchCells = tbb::parallel_scan(
-				tbb::blocked_range<uint32_t>(0, N_batch),
+				tbb::blocked_range<uint32_t>(0, N_kept),
 				uint32_t{ 0 },
 				[&](const tbb::blocked_range<uint32_t>& r,
 					const uint32_t prefix,
@@ -810,7 +870,7 @@ namespace Scene
 				},
 				tbb::auto_partitioner{}
 			);
-			cellCandidateBegins[N_batchCells] = N_batch;
+			cellCandidateBegins[N_batchCells] = N_kept;
 
 			// find per-phase-group cell ranges by binary search over the phase-group-major cell order
 			std::array<uint32_t, N_phaseGroups + 1> phaseGroupCellBegins{};
@@ -923,6 +983,7 @@ namespace Scene
 						throw std::runtime_error("Surface sample count exceeds the local particle limit.");
 					}
 					acceptedSamples.resize(sampleBegin + N_accepted);
+					sampleKeys.resize(sampleBegin + N_accepted);
 					spatialHash.ResizeForInsert(sampleBegin + N_accepted, N_cellsBegin + blockCellBegins[N_blocks]);
 
 					// inserts the accepted candidates of one block, each into a different cell
@@ -941,6 +1002,7 @@ namespace Scene
 								const bool isNewCell = cellEntryIdxs[cellIdx] == InvalidCellEntryIdx;
 
 								acceptedSamples[sampleIdx] = candidates[batchIdx];
+								sampleKeys[sampleIdx] = candidateBegin + batchIdx;
 								spatialHash.InsertConcurrent(
 									sampleIdx,
 									candidateCells[batchIdx],
@@ -998,6 +1060,9 @@ namespace Scene
 	{
 		const auto& triangles = storage_->triangles;
 		auto& acceptedSamples = storage_->acceptedSamples;
+		auto& sampleKeys = storage_->sampleKeys;
+		const RegionFilter& regionFilter = storage_->regionFilter;
+		const uint64_t N_candidates = storage_->stats.N_candidates;
 
 		// count barycentric coverage probes per triangle with checked uint64 totals
 		std::vector<uint32_t> triangleSubdivisions(triangles.size());
@@ -1079,7 +1144,8 @@ namespace Scene
 
 					for (uint64_t probeIdx = r.begin(); probeIdx != r.end(); probeIdx++)
 					{
-						if (!isProbeCovered(MakeProbe(triangles[point.triangleIdx], point)))
+						const glm::vec3 probe = MakeProbe(triangles[point.triangleIdx], point);
+						if (regionFilter.Contains(probe) && !isProbeCovered(probe))
 						{
 							uncoveredProbeIdxsThread.push_back(probeIdx);
 						}
@@ -1123,6 +1189,7 @@ namespace Scene
 
 				const uint32_t sampleIdx = static_cast<uint32_t>(acceptedSamples.size());
 				acceptedSamples.push_back(probe);
+				sampleKeys.push_back(N_candidates + probeIdx);
 				spatialHash.Insert(sampleIdx);
 				N_repairs++;
 			}
@@ -1136,7 +1203,7 @@ namespace Scene
 		const auto& acceptedSamples = storage_->acceptedSamples;
 
 		// validate the final sample count and generated sample data
-		if (acceptedSamples.empty())
+		if (acceptedSamples.empty() && !storage_->regionFilter.isActive)
 		{
 			throw std::runtime_error("Surface sampling produced no samples.");
 		}
@@ -1155,11 +1222,28 @@ namespace Scene
 		}
 	}
 
-	SurfaceSamplingResult SurfaceSampler::Sample()
+	SurfaceSamplingResult SurfaceSampler::Sample(const SurfaceSamplingRegion* const region)
 	{
 		storage_->stats = {};
 		storage_->stats.surfaceArea = static_cast<float>(storage_->surfaceArea);
 		storage_->acceptedSamples.clear();
+		storage_->sampleKeys.clear();
+
+		// grow the sampling region by the margin
+		storage_->regionFilter = {};
+		if (region)
+		{
+			const float margin = RegionMarginMinDistances * minDistance_;
+			storage_->regionFilter = RegionFilter
+			{
+				.isActive = true,
+				.min = region->min - margin,
+				.max = region->max + margin,
+				.meshCenter = region->meshCenter,
+				.meshOrientation = region->meshOrientation,
+			};
+		}
+
 		// generate and select the initial Poisson sample set
 		SelectPoissonSamples();
 
@@ -1171,6 +1255,8 @@ namespace Scene
 		SurfaceSamplingResult result;
 		result.stats = storage_->stats;
 		result.acceptedSamples = std::move(storage_->acceptedSamples);
+		result.sampleKeys = std::move(storage_->sampleKeys);
+		result.N_sampleKeys = result.stats.N_candidates + result.stats.N_coverageProbes;
 		return result;
 	}
 

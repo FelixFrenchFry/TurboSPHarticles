@@ -65,11 +65,17 @@ namespace Scene
 		void EndBuildRegion();
 		void FinalizeGeneratedParticleCounts(const Sync::UniversalSimState& state);
 
+		// active build region bounds, false while no build region is active
+		bool GetBuildRegion(glm::vec3& min, glm::vec3& max) const;
+
 		// unfiltered particle counts of the build region session, identical on every rank
 		// because the generated particle set does not depend on the region
 		uint64_t GetBuiltGlobalFluidParticleCount() const { return N_builtGlobalF_; }
-		uint64_t GetBuiltGlobalBoundaryParticleCount() const { return N_builtGlobalB_; }
 		uint64_t GetBuiltGlobalRigidParticleCount() const { return N_builtGlobalR_; }
+
+		// exclusive end of the boundary particle IDs of the build region session, identical on every rank
+		// (exceeds the boundary particle count, because boundary mesh IDs are sample keys)
+		uint64_t GetBuiltGlobalBoundaryParticleIdEnd() const { return N_builtGlobalB_; }
 
 		// builds a box-shaped boundary container around a given OBB
 		// (boundary particle layers grow outwards by default)
@@ -113,10 +119,13 @@ namespace Scene
 			Sync::UniversalSimState& dst,
 			const Sim::SimParams& params);
 
-		// consumes mesh-local surface samples as a single layer into the existing boundary particle state
+		// consumes mesh-local surface samples as a single layer into the existing boundary particle state,
+		// particle IDs are the sample keys offset into a range of N_sampleKeys IDs
 		// (recomputes the coefficients of all boundary particles)
 		void BuildBoundary_FromSurfaceSamples(
 			std::vector<glm::vec3> meshLocalSamples,
+			std::vector<uint64_t> sampleKeys,
+			uint64_t N_sampleKeys,
 			const glm::vec3& centerOfPosition,
 			const glm::mat3& orientation,
 			Sync::UniversalSimState& dst,
@@ -192,12 +201,13 @@ namespace Scene
 		glm::vec3 buildRegionMin_{ 0.0f };
 		glm::vec3 buildRegionMax_{ 0.0f };
 		bool hasBuildRegion_ = false;
-		// total F/B/R particles generated during build, before the region filter
+		// total F/R particles and end of the B particle IDs generated during build, before the region filter
 		uint64_t N_builtGlobalF_ = 0;
 		uint64_t N_builtGlobalB_ = 0;
 		uint64_t N_builtGlobalR_ = 0;
 		// boundary mesh classification
 		std::optional<uint64_t> meshIdBeginB_{};
+		uint64_t meshIdEndB_ = 0; // end of the boundary mesh IDs, valid with meshIdBeginB_
 	};
 
 } // namespace Scene

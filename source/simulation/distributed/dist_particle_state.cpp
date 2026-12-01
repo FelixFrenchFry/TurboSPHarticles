@@ -2,14 +2,18 @@
 
 // external
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
+#include <tbb/parallel_reduce.h>
 
 // internal
 #include "source/base/helpers.h"
@@ -636,6 +640,68 @@ Mem::MemUsage Dist::GetParticleMemoryUsage(
 	Mem::Add(usage, GetParticleMemoryUsage(state.particlesR));
 
 	return usage;
+}
+
+bool Dist::ValidateBoundaryHaloAgreement(
+	const Sync::BoundaryParticles& particlesB,
+	const DistParticleState& particleStateB,
+	const IDomainDecomp& domainDecomp,
+	const MpiContext& mpiContext,
+	std::string* const failMsg)
+{
+	if (failMsg) { failMsg->clear(); }
+
+	// halo extents of all other ranks
+	std::vector<AABB> haloBounds_ByOtherRank{};
+	for (int rank = 0; rank < mpiContext.Size(); rank++)
+	{
+		if (rank == mpiContext.Rank()) { continue; }
+		haloBounds_ByOtherRank.push_back(domainDecomp.HaloExtentAABB(rank));
+	}
+
+	// count and ID sum of the halo copies that other ranks store of the owned particles
+	using CountAndIdSum = std::array<uint64_t, 2>;
+	const CountAndIdSum expectedCopies = tbb::parallel_reduce(
+		tbb::blocked_range<uint32_t>(0, particleStateB.N_owned),
+		CountAndIdSum{},
+		[&](const tbb::blocked_range<uint32_t>& r, CountAndIdSum sums)
+		{
+			for (uint32_t localIdx = r.begin(); localIdx != r.end(); localIdx++)
+			{
+				const glm::vec3 position = PositionAtArrayIdx(particlesB, localIdx);
+				uint64_t N_copies = 0;
+				for (const AABB& haloBounds : haloBounds_ByOtherRank)
+				{
+					if (haloBounds.Contains(position)) { N_copies++; }
+				}
+				sums[0] += N_copies;
+				sums[1] += N_copies * particlesB.id[localIdx];
+			}
+			return sums;
+		},
+		[](const CountAndIdSum& lhs, const CountAndIdSum& rhs)
+		{
+			return CountAndIdSum{ lhs[0] + rhs[0], lhs[1] + rhs[1] };
+		});
+
+	// count and ID sum of the halo particles stored by this rank
+	const uint32_t N_local = particleStateB.N_owned + particleStateB.N_halo;
+	uint64_t haloIdSum = 0;
+	for (uint32_t localIdx = particleStateB.N_owned; localIdx != N_local; localIdx++)
+	{
+		haloIdSum += particlesB.id[localIdx];
+	}
+
+	std::vector<uint64_t> sums{ expectedCopies[0], expectedCopies[1], particleStateB.N_halo, haloIdSum };
+	mpiContext.AllReduceSumUint64s(sums);
+	if (sums[0] == sums[2] && sums[1] == sums[3]) { return true; }
+
+	if (failMsg)
+	{
+		*failMsg = "owner ranks expect " + std::to_string(sums[0]) +
+			" halo copies, the ranks store " + std::to_string(sums[2]) + ".";
+	}
+	return false;
 }
 
 void Dist::BuildLocalParticlesFromGlobalState(
