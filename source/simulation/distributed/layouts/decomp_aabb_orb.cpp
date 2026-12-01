@@ -114,6 +114,33 @@ namespace
 	}
 
 
+	// weight within the halo radius of a cut plane, the halo particles the cut creates
+	double CutHaloWeight(
+		const std::vector<uint64_t>& axisWeightByBin,
+		const float axisMin,
+		const float axisMax,
+		const float minPosition,
+		const float maxPosition,
+		const float cutPosition,
+		const float haloRadius)
+	{
+		const double binLength =
+			(static_cast<double>(axisMax) - static_cast<double>(axisMin)) / static_cast<double>(axisWeightByBin.size());
+		const double lower = static_cast<double>(cutPosition) - haloRadius;
+		const double upper = static_cast<double>(cutPosition) + haloRadius;
+		double weight = 0.0;
+		for (uint64_t bin = 0; bin != axisWeightByBin.size(); bin++)
+		{
+			// the weight of a bin lies in its part inside the node
+			const double binMin = static_cast<double>(axisMin) + static_cast<double>(bin) * binLength;
+			const double coveredMin = std::max(binMin, static_cast<double>(minPosition));
+			const double coveredMax = std::min(binMin + binLength, static_cast<double>(maxPosition));
+			const double overlap = std::min(coveredMax, upper) - std::max(coveredMin, lower);
+			if (overlap > 0.0) { weight += static_cast<double>(axisWeightByBin[bin]) * overlap / (coveredMax - coveredMin); }
+		}
+		return weight;
+	}
+
 } // namespace anonymous
 
 void Decomp_AABB_Orb::Build(const DomainDecompInput& input)
@@ -270,6 +297,8 @@ void Decomp_AABB_Orb::Repartition(
 		// axes too short for two sections at the minimum extent cannot be split
 		std::array<float, 3> weightedExtents{};
 		std::array<bool, 3> splittableAxes{};
+		std::array<float, 3> splitPositions{};
+		std::array<double, 3> cutHaloWeights{};
 		int widestAxis = -1;
 		for (int axis = 0; axis < 3; axis++)
 		{
@@ -279,9 +308,24 @@ void Decomp_AABB_Orb::Repartition(
 			const float lowerLimit = bounds.min[axis] + minSectionExtent;
 			const float upperLimit = bounds.max[axis] - minSectionExtent;
 			splittableAxes[axis] = lowerLimit <= upperLimit;
+			if (!splittableAxes[axis]) { continue; }
 
-			if (splittableAxes[axis] &&
-				(widestAxis < 0 || weightedExtents[axis] > weightedExtents[widestAxis]))
+			// balanced cut along this axis and the halo weight it creates
+			splitPositions[axis] = MakeBalancedOrbSplitPosition(
+				axisWeightByBin[axis],
+				globalBounds.min[axis], globalBounds.max[axis],
+				bounds.min[axis], bounds.max[axis],
+				nodes[node.lowerNode].rankEnd - node.rankBegin,
+				node.rankEnd - node.rankBegin,
+				minSectionExtent);
+			cutHaloWeights[axis] = CutHaloWeight(
+				axisWeightByBin[axis],
+				globalBounds.min[axis], globalBounds.max[axis],
+				bounds.min[axis], bounds.max[axis],
+				splitPositions[axis],
+				orbLayout_.HaloRadius());
+
+			if (widestAxis < 0 || weightedExtents[axis] > weightedExtents[widestAxis])
 			{
 				widestAxis = axis;
 			}
@@ -289,22 +333,30 @@ void Decomp_AABB_Orb::Repartition(
 		// keep the current layout if a candidate node has no room for its split
 		if (widestAxis < 0) { return; }
 
+		// the cut with the least halo weight, ties go to the widest weighted spread
+		int cheapestAxis = widestAxis;
+		for (int axis = 0; axis < 3; axis++)
+		{
+			if (!splittableAxes[axis]) { continue; }
+
+			if (cutHaloWeights[axis] < cutHaloWeights[cheapestAxis] ||
+				(cutHaloWeights[axis] == cutHaloWeights[cheapestAxis] &&
+					weightedExtents[axis] > weightedExtents[cheapestAxis]))
+			{
+				cheapestAxis = axis;
+			}
+		}
+
 		// prefer the current axis to limit particle migration
 		int splitAxis = node.splitAxis;
 		if (!splittableAxes[splitAxis] ||
-			weightedExtents[widestAxis] > SPLIT_AXIS_SWITCH_RATIO * weightedExtents[splitAxis])
+			SPLIT_AXIS_SWITCH_RATIO * cutHaloWeights[cheapestAxis] < cutHaloWeights[splitAxis])
 		{
-			splitAxis = widestAxis;
+			splitAxis = cheapestAxis;
 		}
 
 		node.splitAxis = splitAxis;
-		node.splitPosition = MakeBalancedOrbSplitPosition(
-			axisWeightByBin[splitAxis],
-			globalBounds.min[splitAxis], globalBounds.max[splitAxis],
-			bounds.min[splitAxis], bounds.max[splitAxis],
-			nodes[node.lowerNode].rankEnd - node.rankBegin,
-			node.rankEnd - node.rankBegin,
-			minSectionExtent);
+		node.splitPosition = splitPositions[splitAxis];
 
 		// the minimum extent can round away when added to a node boundary
 		if (!(node.splitPosition > bounds.min[splitAxis] &&

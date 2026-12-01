@@ -43,7 +43,7 @@ namespace Dist
 		static constexpr uint32_t PROFILE_BIN_COUNT =
 			PROFILE_BIN_COUNT_PER_AXIS * PROFILE_BIN_COUNT_PER_AXIS * PROFILE_BIN_COUNT_PER_AXIS;
 
-		// occupied-span ratio required to switch between viable split axes
+		// cut halo weight ratio required to switch between viable split axes
 		static constexpr float SPLIT_AXIS_SWITCH_RATIO = 1.25f;
 
 		AABBOrbLayout orbLayout_;
