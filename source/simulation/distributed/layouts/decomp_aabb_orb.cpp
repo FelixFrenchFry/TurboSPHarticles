@@ -83,19 +83,6 @@ namespace
 		}
 	}
 
-	// span from the first occupied bin to the last
-	float WeightedAxisExtent(const std::vector<uint64_t>& axisWeightByBin, const float binLength)
-	{
-		const auto first = std::find_if(axisWeightByBin.begin(), axisWeightByBin.end(),
-			[](const uint64_t binWeight) { return binWeight > 0; });
-		if (first == axisWeightByBin.end()) { return 0.0f; }
-
-		const auto last = std::find_if(axisWeightByBin.rbegin(), axisWeightByBin.rend(),
-			[](const uint64_t binWeight) { return binWeight > 0; });
-		const int64_t N_weightedBins = (axisWeightByBin.rend() - last) - (first - axisWeightByBin.begin());
-
-		return static_cast<float>(N_weightedBins) * binLength;
-	}
 
 } // namespace anonymous
 

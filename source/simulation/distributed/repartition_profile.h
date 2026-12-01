@@ -41,8 +41,15 @@ namespace Dist
 		AABB globalBounds;
 		std::array<uint32_t, 3> binCountByAxis{ 1, 1, 1 };
 
+		// one 1D histogram per axis instead of the grid, the x bins, then the y bins, then the z bins
+		bool isPerAxisHistogram = false;
+
 		uint64_t BinCount() const
 		{
+			if (isPerAxisHistogram)
+			{
+				return static_cast<uint64_t>(binCountByAxis[0]) + binCountByAxis[1] + binCountByAxis[2];
+			}
 			return static_cast<uint64_t>(binCountByAxis[0]) * binCountByAxis[1] * binCountByAxis[2];
 		}
 	};
@@ -120,8 +127,29 @@ namespace Dist
 			const uint32_t binX = ProfileBinAtPosition(xCoordinate, globalMin.x, extents.x, binCounts[0]);
 			const uint32_t binY = ProfileBinAtPosition(yCoordinate, globalMin.y, extents.y, binCounts[1]);
 			const uint32_t binZ = ProfileBinAtPosition(zCoordinate, globalMin.z, extents.z, binCounts[2]);
+			if (binning.isPerAxisHistogram)
+			{
+				profileByUnit[binX] += 1;
+				profileByUnit[static_cast<uint64_t>(binCounts[0]) + binY] += 1;
+				profileByUnit[static_cast<uint64_t>(binCounts[0]) + binCounts[1] + binZ] += 1;
+				continue;
+			}
 			profileByUnit[(static_cast<uint64_t>(binX) * binCounts[1] + binY) * binCounts[2] + binZ] += 1;
 		}
+	}
+
+	// span from the first occupied bin of a 1D histogram to the last
+	inline float WeightedAxisExtent(const std::vector<uint64_t>& axisWeightByBin, const float binLength)
+	{
+		const auto first = std::find_if(axisWeightByBin.begin(), axisWeightByBin.end(),
+			[](const uint64_t binWeight) { return binWeight > 0; });
+		if (first == axisWeightByBin.end()) { return 0.0f; }
+
+		const auto last = std::find_if(axisWeightByBin.rbegin(), axisWeightByBin.rend(),
+			[](const uint64_t binWeight) { return binWeight > 0; });
+		const int64_t N_weightedBins = (axisWeightByBin.rend() - last) - (first - axisWeightByBin.begin());
+
+		return static_cast<float>(N_weightedBins) * binLength;
 	}
 
 } // namespace Dist

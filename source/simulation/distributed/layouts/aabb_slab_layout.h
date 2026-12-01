@@ -42,6 +42,8 @@ namespace Dist
 		void Rebuild(const std::vector<float>& splitPositions);
 
 		const AABB& GlobalExtentAABB() const;
+		int SplitAxis() const { return splitAxis_; }
+		float HaloRadius() const { return haloRadius_; }
 
 		int OwnerRank(const glm::vec3& position) const;
 

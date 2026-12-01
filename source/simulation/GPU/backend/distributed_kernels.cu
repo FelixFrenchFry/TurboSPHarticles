@@ -463,6 +463,7 @@ namespace GPU
 		const float minX, const float minY, const float minZ,
 		const float extentX, const float extentY, const float extentZ,
 		const uint32_t binCountX, const uint32_t binCountY, const uint32_t binCountZ,
+		const bool isPerAxisHistogram,
 		// destinations
 		unsigned long long* __restrict__ profileByUnit)
 	{
@@ -472,6 +473,13 @@ namespace GPU
 		const uint32_t binX = ProfileBinAtPosition(xPos[i], minX, extentX, binCountX);
 		const uint32_t binY = ProfileBinAtPosition(yPos[i], minY, extentY, binCountY);
 		const uint32_t binZ = ProfileBinAtPosition(zPos[i], minZ, extentZ, binCountZ);
+		if (isPerAxisHistogram)
+		{
+			atomicAdd(&profileByUnit[binX], 1ull);
+			atomicAdd(&profileByUnit[static_cast<uint64_t>(binCountX) + binY], 1ull);
+			atomicAdd(&profileByUnit[static_cast<uint64_t>(binCountX) + binCountY + binZ], 1ull);
+			return;
+		}
 		atomicAdd(&profileByUnit[(static_cast<uint64_t>(binX) * binCountY + binY) * binCountZ + binZ], 1ull);
 	}
 
@@ -1202,6 +1210,7 @@ namespace GPU
 			globalMin.x, globalMin.y, globalMin.z,
 			extents.x, extents.y, extents.z,
 			binning.binCountByAxis[0], binning.binCountByAxis[1], binning.binCountByAxis[2],
+			binning.isPerAxisHistogram,
 			reinterpret_cast<unsigned long long*>(profileByUnit));
 
 		GPU::CheckLastKernel("K_AccumulateRepartitionProfile()");

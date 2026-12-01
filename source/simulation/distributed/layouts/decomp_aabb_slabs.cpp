@@ -1,6 +1,7 @@
 // decomp_aabb_slabs.cpp
 
 // external
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -37,9 +38,10 @@ void Decomp_AABB_Slabs::Build(const DomainDecompInput& input)
 		input.globalBounds,
 		input.haloRadius,
 		input.N_ranks,
-		SPLIT_AXIS,
+		INITIAL_SPLIT_AXIS,
 		MakeUniformSlabSplitPositions(
-			input.globalBounds, input.N_ranks, SPLIT_AXIS));
+			input.globalBounds, input.N_ranks, INITIAL_SPLIT_AXIS));
+	hasChosenSplitAxis_ = false;
 }
 
 const AABB& Decomp_AABB_Slabs::GlobalExtentAABB() const
@@ -74,10 +76,11 @@ bool Decomp_AABB_Slabs::IsValidForRankCount(const int N_ranks) const
 
 void Decomp_AABB_Slabs::FillProfileBinning(DomainDecompProfileBinning& binning) const
 {
-	// one fixed-resolution histogram along the split axis over the global domain
+	// one fixed-resolution histogram per axis over the global domain, so the split axis can be chosen
 	binning = {};
 	binning.globalBounds = slabLayout_.GlobalExtentAABB();
-	binning.binCountByAxis[SPLIT_AXIS] = PROFILE_BIN_COUNT;
+	binning.binCountByAxis = { PROFILE_BIN_COUNT, PROFILE_BIN_COUNT, PROFILE_BIN_COUNT };
+	binning.isPerAxisHistogram = true;
 }
 
 void Decomp_AABB_Slabs::Repartition(
@@ -110,31 +113,75 @@ void Decomp_AABB_Slabs::Repartition(
 		}
 	}
 
-	if (profile.ownedFluidByUnit.size() != PROFILE_BIN_COUNT ||
-		profile.ownedBoundaryByUnit.size() != PROFILE_BIN_COUNT ||
-		profile.ownedRigidByUnit.size() != PROFILE_BIN_COUNT)
+	constexpr uint64_t N_profileBins = 3ull * PROFILE_BIN_COUNT;
+	if (profile.ownedFluidByUnit.size() != N_profileBins ||
+		profile.ownedBoundaryByUnit.size() != N_profileBins ||
+		profile.ownedRigidByUnit.size() != N_profileBins)
 	{
 		throw std::runtime_error(
 			"Cannot repartition Decomp_AABB_Slabs with an invalid particle weight profile.");
 	}
 
 	const AABB globalBounds = slabLayout_.GlobalExtentAABB();
+	const glm::vec3 extents = globalBounds.Extents();
 
 	// TODO: restore a boundary-particle weight when boundary work is modeled?
-	const std::span<const uint64_t> weightByBin = profile.ownedFluidByUnit;
+	// (one histogram per axis, every particle is counted once on each axis)
+	std::array<std::vector<uint64_t>, 3> axisWeightByBin{};
+	for (int axis = 0; axis < 3; axis++)
+	{
+		const auto axisBegin = profile.ownedFluidByUnit.begin() + static_cast<int64_t>(axis) * PROFILE_BIN_COUNT;
+		axisWeightByBin[axis].assign(axisBegin, axisBegin + PROFILE_BIN_COUNT);
+	}
 
 	// an empty profile carries no balancing information, so the current layout is kept
 	uint64_t totalWeight = 0;
-	for (const uint64_t binWeight : weightByBin) { totalWeight += binWeight; }
+	for (const uint64_t binWeight : axisWeightByBin[0]) { totalWeight += binWeight; }
 	if (totalWeight == 0) { return; }
 
-	// place the global walls from the profile, which is already binned along the split axis
-	const std::vector<uint64_t> axisWeightByBin(weightByBin.begin(), weightByBin.end());
-	const std::vector<float> splitPositions = MakeBalancedSlabSplitPositions(
-		axisWeightByBin, globalBounds, N_ranks, SPLIT_AXIS);
+	// axes too short for one slab per rank at the halo radius cannot hold the slabs, unless no axis can
+	std::array<float, 3> weightedExtents{};
+	std::array<bool, 3> splittableAxes{};
+	for (int axis = 0; axis < 3; axis++)
+	{
+		weightedExtents[axis] = WeightedAxisExtent(
+			axisWeightByBin[axis],
+			extents[axis] / static_cast<float>(PROFILE_BIN_COUNT));
+		splittableAxes[axis] = extents[axis] >= static_cast<float>(N_ranks) * slabLayout_.HaloRadius();
+	}
+	if (!splittableAxes[0] && !splittableAxes[1] && !splittableAxes[2]) { splittableAxes = { true, true, true }; }
 
-	// rebuild owned and halo extents from new walls
-	slabLayout_.Rebuild(splitPositions);
+	int widestAxis = -1;
+	for (int axis = 0; axis < 3; axis++)
+	{
+		if (splittableAxes[axis] && (widestAxis < 0 || weightedExtents[axis] > weightedExtents[widestAxis]))
+		{
+			widestAxis = axis;
+		}
+	}
+
+	// the first repartition takes the widest axis, later ones keep the current axis to limit particle migration
+	int splitAxis = slabLayout_.SplitAxis();
+	if (!hasChosenSplitAxis_ || !splittableAxes[splitAxis] ||
+		weightedExtents[widestAxis] > SPLIT_AXIS_SWITCH_RATIO * weightedExtents[splitAxis])
+	{
+		splitAxis = widestAxis;
+	}
+
+	// place the global walls from the histogram of the split axis
+	const std::vector<float> splitPositions = MakeBalancedSlabSplitPositions(
+		axisWeightByBin[splitAxis], globalBounds, N_ranks, splitAxis);
+
+	// rebuild owned and halo extents from new walls, along a new axis when it changed
+	if (splitAxis == slabLayout_.SplitAxis())
+	{
+		slabLayout_.Rebuild(splitPositions);
+	}
+	else
+	{
+		slabLayout_.Build(globalBounds, slabLayout_.HaloRadius(), N_ranks, splitAxis, splitPositions);
+	}
+	hasChosenSplitAxis_ = true;
 }
 
 void Decomp_AABB_Slabs::FillLookupData(DomainDecompLookupData& data) const

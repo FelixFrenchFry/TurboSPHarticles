@@ -12,7 +12,7 @@
 
 namespace Dist
 {
-	// dynamically sized AABB slabs, split along the selected axis
+	// dynamically sized AABB slabs, split along the axis the fluid stretches the widest along
 	class Decomp_AABB_Slabs final : public IDomainDecomp
 	{
 	public:
@@ -38,10 +38,13 @@ namespace Dist
 
 	private:
 
-		static constexpr int SPLIT_AXIS = 2;
+		// placeholder axis of the uniform build, the first repartition chooses the axis
+		static constexpr int INITIAL_SPLIT_AXIS = 2;
 		static constexpr uint32_t PROFILE_BIN_COUNT = 256;
+		static constexpr float SPLIT_AXIS_SWITCH_RATIO = 1.25f;
 
 		AABBSlabLayout slabLayout_;
+		bool hasChosenSplitAxis_ = false;
 	};
 
 } // namespace Dist

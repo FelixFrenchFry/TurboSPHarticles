@@ -309,3 +309,55 @@ namespace
 			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Orb, 5 }));
 }
 #endif
+
+namespace
+{
+	const Dist::AABB slabTestBounds{ { 0.0f, 0.0f, 0.0f }, { 2.0f, 1.0f, 1.5f } };
+
+	// repartitions with uniformly random fluid inside the box and returns the chosen slab axis
+	int RepartitionSlabsWithFluidBox(Dist::IDomainDecomp& decomp, const glm::vec3& boxMin, const glm::vec3& boxMax)
+	{
+		std::mt19937 rng(91);
+		std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+		std::vector<float> xPos(20000), yPos(20000), zPos(20000);
+		for (uint64_t i = 0; i < xPos.size(); i++)
+		{
+			xPos[i] = boxMin.x + (boxMax.x - boxMin.x) * unit(rng);
+			yPos[i] = boxMin.y + (boxMax.y - boxMin.y) * unit(rng);
+			zPos[i] = boxMin.z + (boxMax.z - boxMin.z) * unit(rng);
+		}
+
+		Dist::DomainDecompProfileBinning binning;
+		decomp.FillProfileBinning(binning);
+		Dist::DomainDecompRepartitionProfile profile;
+		Dist::ResetRepartitionProfile(binning, profile);
+		Dist::AccumulateRepartitionProfile(
+			{ .x = xPos, .y = yPos, .z = zPos }, binning, profile.ownedFluidByUnit, "fluid");
+		const std::vector<double> loadByRank(4, 1.0);
+		decomp.Repartition(profile, loadByRank, Base::LoadBalanceWeightModel::OwnedParticleCount);
+
+		Dist::DomainDecompLookupData data;
+		decomp.FillLookupData(data);
+		return data.splitAxis;
+	}
+
+	// slabs split along the widest fluid axis, and later repartitions switch only when another axis is 1.25x wider
+	TEST(SlabDecompTests, ChoosesWidestFluidAxisWithHysteresis)
+	{
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Slabs);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 4 });
+		EXPECT_EQ(RepartitionSlabsWithFluidBox(*decomp, { 0.0f, 0.0f, 0.0f }, { 2.0f, 0.2f, 0.2f }), 0);
+		EXPECT_TRUE(decomp->IsValidForRankCount(4));
+
+		// y is wider than x, but by less than the switch ratio
+		EXPECT_EQ(RepartitionSlabsWithFluidBox(*decomp, { 0.0f, 0.0f, 0.0f }, { 0.9f, 1.0f, 0.2f }), 0);
+
+		// y is wider than x by more than the switch ratio
+		EXPECT_EQ(RepartitionSlabsWithFluidBox(*decomp, { 0.0f, 0.0f, 0.0f }, { 0.5f, 1.0f, 0.2f }), 1);
+		EXPECT_TRUE(decomp->IsValidForRankCount(4));
+
+		// a new build forgets the previous axis, so the first repartition takes the widest axis outright
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 4 });
+		EXPECT_EQ(RepartitionSlabsWithFluidBox(*decomp, { 0.0f, 0.0f, 0.0f }, { 0.9f, 1.0f, 0.2f }), 1);
+	}
+}
