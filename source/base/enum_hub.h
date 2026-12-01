@@ -179,7 +179,8 @@ namespace Base
 	{
 		Disabled,                // 0 no rebalancing (startup reparitions use MemoryWeighted)
 		MemoryWeighted,          // 1 estimated memory per particle type
-		ComputeWeighted          // 2 estimated compute cost per particle type
+		ComputeWeighted,         // 2 estimated compute cost per particle type
+		ComputeTimeCalibrated    // 3 ComputeWeighted scaled by the measured compute time per rank
 	};
 	constexpr const char* ToCString(const LoadBalanceWeightModel v) noexcept
 	{
@@ -191,6 +192,8 @@ namespace Base
 			return "MemoryWeighted";
 		case LoadBalanceWeightModel::ComputeWeighted:
 			return "ComputeWeighted";
+		case LoadBalanceWeightModel::ComputeTimeCalibrated:
+			return "ComputeTimeCalibrated";
 		}
 		return "LoadBalanceWeightModel::<unknown>";
 	}

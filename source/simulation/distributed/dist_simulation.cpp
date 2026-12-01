@@ -1951,6 +1951,9 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 {
 	if (!loadBalanceMgr_.Enabled()) { return true; }
 
+	// (measurements are one step old, since the record is finalized after load balancing)
+	const uint64_t backendStepNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_RankBackendStep);
+	const uint64_t haloFieldExchangeNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_HaloFieldExchange);
 	const RankLoadSample localSample
 	{
 		.step = simStep_,
@@ -1959,7 +1962,8 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 		.N_ownedR = particleStateR_.N_owned,
 		.N_haloF = particleStateF_.N_halo,
 		.N_haloB = particleStateB_.N_halo,
-		.N_haloR = particleStateR_.N_halo
+		.N_haloR = particleStateR_.N_halo,
+		.computeTimeNs = backendStepNs > haloFieldExchangeNs ? backendStepNs - haloFieldExchangeNs : 0
 	};
 	std::string failMsg{};
 	bool shouldRebalance = false;

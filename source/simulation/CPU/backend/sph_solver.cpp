@@ -622,8 +622,12 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 		if (computeErrors)
 		{
 			// make every rank use the same global convergence criterion
+			benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
+			benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
 			const PressureSolveErrorSums errorSums =
 				sync.GlobalizePressureSolveErrorSums(localErrorSums);
+			benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
+			benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
 			const double N_globalF_inv = 1.0 / static_cast<double>(N_globalF);
 			avgRelDensityErrorF_raw_ = static_cast<float>(errorSums.raw * N_globalF_inv);
 			avgRelDensityErrorF_pos_ = static_cast<float>(errorSums.pos * N_globalF_inv);

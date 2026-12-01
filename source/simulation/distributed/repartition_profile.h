@@ -152,10 +152,11 @@ namespace Dist
 	// estimated relative compute cost per particle
 	inline constexpr ParticleTypeWeights COMPUTE_PARTICLE_WEIGHTS{ .weightF = 100, .weightB = 5, .weightR = 25 };
 
-	// the disabled model keeps the memory weights for the startup decomp
+	// the disabled model keeps the memory weights for the startup decomp, time measured uses the compute weights
 	inline ParticleTypeWeights ParticleTypeWeightsOf(const Base::LoadBalanceWeightModel weightModel)
 	{
-		return weightModel == Base::LoadBalanceWeightModel::ComputeWeighted
+		return weightModel == Base::LoadBalanceWeightModel::ComputeWeighted ||
+			weightModel == Base::LoadBalanceWeightModel::ComputeTimeCalibrated
 			? COMPUTE_PARTICLE_WEIGHTS
 			: MEMORY_PARTICLE_WEIGHTS;
 	}

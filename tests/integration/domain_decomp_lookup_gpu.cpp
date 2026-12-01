@@ -12,6 +12,7 @@
 
 // internal
 #include "source/simulation/distributed/domain_decomp.h"
+#include "source/simulation/distributed/load_balance.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 #include "source/simulation/GPU/backend/distributed_kernels.cuh"
 #include "source/simulation/GPU/backend/gpu_backend.h"
@@ -425,5 +426,18 @@ namespace
 		ASSERT_EQ(computeLayout.splitAxis, 0);
 		EXPECT_NEAR(memoryLayout.splitPositions[2], expectedWall(Dist::MEMORY_PARTICLE_WEIGHTS), 0.05f);
 		EXPECT_NEAR(computeLayout.splitPositions[2], expectedWall(Dist::COMPUTE_PARTICLE_WEIGHTS), 0.05f);
+	}
+
+	// compute time per weighted load relative to the global one, clamped to [1/2, 2]
+	TEST(LoadBalanceWeightTests, ComputeTimeCalibratedProfileScale)
+	{
+		constexpr uint64_t one = Dist::TIME_PROFILE_SCALE_ONE;
+		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(25.0, 100.0, 100.0, 400.0), one);
+		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(37.5, 100.0, 100.0, 400.0), one * 3 / 2);
+		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(18.75, 100.0, 100.0, 400.0), one * 3 / 4);
+		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(90.0, 100.0, 100.0, 400.0), one * 2);
+		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(10.0, 100.0, 100.0, 400.0), one / 2);
+		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(0.0, 100.0, 100.0, 400.0), one);
+		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(30.0, 0.0, 100.0, 400.0), one);
 	}
 }

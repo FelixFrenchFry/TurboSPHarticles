@@ -288,6 +288,8 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 					{ out = Base::LoadBalanceWeightModel::MemoryWeighted; return true; }
 				if (s == "ComputeWeighted")
 					{ out = Base::LoadBalanceWeightModel::ComputeWeighted; return true; }
+				if (s == "ComputeTimeCalibrated")
+					{ out = Base::LoadBalanceWeightModel::ComputeTimeCalibrated; return true; }
 				return false;
 			}
 			else if (v.is_number_integer())
@@ -303,6 +305,9 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 					return true;
 				case 2:
 					out = Base::LoadBalanceWeightModel::ComputeWeighted;
+					return true;
+				case 3:
+					out = Base::LoadBalanceWeightModel::ComputeTimeCalibrated;
 					return true;
 				default:
 					return false;

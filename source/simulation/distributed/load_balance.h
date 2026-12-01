@@ -36,7 +36,19 @@ namespace Dist
 		uint32_t N_haloF = 0;
 		uint32_t N_haloB = 0;
 		uint32_t N_haloR = 0;
+
+		// backend step time minus the halo field exchange, previous step
+		uint64_t computeTimeNs = 0;
 	};
+
+	// time measured profile bin factor (fixed point), compute time per weighted load
+	// relative to the global one, clamped to [1/2, 2] (one without time or load)
+	inline constexpr uint64_t TIME_PROFILE_SCALE_ONE = 1024;
+	uint64_t ComputeTimeCalibratedProfileScale(
+		double computeTimeNs,
+		double weightedLoad,
+		double globalComputeTimeNs,
+		double globalWeightedLoad);
 
 	// globally visible load state used by rebalance triggers
 	struct LoadBalanceSnapshot
@@ -119,7 +131,7 @@ namespace Dist
 			std::string* failMsg = nullptr);
 
 		// [ rank-reduced ] builds a global particle profile and repartitions the domain with the latest gathered rank loads
-		// (the backend bins its owned particles into the local profile)
+		// (the backend bins its owned particles into the local profile, scaled by measured time under ComputeTimeCalibrated)
 		bool Rebalance(
 			Sim::I_DistributedParticleBackend& distParticleBackend,
 			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
@@ -136,6 +148,11 @@ namespace Dist
 		std::unique_ptr<IRebalanceTrigger> rebalanceTrigger_{ nullptr };
 		Base::LoadBalanceWeightModel weightModel_ =
 			Base::LoadBalanceWeightModel::Disabled;
+
+		// compute time samples and their weighted loads since the last repartition
+		double computeTimeSumNs_ = 0.0;
+		double weightedLoadSum_ = 0.0;
+		uint32_t N_computeTimeSamples_ = 0;
 
 		// reusable gathered rank loads and spatial particle profile
 		std::vector<double> loadByRank_;
