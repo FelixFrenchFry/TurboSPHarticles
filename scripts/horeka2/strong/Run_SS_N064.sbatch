@@ -1,0 +1,123 @@
+#!/bin/bash -x
+#HoreKa-2 Onyx
+#SBATCH --job-name=Run_SS_N064
+#SBATCH --partition=cpu
+#SBATCH --nodes=64
+#SBATCH --ntasks-per-node=2
+#SBATCH --cpus-per-task=96
+#SBATCH --threads-per-core=1
+#SBATCH --exclusive
+#SBATCH --mem=0
+#SBATCH --time=01:00:00
+#SBATCH --output=job_%j.out
+#SBATCH --error=job_%j.err
+
+# strong scaling: fixed dam break scenes, fluid length x height x length in particles
+profile="horeka2/SS"
+sceneNames=(small medium big)
+sceneLengths=(1000 2000 4000)
+sceneHeight=400
+reps=1
+
+# scenes above this fluid particle count per node are skipped
+maxParticlesPerNode=1600000000
+
+# distHaloMode: 0 single halo (2h), 1 double halo (4h)
+haloModes=(0 1)
+
+# rank layouts: each run as its own job step on the same nodes (cores per node split evenly)
+ranksPerNodeList=(8 16)
+coresPerNode=192
+
+# modules
+module load GCC/15.2.0
+module load OpenMPI
+
+# toolchain vars
+unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
+export CC=gcc
+export CXX=g++
+
+# build location (submit from the repo root)
+cd "$SLURM_SUBMIT_DIR"
+
+# diagnostics
+echo "--- [ slurm job information ] --------------------------------------------------"
+echo "job id               = $SLURM_JOB_ID ($SLURM_JOB_NAME)"
+echo "partition            = $SLURM_JOB_PARTITION"
+echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
+echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerNode cores per node)"
+echo "config profile       = $profile"
+echo "scenes               = ${sceneNames[*]} (lengths ${sceneLengths[*]}, height $sceneHeight, $reps repetitions)"
+echo "halo modes           = ${haloModes[*]}"
+echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
+echo "working directory    = $(pwd)"
+echo ""
+echo "--- [ loaded modules ] ---------------------------------------------------------"
+module list
+echo ""
+echo "--- [ node hardware snapshot ] -------------------------------------------------"
+lscpu | grep -E "Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3"
+numactl --hardware
+free -h
+echo ""
+
+# run (rank layouts outermost, repetitions interleaved over the scenes, halo modes innermost)
+rcAll=0
+for ranksPerNode in "${ranksPerNodeList[@]}"; do
+	N_ranks=$(( SLURM_NNODES * ranksPerNode ))
+	cpusPerRank=$(( coresPerNode / ranksPerNode ))
+
+	for rep in $(seq 1 "$reps"); do
+		for i in "${!sceneNames[@]}"; do
+			scene=${sceneNames[$i]}
+			n=${sceneLengths[$i]}
+			h=$sceneHeight
+
+			N_particlesPerNode=$(( n * n * h / SLURM_NNODES ))
+			if [ "$N_particlesPerNode" -gt "$maxParticlesPerNode" ]; then
+				echo "--- [ skip $scene: $N_particlesPerNode fluid particles per node exceed $maxParticlesPerNode ] ---"
+				echo ""
+				continue
+			fi
+
+			length=$(awk -v n="$n" 'BEGIN { printf "%.2f", n * 0.01 }')
+			height=$(awk -v h="$h" 'BEGIN { printf "%.2f", h * 0.01 }')
+			tankLength=$(awk -v n="$n" 'BEGIN { printf "%.2f", 2 * n * 0.01 }')
+			tankHeight=$(awk -v h="$h" 'BEGIN { printf "%.2f", 2 * h * 0.01 }')
+			origin="[$(awk -v n="$n" 'BEGIN { printf "%.2f", -n * 0.01 }'),0.0,$(awk -v n="$n" 'BEGIN { printf "%.2f", -0.5 * n * 0.01 }')]"
+
+			for halo in "${haloModes[@]}"; do
+				exportDir=$(printf "SS_N%03d_R%03d_%s_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$rep")
+
+				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $length x $height x $length m, tank $tankLength x $tankHeight x $length m ] ---"
+				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
+				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
+					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=60 \
+					./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
+					-p "$profile" \
+					--sim maxThreadsSim="$cpusPerRank" \
+					--sim distHaloMode="$halo" \
+					--sim exportDir="$exportDir" \
+					--scene BreakingDam.fluid.origin="$origin" \
+					--scene BreakingDam.fluid.uLen="$length" \
+					--scene BreakingDam.fluid.vLen="$height" \
+					--scene BreakingDam.fluid.wLen="$length" \
+					--scene BreakingDam.container.origin="$origin" \
+					--scene BreakingDam.container.uLen="$tankLength" \
+					--scene BreakingDam.container.vLen="$tankHeight" \
+					--scene BreakingDam.container.wLen="$length" \
+					"$@"
+				rc=$?
+				echo "run exit code        = $rc"
+				echo ""
+				if [ "$rc" -ne 0 ]; then rcAll=$rc; fi
+			done
+		done
+	done
+done
+
+echo "--- [ job completion ] ---------------------------------------------------------"
+echo "finish time          = $(date '+%Y-%m-%d %H:%M:%S')"
+echo "exit code            = $rcAll"
+exit $rcAll
