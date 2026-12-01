@@ -1,0 +1,35 @@
+name: Bootstrap pinned vcpkg
+description: Restore or download the verified vcpkg executable from the pinned submodule release
+
+inputs:
+  revision:
+    description: Checked-out vcpkg submodule commit
+    required: true
+  log-path:
+    description: Bootstrap diagnostic log inside the preset build directory
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Restore vcpkg executable
+      id: tool-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: external/vcpkg/vcpkg${{ runner.os == 'Windows' && '.exe' || '' }}
+        key: vcpkg-tool-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.revision }}
+
+    - name: Verify or download vcpkg executable
+      shell: bash
+      env:
+        BOOTSTRAP_LOG: ${{ inputs.log-path }}
+      run: |
+        mkdir -p -- "$(dirname "$BOOTSTRAP_LOG")"
+        bash "$GITHUB_ACTION_PATH/bootstrap.sh" 2>&1 | tee "$BOOTSTRAP_LOG"
+
+    - name: Save verified vcpkg executable
+      if: steps.tool-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: external/vcpkg/vcpkg${{ runner.os == 'Windows' && '.exe' || '' }}
+        key: ${{ steps.tool-cache.outputs.cache-primary-key }}

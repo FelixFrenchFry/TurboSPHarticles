@@ -228,6 +228,12 @@ jobs:
           key: vcpkg-${{ matrix.id }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: vcpkg-${{ matrix.id }}-
 
+      - name: Bootstrap vcpkg
+        uses: ./.github/actions/bootstrap-vcpkg
+        with:
+          revision: ${{ steps.vcpkg.outputs.revision }}
+          log-path: out/build/${{ matrix.preset }}/vcpkg-bootstrap.log
+
       # configure headless builds with tests
       - name: Configure
         run: >-
@@ -256,6 +262,7 @@ jobs:
             out/build/${{ matrix.preset }}/test-results.xml
             out/build/${{ matrix.preset }}/Testing/Temporary/*.log
             out/build/${{ matrix.preset }}/CMakeFiles/CMakeConfigureLog.yaml
+            out/build/${{ matrix.preset }}/vcpkg-bootstrap.log
             out/build/${{ matrix.preset }}/vcpkg-manifest-install.log
           if-no-files-found: ignore
           retention-days: 7
@@ -301,6 +308,12 @@ jobs:
           key: vcpkg-CI-Linux-x64-Release-Headless-CUDA-Tests-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: vcpkg-CI-Linux-x64-Release-Headless-CUDA-Tests-
 
+      - name: Bootstrap vcpkg
+        uses: ./.github/actions/bootstrap-vcpkg
+        with:
+          revision: ${{ steps.vcpkg.outputs.revision }}
+          log-path: out/build/CI-Linux-x64-Release-Headless-CUDA-Tests/vcpkg-bootstrap.log
+
       - name: Configure
         run: >-
           cmake --preset CI-Linux-x64-Release-Headless-CUDA-Tests
@@ -317,6 +330,7 @@ jobs:
           name: diagnostics-CI-Linux-x64-Release-Headless-CUDA-Tests
           path: |
             out/build/CI-Linux-x64-Release-Headless-CUDA-Tests/CMakeFiles/CMakeConfigureLog.yaml
+            out/build/CI-Linux-x64-Release-Headless-CUDA-Tests/vcpkg-bootstrap.log
             out/build/CI-Linux-x64-Release-Headless-CUDA-Tests/vcpkg-manifest-install.log
           if-no-files-found: ignore
           retention-days: 7
