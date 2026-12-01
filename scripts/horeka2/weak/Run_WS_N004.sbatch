@@ -8,7 +8,7 @@
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=10:00:00
+#SBATCH --time=04:00:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 
@@ -33,8 +33,8 @@ unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
 export CC=gcc
 export CXX=g++
 
-# build location
-# TODO: cd to repo root
+# build location (submit from the repo root)
+cd "$SLURM_SUBMIT_DIR"
 
 # diagnostics
 echo "--- [ slurm job information ] --------------------------------------------------"
@@ -69,6 +69,7 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 			edge=$(awk -v n="$n" 'BEGIN { printf "%.2f", n * 0.01 }')
 			tank=$(awk -v n="$n" 'BEGIN { printf "%.2f", 2 * n * 0.01 }')
 			width=$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", b * n * 0.01 }')
+			origin="[0.0,0.0,$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }')]"
 
 			for halo in "${haloModes[@]}"; do
 				exportDir=$(printf "WS_N%03d_R%03d_B%d_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$n" "$halo" "$rep")
@@ -76,15 +77,17 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $edge x $edge x $width m, tank $tank x $tank x $width m ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
-					--distribution=block:block --cpu-bind=verbose,cores \
+					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 \
 					./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
 					-p "$profile" \
 					--sim maxThreadsSim="$cpusPerRank" \
 					--sim distHaloMode="$halo" \
 					--sim exportDir="$exportDir" \
+					--scene BreakingDam.fluid.origin="$origin" \
 					--scene BreakingDam.fluid.uLen="$edge" \
 					--scene BreakingDam.fluid.vLen="$edge" \
 					--scene BreakingDam.fluid.wLen="$width" \
+					--scene BreakingDam.container.origin="$origin" \
 					--scene BreakingDam.container.uLen="$tank" \
 					--scene BreakingDam.container.vLen="$tank" \
 					--scene BreakingDam.container.wLen="$width" \
