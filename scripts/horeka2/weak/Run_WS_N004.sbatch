@@ -1,0 +1,104 @@
+#!/bin/bash -x
+#HoreKa-2 Onyx
+#SBATCH --job-name=Run_WS_N004
+#SBATCH --partition=cpu
+#SBATCH --nodes=4
+#SBATCH --ntasks-per-node=2
+#SBATCH --cpus-per-task=96
+#SBATCH --threads-per-core=1
+#SBATCH --exclusive
+#SBATCH --mem=0
+#SBATCH --time=10:00:00
+#SBATCH --output=job_%j.out
+#SBATCH --error=job_%j.err
+
+# weak scaling: one baseline block per rank, placed side by side along w
+profile="horeka2/WS"
+blockEdges=(100 200 300 400)
+reps=2
+
+# distHaloMode: 0 single halo (2h), 1 double halo (4h)
+haloModes=(0 1)
+
+# rank layouts: each run as its own job step on the same nodes (cores per node split evenly)
+ranksPerNodeList=(2 4 8)
+coresPerNode=192
+
+# modules
+module load GCC/15.2.0
+module load OpenMPI
+
+# toolchain vars
+unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
+export CC=gcc
+export CXX=g++
+
+# build location
+# TODO: cd to repo root
+
+# diagnostics
+echo "--- [ slurm job information ] --------------------------------------------------"
+echo "job id               = $SLURM_JOB_ID ($SLURM_JOB_NAME)"
+echo "partition            = $SLURM_JOB_PARTITION"
+echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
+echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerNode cores per node)"
+echo "config profile       = $profile"
+echo "block edges          = ${blockEdges[*]} (one block per rank, $reps repetitions)"
+echo "halo modes           = ${haloModes[*]}"
+echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
+echo "working directory    = $(pwd)"
+echo ""
+echo "--- [ loaded modules ] ---------------------------------------------------------"
+module list
+echo ""
+echo "--- [ node hardware snapshot ] -------------------------------------------------"
+lscpu | grep -E "Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3"
+numactl --hardware
+free -h
+echo ""
+
+# run (rank layouts outermost, repetitions interleaved over the block sizes, halo modes innermost)
+rcAll=0
+for ranksPerNode in "${ranksPerNodeList[@]}"; do
+	N_ranks=$(( SLURM_NNODES * ranksPerNode ))
+	cpusPerRank=$(( coresPerNode / ranksPerNode ))
+	N_blocks=$N_ranks
+
+	for rep in $(seq 1 "$reps"); do
+		for n in "${blockEdges[@]}"; do
+			edge=$(awk -v n="$n" 'BEGIN { printf "%.2f", n * 0.01 }')
+			tank=$(awk -v n="$n" 'BEGIN { printf "%.2f", 2 * n * 0.01 }')
+			width=$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", b * n * 0.01 }')
+
+			for halo in "${haloModes[@]}"; do
+				exportDir=$(printf "WS_N%03d_R%03d_B%d_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$n" "$halo" "$rep")
+
+				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $edge x $edge x $width m, tank $tank x $tank x $width m ] ---"
+				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
+				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
+					--distribution=block:block --cpu-bind=verbose,cores \
+					./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
+					-p "$profile" \
+					--sim maxThreadsSim="$cpusPerRank" \
+					--sim distHaloMode="$halo" \
+					--sim exportDir="$exportDir" \
+					--scene BreakingDam.fluid.uLen="$edge" \
+					--scene BreakingDam.fluid.vLen="$edge" \
+					--scene BreakingDam.fluid.wLen="$width" \
+					--scene BreakingDam.container.uLen="$tank" \
+					--scene BreakingDam.container.vLen="$tank" \
+					--scene BreakingDam.container.wLen="$width" \
+					"$@"
+				rc=$?
+				echo "run exit code        = $rc"
+				echo ""
+				if [ "$rc" -ne 0 ]; then rcAll=$rc; fi
+			done
+		done
+	done
+done
+
+echo "--- [ job completion ] ---------------------------------------------------------"
+echo "finish time          = $(date '+%Y-%m-%d %H:%M:%S')"
+echo "exit code            = $rcAll"
+exit $rcAll
