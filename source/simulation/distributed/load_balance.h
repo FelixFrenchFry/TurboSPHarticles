@@ -149,10 +149,11 @@ namespace Dist
 		Base::LoadBalanceWeightModel weightModel_ =
 			Base::LoadBalanceWeightModel::Disabled;
 
-		// compute time samples and their weighted loads since the last repartition
-		double computeTimeSumNs_ = 0.0;
-		double weightedLoadSum_ = 0.0;
-		uint32_t N_computeTimeSamples_ = 0;
+		// moving averages of the compute time and the weighted load of the same steps
+		double computeTimeAvgNs_ = 0.0;
+		double weightedLoadAvg_ = 0.0;
+		uint32_t N_computeTimeSamples_ = 0; // samples in the moving averages
+		double prevWeightedLoad_ = 0.0; // weighted load of the previous step
 
 		// reusable gathered rank loads and spatial particle profile
 		std::vector<double> loadByRank_;

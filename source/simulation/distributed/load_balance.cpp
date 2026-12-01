@@ -24,6 +24,9 @@ namespace
 	// bounds of the time measured profile bin factor
 	constexpr double TIME_PROFILE_FACTOR_MIN = 0.5;
 	constexpr double TIME_PROFILE_FACTOR_MAX = 2.0;
+
+	// weight of the latest step in the time measured moving averages
+	constexpr double TIME_AVERAGE_STEP_WEIGHT = 1.0 / 32.0;
 }
 
 uint64_t Dist::ComputeTimeCalibratedProfileScale(
@@ -140,9 +143,13 @@ bool LoadBalanceMgr::Configure(
 {
 	if (failMsg) { failMsg->clear(); }
 
-	// reset selected policies
+	// reset selected policies and the time measured averages
 	rebalanceTrigger_.reset();
 	weightModel_ = params.loadBalanceWeightModel;
+	computeTimeAvgNs_ = 0.0;
+	weightedLoadAvg_ = 0.0;
+	N_computeTimeSamples_ = 0;
+	prevWeightedLoad_ = 0.0;
 	if (!Enabled()) { return true; }
 
 	try
@@ -191,14 +198,25 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 				static_cast<double>(weights.weightB) * localSample.N_ownedB +
 				static_cast<double>(weights.weightR) * localSample.N_ownedR;
 
-			// time measured balances the mean compute time since the last repartition
-			if (weightModel_ == Base::LoadBalanceWeightModel::ComputeTimeCalibrated && localSample.computeTimeNs > 0)
+			// time measured balances the compute time predicted from the averaged time per weighted load
+			if (weightModel_ == Base::LoadBalanceWeightModel::ComputeTimeCalibrated)
 			{
-				computeTimeSumNs_ += static_cast<double>(localSample.computeTimeNs);
-				weightedLoadSum_ += localLoad;
-				N_computeTimeSamples_ += 1;
+				// the one step old compute time belongs to the weighted load of the previous step
+				if (localSample.computeTimeNs > 0 && prevWeightedLoad_ > 0.0)
+				{
+					// plain mean over the first samples, until its step weight falls to the moving one
+					N_computeTimeSamples_ += 1;
+					const double stepWeight =
+						std::max(TIME_AVERAGE_STEP_WEIGHT, 1.0 / static_cast<double>(N_computeTimeSamples_));
+					const double computeTimeNs = static_cast<double>(localSample.computeTimeNs);
+					computeTimeAvgNs_ += stepWeight * (computeTimeNs - computeTimeAvgNs_);
+					weightedLoadAvg_ += stepWeight * (prevWeightedLoad_ - weightedLoadAvg_);
+				}
+				prevWeightedLoad_ = localLoad;
+				localLoad = computeTimeAvgNs_ > 0.0
+					? computeTimeAvgNs_ / weightedLoadAvg_ * localLoad
+					: 0.0;
 			}
-			if (N_computeTimeSamples_ > 0) { localLoad = computeTimeSumNs_ / N_computeTimeSamples_; }
 			if (!std::isfinite(localLoad) || localLoad < 0.0)
 			{
 				throw std::runtime_error("Load balance weight model produced an invalid rank load.");
@@ -302,17 +320,11 @@ bool LoadBalanceMgr::Rebalance(
 		// time measured scales each rank's bins by its compute time per weighted load
 		if (weightModel_ == Base::LoadBalanceWeightModel::ComputeTimeCalibrated)
 		{
-			const double meanComputeTimeNs = N_computeTimeSamples_ > 0
-				? computeTimeSumNs_ / N_computeTimeSamples_
-				: 0.0;
-			const double meanWeightedLoad = N_computeTimeSamples_ > 0
-				? weightedLoadSum_ / N_computeTimeSamples_
-				: 0.0;
-			std::array<double, 2> globalSums{ meanComputeTimeNs, meanWeightedLoad };
+			std::array<double, 2> globalSums{ computeTimeAvgNs_, weightedLoadAvg_ };
 			mpiContext.AllReduceSumDoubles(globalSums);
 
 			const uint64_t scale = ComputeTimeCalibratedProfileScale(
-				meanComputeTimeNs, meanWeightedLoad, globalSums[0], globalSums[1]);
+				computeTimeAvgNs_, weightedLoadAvg_, globalSums[0], globalSums[1]);
 			for (std::vector<uint64_t>* bins :
 				{ &profile.ownedFluidByUnit, &profile.ownedBoundaryByUnit, &profile.ownedRigidByUnit })
 			{
@@ -328,9 +340,6 @@ bool LoadBalanceMgr::Rebalance(
 					*minScale / TIME_PROFILE_SCALE_ONE, *maxScale / TIME_PROFILE_SCALE_ONE);
 			}
 		}
-		computeTimeSumNs_ = 0.0;
-		weightedLoadSum_ = 0.0;
-		N_computeTimeSamples_ = 0;
 
 		mpiContext.AllReduceSumUint64s(profile.ownedFluidByUnit);
 		mpiContext.AllReduceSumUint64s(profile.ownedBoundaryByUnit);
