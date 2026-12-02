@@ -175,6 +175,13 @@
       }
     },
     {
+      "name": "Linux-arm64-Release-Headless-CUDA-MPI",
+      "inherits": "Linux-arm64-Release-Headless-CUDA",
+      "cacheVariables": {
+        "ENABLE_MPI": "ON"
+      }
+    },
+    {
       "name": "Linux-x64-Debug-Headless-CPU-MPI",
       "inherits": "base-linux-mpi",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
@@ -310,6 +317,10 @@
     {
       "name": "Linux-arm64-Release-Headless-CUDA",
       "configurePreset": "Linux-arm64-Release-Headless-CUDA"
+    },
+    {
+      "name": "Linux-arm64-Release-Headless-CUDA-MPI",
+      "configurePreset": "Linux-arm64-Release-Headless-CUDA-MPI"
     },
     {
       "name": "Linux-x64-Debug-Headless-CPU-MPI",
