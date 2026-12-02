@@ -1,6 +1,7 @@
 // triangle_surface.cpp
 
 // external
+#include <glm/geometric.hpp>
 #include <gtest/gtest.h>
 #include <limits>
 #include <stdexcept>
@@ -91,4 +92,53 @@ namespace
 	INSTANTIATE_TEST_SUITE_P(InvalidTargets, TriangleSurfaceTargetExtentTests,
 		testing::Values(0.0f, -1.0f, std::numeric_limits<float>::infinity(),
 			-std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()));
+
+	// triangle area as the surface sampler computes it, zero for a triangle it rejects
+	float SamplerArea(const Scene::TriangleSurfaceMesh& mesh, const glm::uvec3& triangle)
+	{
+		const glm::vec3 v0 = mesh.vertices[triangle.x];
+		const glm::vec3 v1 = mesh.vertices[triangle.y];
+		const glm::vec3 v2 = mesh.vertices[triangle.z];
+		return 0.5f * glm::length(glm::cross(v1 - v0, v2 - v0));
+	}
+
+	// splits a right triangle until no edge exceeds the limit, keeping its area
+	TEST(TriangleSurfaceTests, SubdividesLongTriangles)
+	{
+		Scene::TriangleSurfaceMesh mesh;
+		mesh.vertices = { { 0.0f, 0.0f, 0.0f }, { 2.0f, 0.0f, 0.0f }, { 0.0f, 2.0f, 0.0f } };
+		mesh.triangles = { { 0, 1, 2 } };
+
+		Scene::SubdivideLongTriangles(mesh, 1.0f);
+
+		EXPECT_GT(mesh.triangles.size(), 1u);
+		float area = 0.0f;
+		for (const glm::uvec3& triangle : mesh.triangles)
+		{
+			const glm::vec3 v0 = mesh.vertices[triangle.x];
+			const glm::vec3 v1 = mesh.vertices[triangle.y];
+			const glm::vec3 v2 = mesh.vertices[triangle.z];
+			EXPECT_LE(glm::length(v1 - v0), 1.0f);
+			EXPECT_LE(glm::length(v2 - v1), 1.0f);
+			EXPECT_LE(glm::length(v0 - v2), 1.0f);
+			EXPECT_GT(SamplerArea(mesh, triangle), 0.0f);
+			area += SamplerArea(mesh, triangle);
+		}
+		EXPECT_FLOAT_EQ(area, 2.0f);
+	}
+
+	// keeps a thin triangle whole when its halves would have no area for the surface sampler
+	TEST(TriangleSurfaceTests, KeepsTrianglesWhoseHalvesWouldHaveNoArea)
+	{
+		Scene::TriangleSurfaceMesh mesh;
+		mesh.vertices = { { 0.0f, 0.0f, 0.0f }, { 2.0f, 0.0f, 0.0f }, { 1.0f, 2.5e-23f, 0.0f } };
+		mesh.triangles = { { 0, 1, 2 } };
+		ASSERT_GT(SamplerArea(mesh, mesh.triangles[0]), 0.0f);
+
+		Scene::SubdivideLongTriangles(mesh, 1.0f);
+
+		ASSERT_EQ(mesh.triangles.size(), 1u);
+		EXPECT_EQ(mesh.triangles[0], glm::uvec3(0, 1, 2));
+		EXPECT_EQ(mesh.vertices.size(), 3u);
+	}
 }

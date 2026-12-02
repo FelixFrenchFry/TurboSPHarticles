@@ -22,7 +22,6 @@
 #include "source/simulation/sync/state_sim.h"
 #include "geometry/obj_loading.h"
 #include "geometry/rigid_body_properties.h"
-#include "geometry/surface_sampling.h"
 #include "builder.h"
 #include "scenario_json.h"
 
@@ -112,7 +111,7 @@ namespace Scene
 			scenarioOrientation * (cfg.modelCenterOfMassOffset * cfg.modelTargetExtent);
 
 		RigidBodyPhysicalProperties properties;
-		SurfaceSamplingResult sampling;
+		MeshSurfaceSamples sampling;
 
 		// keep mesh storage scoped to sampling
 		{
@@ -141,15 +140,17 @@ namespace Scene
 			}
 
 			SPDLOG_INFO("Sampling rigid model '{}' surfaces...", cfg.modelName);
-			SurfaceSampler sampler(mesh, params,
+			sampling = scenarioMgr.SampleMeshSurface(std::move(mesh),
+				rigidBodyCenterOfMass,
+				rigidBodyOrientation,
+				params,
 				params.surfaceSamplingMinDistanceR,
 				params.surfaceSamplingMaxDistanceR,
 				params.surfaceSamplingCoverageProbeSpacingR);
-			sampling = sampler.Sample();
 		}
 
 		const uint32_t bodyIdx = scenarioMgr.BuildRigidBody_FromSurfaceSamples(
-			std::move(sampling.acceptedSamples),
+			std::move(sampling),
 			rigidBodyCenterOfMass,
 			rigidBodyOrientation,
 			properties.mass,

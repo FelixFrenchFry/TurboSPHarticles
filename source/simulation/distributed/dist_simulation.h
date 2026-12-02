@@ -34,6 +34,7 @@
 namespace Dist
 {
 	inline constexpr float INITIAL_DOMAIN_DECOMP_PROFILE_PARTICLE_SIZE_MULTIPLIER = 8.0f;
+	inline constexpr int DIST_SIMULATION_TAG_MESH_SAMPLES = 5910;
 
 	class DistSimulationMgr final
 	{
@@ -101,6 +102,21 @@ namespace Dist
 
 		// builds the full scenario state before rank-local compaction
 		void BuildGlobalSimState(Sync::UniversalSimState& globalSimState);
+
+		// region a rank builds particles in: its halo extent plus one kernel radius,
+		// narrowed by the cell filter of cell-set decomps
+		AABB BuildRegionAABB(int rank) const;
+		std::optional<SfcRegionFilter> MakeBuildRegionFilter(int rank) const;
+
+		// [ rank-reduced ] first mesh-wide sample index of this rank, N_global receives the count of all ranks
+		// (throws on every rank if any rank failed to sample)
+		uint64_t AssignMeshSampleIdxs(uint64_t N_local, bool isLocalOk, uint64_t& N_global) const;
+
+		// [ rank-reduced ] replaces this rank's mesh samples by the samples of all ranks inside its build region
+		void ExchangeMeshSurfaceSamples(
+			Scene::MeshSurfaceSamples& samples,
+			const glm::vec3& origin,
+			const glm::mat3& orientation) const;
 
 		// keeps owned + halo particles for this rank and releases source particle storage
 		void BuildRankLocalSimState(Sync::UniversalSimState&& globalSimState);

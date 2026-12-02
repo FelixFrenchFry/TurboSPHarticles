@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <glm/common.hpp>
 #include <iomanip>
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -19,7 +20,9 @@
 #include <spdlog/spdlog.h>
 #include <sstream>
 #include <stdexcept>
+#include <tbb/parallel_sort.h>
 #include <utility>
+#include <vector>
 
 // internal
 #include "source/base/enum_hub.h"
@@ -576,12 +579,11 @@ bool DistSimulationMgr::ResetAndRebuildSimState()
 	}
 	catch (const std::exception& ex)
 	{
-		SPDLOG_ERROR("[rank {}/{}] Failed to re-build initial sim state: {}",
-			mpiContext_.Rank(), mpiContext_.Size(), ex.what());
-		localOk = false;
+		// the other ranks may be waiting inside the mesh sampling collectives of the build
+		mpiContext_.Abort(
+			"Failed to re-build initial sim state: " +
+			std::string(ex.what()));
 	}
-
-	if (!mpiContext_.AllTrue(localOk)) { return false; }
 
 	// cached before the broadcast to confirm below that every rank generated the same particles
 	const uint64_t N_builtGlobalF = N_expectedGlobalF_;
@@ -1030,7 +1032,7 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 			const Sim::SimParams probeParams =
 				MakeInitialDomainDecompProbeParams(simParams_);
 			simScenario_->Build(probeState, probeParams);
-			scenarioMgr_.FinalizeGeneratedParticleCounts(probeState);
+			scenarioMgr_.FinalizeBuild(probeState, probeParams);
 
 			const auto& R = probeState.particlesR;
 			const auto& RB = probeState.rigidBodies;
@@ -1171,22 +1173,37 @@ void DistSimulationMgr::BuildGlobalSimState(Sync::UniversalSimState& globalSimSt
 
 	// expand the stored remote extent by one physical kernel radius so B and R
 	// coefficient computations still see complete halo neighborhoods
-	const AABB buildRegion = domainDecomp_->HaloExtentAABB(mpiContext_.Rank())
-		.Expanded(simParams_.kernelRadius);
+	const AABB buildRegion = BuildRegionAABB(mpiContext_.Rank());
 
 	// cell regions narrow the build region to the positions near the cells of this rank
 	std::function<bool(const glm::vec3&)> regionFilter;
-	if (const SfcHilbertCells* const sfcCells = domainDecomp_->SfcHilbertCellLookup())
+	if (std::optional<SfcRegionFilter> filter = MakeBuildRegionFilter(mpiContext_.Rank()))
 	{
-		regionFilter = [filter = SfcRegionFilter(
-			*sfcCells, mpiContext_.Rank(), sfcCells->grid.storedHaloRadius + simParams_.kernelRadius)]
+		regionFilter = [filter = std::move(*filter)]
 			(const glm::vec3& position) mutable { return filter.Contains(position); };
 	}
 
-	scenarioMgr_.BeginBuildRegion(buildRegion.min, buildRegion.max, std::move(regionFilter));
+	// every rank samples the mesh triangles it owns and receives the mesh samples of its build region
+	Scene::MeshSamplingRouting samplingRouting;
+	samplingRouting.isOwnedCentroid = [this](const glm::vec3& centroid)
+		{
+			return domainDecomp_->OwnerRank(centroid) == mpiContext_.Rank();
+		};
+	samplingRouting.assignSampleIdxs = [this](const uint64_t N_local, const bool isLocalOk, uint64_t& N_global)
+		{
+			return AssignMeshSampleIdxs(N_local, isLocalOk, N_global);
+		};
+	samplingRouting.exchange = [this](
+		Scene::MeshSurfaceSamples& samples, const glm::vec3& origin, const glm::mat3& orientation)
+		{
+			ExchangeMeshSurfaceSamples(samples, origin, orientation);
+		};
+
+	scenarioMgr_.BeginBuildRegion(
+		buildRegion.min, buildRegion.max, std::move(regionFilter), std::move(samplingRouting));
 	simScenario_->Build(globalSimState, simParams_);
 	meshIdBeginB_ = scenarioMgr_.GetBoundaryMeshParticleIdBegin();
-	scenarioMgr_.FinalizeGeneratedParticleCounts(globalSimState);
+	scenarioMgr_.FinalizeBuild(globalSimState, simParams_);
 	scenarioMgr_.EndBuildRegion();
 
 	// the generated particle set does not depend on the build region, so these counts are
@@ -1203,6 +1220,168 @@ void DistSimulationMgr::BuildGlobalSimState(Sync::UniversalSimState& globalSimSt
 	globalSimState.particlesR.ensureRigidCoefficientsPresent(
 		simParams_.massB, simParams_.restDensity);
 	globalSimState.ShrinkToFitAll();
+}
+
+AABB DistSimulationMgr::BuildRegionAABB(const int rank) const
+{
+	return domainDecomp_->HaloExtentAABB(rank).Expanded(simParams_.kernelRadius);
+}
+
+std::optional<SfcRegionFilter> DistSimulationMgr::MakeBuildRegionFilter(const int rank) const
+{
+	const SfcHilbertCells* const sfcCells = domainDecomp_->SfcHilbertCellLookup();
+	if (!sfcCells) { return std::nullopt; }
+
+	return SfcRegionFilter(*sfcCells, rank, sfcCells->grid.storedHaloRadius + simParams_.kernelRadius);
+}
+
+uint64_t DistSimulationMgr::AssignMeshSampleIdxs(
+	const uint64_t N_local,
+	const bool isLocalOk,
+	uint64_t& N_global) const
+{
+	// one sample count per rank, then the count of failed ranks
+	const int N_ranks = mpiContext_.Size();
+	std::vector<uint64_t> counts(static_cast<size_t>(N_ranks) + 1, 0);
+	counts[mpiContext_.Rank()] = N_local;
+	counts[N_ranks] = isLocalOk ? 0 : 1;
+	mpiContext_.AllReduceSumUint64s(counts);
+	if (counts[N_ranks] != 0)
+	{
+		throw std::runtime_error(
+			"Mesh surface sampling failed on " + std::to_string(counts[N_ranks]) + " rank(s).");
+	}
+
+	uint64_t N_lowerRanks = 0;
+	N_global = 0;
+	for (int srcRank = 0; srcRank != N_ranks; srcRank++)
+	{
+		if (srcRank < mpiContext_.Rank()) { N_lowerRanks += counts[srcRank]; }
+		N_global += counts[srcRank];
+	}
+	return N_lowerRanks;
+}
+
+namespace
+{
+	// mesh surface sample exchanged between ranks, position in the mesh frame
+	struct MeshSampleRecord
+	{
+		uint64_t sampleIdx = 0;
+		glm::vec3 position{ 0.0f };
+		float unused = 0.0f;
+	};
+	static_assert(sizeof(MeshSampleRecord) == 24, "Mesh sample records must stay 24 bytes.");
+}
+
+void DistSimulationMgr::ExchangeMeshSurfaceSamples(
+	Scene::MeshSurfaceSamples& samples,
+	const glm::vec3& origin,
+	const glm::mat3& orientation) const
+{
+	const int rank = mpiContext_.Rank();
+	const int N_ranks = mpiContext_.Size();
+	const size_t N_local = samples.positions.size();
+	const auto WorldPosition = [&](const glm::vec3& position) { return origin + orientation * position; };
+
+	// destination candidates are the ranks whose build region overlaps the bounds of this rank's samples
+	struct Destination
+	{
+		int rank = -1;
+		AABB region;
+		std::optional<SfcRegionFilter> filter;
+	};
+	std::vector<Destination> destinations;
+	if (N_local > 0)
+	{
+		AABB sampleBounds{ WorldPosition(samples.positions.front()), WorldPosition(samples.positions.front()) };
+		for (const glm::vec3& position : samples.positions)
+		{
+			const glm::vec3 worldPos = WorldPosition(position);
+			sampleBounds.min = glm::min(sampleBounds.min, worldPos);
+			sampleBounds.max = glm::max(sampleBounds.max, worldPos);
+		}
+		for (int dstRank = 0; dstRank != N_ranks; dstRank++)
+		{
+			const AABB region = BuildRegionAABB(dstRank);
+			if (region.max.x < sampleBounds.min.x || region.min.x > sampleBounds.max.x ||
+				region.max.y < sampleBounds.min.y || region.min.y > sampleBounds.max.y ||
+				region.max.z < sampleBounds.min.z || region.min.z > sampleBounds.max.z)
+			{
+				continue;
+			}
+			destinations.push_back({ dstRank, region, MakeBuildRegionFilter(dstRank) });
+		}
+	}
+
+	// sample records per destination rank, in sample order
+	std::vector<std::vector<MeshSampleRecord>> sendRecords(static_cast<size_t>(N_ranks));
+	for (size_t localIdx = 0; localIdx < N_local; localIdx++)
+	{
+		const glm::vec3 worldPos = WorldPosition(samples.positions[localIdx]);
+		for (Destination& destination : destinations)
+		{
+			if (!destination.region.Contains(worldPos)) { continue; }
+			if (destination.filter && !destination.filter->Contains(worldPos)) { continue; }
+
+			sendRecords[destination.rank].push_back(
+				{ samples.sampleIdxs[localIdx], samples.positions[localIdx], 0.0f });
+		}
+	}
+	samples.positions = {};
+	samples.sampleIdxs = {};
+
+	std::vector<int> sendCounts(static_cast<size_t>(N_ranks), 0);
+	for (int dstRank = 0; dstRank != N_ranks; dstRank++)
+	{
+		if (sendRecords[dstRank].size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+		{
+			throw std::length_error("Mesh sample exchange exceeds the int32 count limit.");
+		}
+		sendCounts[dstRank] = static_cast<int>(sendRecords[dstRank].size());
+	}
+	std::vector<int> recvCounts;
+	mpiContext_.AllToAllInts(sendCounts, recvCounts);
+
+	// received records grouped by source rank
+	std::vector<size_t> recvOffsets(static_cast<size_t>(N_ranks) + 1, 0);
+	for (int srcRank = 0; srcRank != N_ranks; srcRank++)
+	{
+		recvOffsets[srcRank + 1] = recvOffsets[srcRank] + static_cast<size_t>(recvCounts[srcRank]);
+	}
+	std::vector<MeshSampleRecord> recvRecords(recvOffsets[N_ranks]);
+
+	std::vector<MPI_Request> requests;
+	for (int srcRank = 0; srcRank != N_ranks; srcRank++)
+	{
+		if (srcRank == rank || recvCounts[srcRank] == 0) { continue; }
+		mpiContext_.IRecvBytesChunked(
+			recvRecords.data() + recvOffsets[srcRank],
+			static_cast<uint64_t>(recvCounts[srcRank]) * sizeof(MeshSampleRecord),
+			srcRank, DIST_SIMULATION_TAG_MESH_SAMPLES, requests);
+	}
+	for (int dstRank = 0; dstRank != N_ranks; dstRank++)
+	{
+		if (dstRank == rank || sendCounts[dstRank] == 0) { continue; }
+		mpiContext_.ISendBytesChunked(
+			sendRecords[dstRank].data(),
+			static_cast<uint64_t>(sendCounts[dstRank]) * sizeof(MeshSampleRecord),
+			dstRank, DIST_SIMULATION_TAG_MESH_SAMPLES, requests);
+	}
+	std::copy(sendRecords[rank].begin(), sendRecords[rank].end(), recvRecords.begin() + recvOffsets[rank]);
+	mpiContext_.WaitAll(requests, "mesh surface sample exchange");
+	sendRecords = {};
+
+	// build region samples ordered by mesh-wide index
+	tbb::parallel_sort(recvRecords.begin(), recvRecords.end(),
+		[](const MeshSampleRecord& a, const MeshSampleRecord& b) { return a.sampleIdx < b.sampleIdx; });
+	samples.positions.resize(recvRecords.size());
+	samples.sampleIdxs.resize(recvRecords.size());
+	for (size_t recvIdx = 0; recvIdx < recvRecords.size(); recvIdx++)
+	{
+		samples.positions[recvIdx] = recvRecords[recvIdx].position;
+		samples.sampleIdxs[recvIdx] = recvRecords[recvIdx].sampleIdx;
+	}
 }
 
 void DistSimulationMgr::BuildRankLocalSimState(Sync::UniversalSimState&& globalSimState)

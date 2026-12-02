@@ -23,7 +23,6 @@
 #include "source/simulation/core/parameters_sim.h"
 #include "source/simulation/sync/state_sim.h"
 #include "geometry/obj_loading.h"
-#include "geometry/surface_sampling.h"
 #include "builder.h"
 #include "scenario_json.h"
 
@@ -119,7 +118,7 @@ namespace Scene
 		const glm::mat3 boundaryMeshOrientation =
 			scenarioOrientation * cfg.modelSourceToCanonical;
 
-		SurfaceSamplingResult sampling;
+		MeshSurfaceSamples sampling;
 		glm::vec3 boundaryMeshCenterOfPosition;
 
 		// keep mesh storage scoped to sampling
@@ -143,15 +142,17 @@ namespace Scene
 				cfg, mesh.vertices, boundaryMeshOrientation, container);
 
 			SPDLOG_INFO("Sampling boundary model '{}' surfaces...", cfg.modelName);
-			SurfaceSampler sampler(mesh, params,
+			sampling = scenarioMgr.SampleMeshSurface(std::move(mesh),
+				boundaryMeshCenterOfPosition,
+				boundaryMeshOrientation,
+				params,
 				params.surfaceSamplingMinDistanceB,
 				params.surfaceSamplingMaxDistanceB,
 				params.surfaceSamplingCoverageProbeSpacingB);
-			sampling = sampler.Sample();
 		}
 
 		scenarioMgr.BuildBoundary_FromSurfaceSamples(
-			std::move(sampling.acceptedSamples),
+			std::move(sampling),
 			boundaryMeshCenterOfPosition,
 			boundaryMeshOrientation,
 			dst,

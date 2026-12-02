@@ -15,6 +15,7 @@
 // internal
 #include "source/simulation/core/parameters_sim.h"
 #include "source/simulation/sync/state_sim.h"
+#include "source/simulation/scene/geometry/triangle_surface.h"
 
 
 
@@ -53,6 +54,30 @@ namespace Scene
 		float vLen;		  // height (along vHat)
 	};
 
+	// surface samples of one mesh held by this rank, positions in the mesh frame
+	struct MeshSurfaceSamples
+	{
+		std::vector<glm::vec3> positions;
+		std::vector<uint64_t> sampleIdxs; // index among the samples of the whole mesh
+		uint64_t N_global = 0; // samples of the whole mesh over all ranks
+	};
+
+	// splits the surface sampling of each mesh among distributed ranks
+	// (every rank calls assignSampleIdxs and exchange once per mesh, in the same mesh order)
+	struct MeshSamplingRouting
+	{
+		// true if this rank samples the triangle with the given world-space centroid
+		std::function<bool(const glm::vec3&)> isOwnedCentroid;
+
+		// first mesh-wide index of this rank's samples, N_global receives the count of all ranks
+		// (throws on every rank if any rank reports a failed sampling)
+		std::function<uint64_t(uint64_t N_local, bool isLocalOk, uint64_t& N_global)> assignSampleIdxs;
+
+		// replaces this rank's samples by the samples of all ranks inside its build region, ordered by index
+		// (world position = origin + orientation * mesh-frame position)
+		std::function<void(MeshSurfaceSamples& samples, const glm::vec3& origin, const glm::mat3& orientation)> exchange;
+	};
+
 	class ScenarioMgr
 	{
 	public:
@@ -61,12 +86,15 @@ namespace Scene
 
 		// restricts F/B/R particle generation to the given world-space region,
 		// distributed ranks build their own regions while particle IDs stay the global scenario indices
-		// (the region filter narrows the region to the positions it accepts, called from one thread)
+		// (filter narrows the region from one thread, routing splits mesh sampling among the ranks)
 		void BeginBuildRegion(
 			const glm::vec3& min, const glm::vec3& max,
-			std::function<bool(const glm::vec3&)> regionFilter = {});
+			std::function<bool(const glm::vec3&)> regionFilter = {},
+			MeshSamplingRouting samplingRouting = {});
 		void EndBuildRegion();
-		void FinalizeGeneratedParticleCounts(const Sync::UniversalSimState& state);
+
+		// computes the boundary coefficients and generated particle counts after a scenario build
+		void FinalizeBuild(Sync::UniversalSimState& state, const Sim::SimParams& params);
 
 		// unfiltered particle counts of the build region session, identical on every rank
 		// because the generated particle set does not depend on the region
@@ -106,9 +134,20 @@ namespace Scene
 										   const Sim::SimParams& params,
 										   float rigidDensity);
 
+		// samples a mesh surface given in its own frame, placed at origin + orientation * position
+		// (with a sampling routing, this rank samples its owned triangles and receives its build region)
+		MeshSurfaceSamples SampleMeshSurface(
+			TriangleSurfaceMesh mesh,
+			const glm::vec3& origin,
+			const glm::mat3& orientation,
+			const Sim::SimParams& params,
+			float minDistance,
+			float maxDistance,
+			float coverageProbeSpacing);
+
 		// consumes body-local surface samples into the existing rigid particle state
 		uint32_t BuildRigidBody_FromSurfaceSamples(
-			std::vector<glm::vec3> bodyLocalSamples,
+			MeshSurfaceSamples bodyLocalSamples,
 			const glm::vec3& centerOfMass,
 			const glm::mat3& orientation,
 			float mass,
@@ -117,9 +156,8 @@ namespace Scene
 			const Sim::SimParams& params);
 
 		// consumes mesh-local surface samples as a single layer into the existing boundary particle state
-		// (recomputes the coefficients of all boundary particles)
 		void BuildBoundary_FromSurfaceSamples(
-			std::vector<glm::vec3> meshLocalSamples,
+			MeshSurfaceSamples meshLocalSamples,
 			const glm::vec3& centerOfPosition,
 			const glm::mat3& orientation,
 			Sync::UniversalSimState& dst,
@@ -195,6 +233,7 @@ namespace Scene
 		glm::vec3 buildRegionMin_{ 0.0f };
 		glm::vec3 buildRegionMax_{ 0.0f };
 		std::function<bool(const glm::vec3&)> buildRegionFilter_;
+		MeshSamplingRouting samplingRouting_;
 		bool hasBuildRegion_ = false;
 		// total F/B/R particles generated during build, before the region filter
 		uint64_t N_builtGlobalF_ = 0;

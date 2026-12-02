@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <glm/geometric.hpp>
 #include <glm/mat3x3.hpp>
 #include <glm/vec3.hpp>
@@ -23,6 +24,7 @@
 // internal
 #include "source/base/helpers.h"
 #include "source/simulation/core/solver_constants.h"
+#include "geometry/surface_sampling.h"
 #include "builder.h"
 #include "scenario_json.h"
 
@@ -32,6 +34,9 @@ using namespace Scene;
 
 namespace
 {
+	// longest triangle edge in fluid particle sizes before distributed mesh sampling splits it
+	constexpr float MESH_SAMPLING_MAX_TRIANGLE_EDGE_PARTICLE_SIZES = 64.0f;
+
 	// uniform fallback when coefficient pass cannot compute a valid sum
 	float DefaultBoundaryPsiB(const Sim::SimParams& params)
 	{
@@ -377,11 +382,13 @@ void ScenarioMgr::ComputeParticleCoefficients(
 
 void ScenarioMgr::BeginBuildRegion(
 	const glm::vec3& min, const glm::vec3& max,
-	std::function<bool(const glm::vec3&)> regionFilter)
+	std::function<bool(const glm::vec3&)> regionFilter,
+	MeshSamplingRouting samplingRouting)
 {
 	buildRegionMin_ = min;
 	buildRegionMax_ = max;
 	buildRegionFilter_ = std::move(regionFilter);
+	samplingRouting_ = std::move(samplingRouting);
 	hasBuildRegion_ = true;
 
 	N_builtGlobalF_ = 0;
@@ -395,10 +402,14 @@ void ScenarioMgr::EndBuildRegion()
 {
 	hasBuildRegion_ = false;
 	buildRegionFilter_ = {};
+	samplingRouting_ = {};
 }
 
-void ScenarioMgr::FinalizeGeneratedParticleCounts(const Sync::UniversalSimState& state)
+void ScenarioMgr::FinalizeBuild(Sync::UniversalSimState& state, const Sim::SimParams& params)
 {
+	// derive per-particle volume and pseudo-mass for all boundary particles
+	ComputeBoundaryCoefficients(state.particlesB, params, 0, state.particlesB.N_);
+
 	if (!hasBuildRegion_)
 	{
 		N_builtGlobalF_ = state.particlesF.N_;
@@ -453,8 +464,6 @@ void ScenarioMgr::BuildBoundaryContainer_OBB(const OBB& box,
 	{
 		BuildBoundaryLayersOnFace(face, dst, params);
 	}
-
-	ComputeBoundaryCoefficients(dst.particlesB, params, 0, dst.particlesB.N_);
 }
 
 void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
@@ -923,8 +932,6 @@ void ScenarioMgr::BuildBoundaryBlock_OBB_Hollow(const OBB& box,
 		}
 	}
 	assert(idx == (N_base + N_add));
-
-	ComputeBoundaryCoefficients(dst.particlesB, params, 0, dst.particlesB.N_);
 }
 
 uint32_t ScenarioMgr::BuildRigidBody_OBB_Hollow(
@@ -1091,8 +1098,84 @@ uint32_t ScenarioMgr::BuildRigidBody_OBB_Hollow(
 	return bodyIdx;
 }
 
+MeshSurfaceSamples ScenarioMgr::SampleMeshSurface(
+	TriangleSurfaceMesh mesh,
+	const glm::vec3& origin,
+	const glm::mat3& orientation,
+	const Sim::SimParams& params,
+	const float minDistance,
+	const float maxDistance,
+	const float coverageProbeSpacing)
+{
+	MeshSurfaceSamples samples;
+	if (!samplingRouting_.assignSampleIdxs)
+	{
+		SurfaceSampler sampler(mesh, params, minDistance, maxDistance, coverageProbeSpacing);
+		samples.positions = std::move(sampler.Sample().acceptedSamples);
+		samples.N_global = samples.positions.size();
+		samples.sampleIdxs.resize(samples.positions.size());
+		for (size_t localIdx = 0; localIdx < samples.sampleIdxs.size(); localIdx++)
+		{
+			samples.sampleIdxs[localIdx] = localIdx;
+		}
+		return samples;
+	}
+
+	// sample the triangles whose world-space centroid this rank owns
+	std::exception_ptr localError;
+	try
+	{
+		SubdivideLongTriangles(mesh, MESH_SAMPLING_MAX_TRIANGLE_EDGE_PARTICLE_SIZES * params.particleSizeF);
+
+		std::vector<glm::uvec3> ownedTriangles;
+		for (const glm::uvec3& triangle : mesh.triangles)
+		{
+			const glm::vec3 centroid =
+				(mesh.vertices[triangle.x] + mesh.vertices[triangle.y] + mesh.vertices[triangle.z]) / 3.0f;
+			if (samplingRouting_.isOwnedCentroid(origin + orientation * centroid))
+			{
+				ownedTriangles.push_back(triangle);
+			}
+		}
+		mesh.triangles = std::move(ownedTriangles);
+
+		if (!mesh.triangles.empty())
+		{
+			SurfaceSampler sampler(mesh, params, minDistance, maxDistance, coverageProbeSpacing);
+			samples.positions = std::move(sampler.Sample().acceptedSamples);
+		}
+	}
+	catch (...)
+	{
+		localError = std::current_exception();
+		samples.positions.clear();
+	}
+	mesh = {};
+
+	// mesh-wide indices continue after the samples of lower ranks
+	uint64_t N_lowerRanks = 0;
+	try
+	{
+		N_lowerRanks = samplingRouting_.assignSampleIdxs(
+			samples.positions.size(), !localError, samples.N_global);
+	}
+	catch (...)
+	{
+		if (localError) { std::rethrow_exception(localError); }
+		throw;
+	}
+	samples.sampleIdxs.resize(samples.positions.size());
+	for (size_t localIdx = 0; localIdx < samples.sampleIdxs.size(); localIdx++)
+	{
+		samples.sampleIdxs[localIdx] = N_lowerRanks + localIdx;
+	}
+
+	samplingRouting_.exchange(samples, origin, orientation);
+	return samples;
+}
+
 uint32_t ScenarioMgr::BuildRigidBody_FromSurfaceSamples(
-	std::vector<glm::vec3> bodyLocalSamples,
+	MeshSurfaceSamples bodyLocalSamples,
 	const glm::vec3& centerOfMass,
 	const glm::mat3& orientation,
 	const float mass,
@@ -1101,10 +1184,15 @@ uint32_t ScenarioMgr::BuildRigidBody_FromSurfaceSamples(
 	const Sim::SimParams& params)
 {
 	// validate supplied samples and rigid body properties
-	if (bodyLocalSamples.empty()) { return Sync::InvalidRigidBodyId; }
-	if (bodyLocalSamples.size() > Sim::MaxLocalParticleCount)
+	const std::vector<glm::vec3>& samplePositions = bodyLocalSamples.positions;
+	if (bodyLocalSamples.N_global == 0) { return Sync::InvalidRigidBodyId; }
+	if (samplePositions.size() > Sim::MaxLocalParticleCount)
 	{
 		throw std::length_error("Rigid surface sample count exceeds the local particle limit.");
+	}
+	if (bodyLocalSamples.sampleIdxs.size() != samplePositions.size())
+	{
+		throw std::runtime_error("Rigid surface sample indices do not match the sample positions.");
 	}
 	if (!IsFinite(centerOfMass) || !IsFinite(orientation) || !IsRotationMatrix(orientation) ||
 		!IsFinite(bodyInertiaInv) ||
@@ -1113,7 +1201,7 @@ uint32_t ScenarioMgr::BuildRigidBody_FromSurfaceSamples(
 		throw std::runtime_error("Rigid surface body properties are invalid.");
 	}
 
-	for (const glm::vec3& sample : bodyLocalSamples)
+	for (const glm::vec3& sample : samplePositions)
 	{
 		if (!IsFinite(sample))
 		{
@@ -1125,7 +1213,7 @@ uint32_t ScenarioMgr::BuildRigidBody_FromSurfaceSamples(
 	auto& R = dst.particlesR;
 	auto& RB = dst.rigidBodies;
 	const uint32_t N_add = Sim::CheckedLocalParticleCount(
-		bodyLocalSamples.size(), "Rigid surface sample count");
+		bodyLocalSamples.N_global, "Rigid surface sample count");
 	if (RB.N_ == std::numeric_limits<uint32_t>::max())
 	{
 		throw std::length_error("Rigid surface state exceeds the local particle limit.");
@@ -1143,7 +1231,7 @@ uint32_t ScenarioMgr::BuildRigidBody_FromSurfaceSamples(
 	if (hasBuildRegion_)
 	{
 		N_localAdd = 0;
-		for (const glm::vec3& sample : bodyLocalSamples)
+		for (const glm::vec3& sample : samplePositions)
 		{
 			if (IsInsideBuildRegion(ParticlePosition(sample))) { N_localAdd++; }
 		}
@@ -1189,12 +1277,13 @@ uint32_t ScenarioMgr::BuildRigidBody_FromSurfaceSamples(
 
 	// append rigid particle ownership and body-local positions
 	uint32_t rigidParticleIdx = N_localBase;
-	for (uint32_t localIdx = 0; localIdx < N_add; localIdx++)
+	for (size_t localIdx = 0; localIdx < samplePositions.size(); localIdx++)
 	{
-		const glm::vec3 localPos = bodyLocalSamples[localIdx];
+		const glm::vec3 localPos = samplePositions[localIdx];
 		if (!IsInsideBuildRegion(ParticlePosition(localPos))) { continue; }
 
-		R.id[rigidParticleIdx] = Sim::CheckedParticleId(N_base, localIdx, "Rigid surface ID");
+		R.id[rigidParticleIdx] = Sim::CheckedParticleId(
+			N_base, bodyLocalSamples.sampleIdxs[localIdx], "Rigid surface ID");
 		R.bodyId[rigidParticleIdx] = bodyIdx;
 		R.xPosRel[rigidParticleIdx] = localPos.x;
 		R.yPosRel[rigidParticleIdx] = localPos.y;
@@ -1204,7 +1293,7 @@ uint32_t ScenarioMgr::BuildRigidBody_FromSurfaceSamples(
 	assert(rigidParticleIdx == N_localEnd);
 
 	// free samples before computing coefficients
-	std::vector<glm::vec3>{}.swap(bodyLocalSamples);
+	bodyLocalSamples = {};
 
 	// derive per-particle volume and pseudo-mass for the rigid particles in the sampled surface
 	ComputeRigidCoefficients(R, params, N_localBase, N_localEnd);
@@ -1212,24 +1301,29 @@ uint32_t ScenarioMgr::BuildRigidBody_FromSurfaceSamples(
 }
 
 void ScenarioMgr::BuildBoundary_FromSurfaceSamples(
-	std::vector<glm::vec3> meshLocalSamples,
+	MeshSurfaceSamples meshLocalSamples,
 	const glm::vec3& centerOfPosition,
 	const glm::mat3& orientation,
 	Sync::UniversalSimState& dst,
 	const Sim::SimParams& params)
 {
 	// validate supplied samples and boundary surface pose
-	if (meshLocalSamples.empty()) { return; }
-	if (meshLocalSamples.size() > Sim::MaxLocalParticleCount)
+	const std::vector<glm::vec3>& samplePositions = meshLocalSamples.positions;
+	if (meshLocalSamples.N_global == 0) { return; }
+	if (samplePositions.size() > Sim::MaxLocalParticleCount)
 	{
 		throw std::length_error("Boundary surface sample count exceeds the local particle limit.");
+	}
+	if (meshLocalSamples.sampleIdxs.size() != samplePositions.size())
+	{
+		throw std::runtime_error("Boundary surface sample indices do not match the sample positions.");
 	}
 	if (!IsFinite(centerOfPosition) || !IsFinite(orientation) || !IsRotationMatrix(orientation))
 	{
 		throw std::runtime_error("Boundary surface pose is invalid.");
 	}
 
-	for (const glm::vec3& sample : meshLocalSamples)
+	for (const glm::vec3& sample : samplePositions)
 	{
 		if (!IsFinite(sample))
 		{
@@ -1240,12 +1334,12 @@ void ScenarioMgr::BuildBoundary_FromSurfaceSamples(
 	// validate state growth before appending any particles
 	auto& B = dst.particlesB;
 	const uint32_t N_add = Sim::CheckedLocalParticleCount(
-		meshLocalSamples.size(), "Boundary surface sample count");
+		samplePositions.size(), "Boundary surface sample count");
 	const uint64_t N_base = hasBuildRegion_
 		? N_builtGlobalB_
 		: B.xPos.size();
 	const uint64_t N_end = Sim::CheckedParticleAdd(
-		N_base, N_add, "Boundary surface");
+		N_base, meshLocalSamples.N_global, "Boundary surface");
 
 	// pre-reserve memory for all samples, unless a build region discards part of them
 	if (!hasBuildRegion_)
@@ -1257,11 +1351,11 @@ void ScenarioMgr::BuildBoundary_FromSurfaceSamples(
 	const float defaultVolB = DefaultBoundaryVolB(params);
 	const float defaultPsiB = DefaultBoundaryPsiB(params);
 
-	for (uint32_t sampleIdx = 0; sampleIdx < N_add; sampleIdx++)
+	for (uint32_t localIdx = 0; localIdx < N_add; localIdx++)
 	{
-		const glm::vec3 pos = centerOfPosition + orientation * meshLocalSamples[sampleIdx];
+		const glm::vec3 pos = centerOfPosition + orientation * samplePositions[localIdx];
 		const uint64_t particleId = Sim::CheckedParticleId(
-			N_base, sampleIdx, "Boundary surface ID");
+			N_base, meshLocalSamples.sampleIdxs[localIdx], "Boundary surface ID");
 
 		if (!IsInsideBuildRegion(pos)) { continue; }
 		(void)Sim::CheckedLocalParticleCount(
@@ -1281,13 +1375,6 @@ void ScenarioMgr::BuildBoundary_FromSurfaceSamples(
 
 	// update boundary particle count
 	B.N_ = Sim::CheckedLocalParticleCount(B.xPos.size(), "Boundary particle count");
-
-	// free samples before computing coefficients
-	std::vector<glm::vec3>{}.swap(meshLocalSamples);
-
-	// derive per-particle volume and pseudo-mass for all boundary particles
-	// (including existing ones, so they are aware of the new neighbors)
-	ComputeBoundaryCoefficients(B, params, 0, B.N_);
 }
 
 glm::mat3 ScenarioMgr::MakeOrientation_FromEulerAngles(

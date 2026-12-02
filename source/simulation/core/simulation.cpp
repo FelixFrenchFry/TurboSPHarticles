@@ -214,7 +214,7 @@ void SimulationMgr::ResetAndRebuildSimState()
 	{
 		domainBounds_ = bounds;
 	}
-	scenarioMgr_.FinalizeGeneratedParticleCounts(universalSimState_);
+	scenarioMgr_.FinalizeBuild(universalSimState_, simParams_);
 	universalSimState_.particlesF.ensureParticleIdsPresent();
 	universalSimState_.particlesB.ensureParticleIdsPresent();
 	universalSimState_.particlesR.ensureParticleIdsPresent();
