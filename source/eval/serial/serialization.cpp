@@ -41,7 +41,7 @@ namespace Export
 	static constexpr char kSimStateMagic[8] =
 		{ 'T', 'S', 'P', 'S', 'I', 'M', '2', '\0' };
 	static constexpr char kExportSnapshotMagic[8] =
-		{ 'T', 'S', 'P', 'S', 'N', 'P', '4', '\0' };
+		{ 'T', 'S', 'P', 'S', 'N', 'P', '5', '\0' };
 
 	static constexpr char kStaticBoundaryBinFileName[] =
 		"static_boundary.bin";
@@ -62,7 +62,7 @@ namespace Export
 		return *reinterpret_cast<const uint8_t*>(&x) == 0x04u;
 	}
 
-	static_assert(sizeof(BinHeaderSnap) == 64);
+	static_assert(sizeof(BinHeaderSnap) == 72);
 
 	static void EnsureStreamOk(const std::ios& s, const char* what, const std::string& path)
 	{
@@ -320,6 +320,8 @@ namespace Export
 		off.posR = AppendField(info.N_R, 3 * sizeof(float));
 		off.volR = AppendField(info.N_R, sizeof(float));
 		off.bodyIdR = AppendField(info.N_R, sizeof(uint32_t));
+		off.cmRB = AppendField(info.N_RB, 3 * sizeof(float));
+		off.aRB = AppendField(info.N_RB, 9 * sizeof(float));
 		off.totalBytes = offset;
 
 		return off;
@@ -348,6 +350,24 @@ namespace Export
 		return off;
 	}
 
+	std::vector<float> InterleaveRigidBodyOrientations(const Sync::ExportSnapshot& snap)
+	{
+		std::vector<float> aRB(9ull * snap.N_RB);
+		for (uint32_t i = 0; i < snap.N_RB; i++)
+		{
+			aRB[9ull * i] = snap.a00RB[i];
+			aRB[9ull * i + 1] = snap.a01RB[i];
+			aRB[9ull * i + 2] = snap.a02RB[i];
+			aRB[9ull * i + 3] = snap.a10RB[i];
+			aRB[9ull * i + 4] = snap.a11RB[i];
+			aRB[9ull * i + 5] = snap.a12RB[i];
+			aRB[9ull * i + 6] = snap.a20RB[i];
+			aRB[9ull * i + 7] = snap.a21RB[i];
+			aRB[9ull * i + 8] = snap.a22RB[i];
+		}
+		return aRB;
+	}
+
 	BinHeaderSnap MakeExportSnapshotHeader(const ExportSnapshotBinInfo& info)
 	{
 		static_assert(sizeof(float) == 4 && sizeof(double) == 8);
@@ -364,6 +384,7 @@ namespace Export
 		hdr.N_B = info.N_B;
 		hdr.N_R = info.N_R;
 		hdr.N_rankF = info.N_rankF;
+		hdr.N_RB = info.N_RB;
 
 		return hdr;
 	}
@@ -436,6 +457,7 @@ namespace Export
 		info.N_B = hdr.N_B;
 		info.N_R = hdr.N_R;
 		info.N_rankF = hdr.N_rankF;
+		info.N_RB = hdr.N_RB;
 		if (info.N_rankF != 0 && info.N_rankF != info.N_F) { return false; }
 
 		// validate the complete payload before using its offsets
@@ -474,8 +496,9 @@ namespace Export
 		info.N_B = hdr.N_B;
 		info.N_R = hdr.N_R;
 		info.N_rankF = hdr.N_rankF;
+		info.N_RB = hdr.N_RB;
 		// the boundary file carries no fluid or rigid arrays
-		if (info.N_F != 0 || info.N_R != 0 || info.N_rankF != 0) { return false; }
+		if (info.N_F != 0 || info.N_R != 0 || info.N_rankF != 0 || info.N_RB != 0) { return false; }
 
 		std::error_code ec;
 		const uint64_t N_fileBytes = std::filesystem::file_size(path, ec);
@@ -661,6 +684,29 @@ namespace Export
 		ofs << "      </Grid>\n";
 	}
 
+	// one point per body at its center of mass, point IDs match bodyIdR
+	static void WriteRigidBodyGrid(
+		std::ofstream& ofs,
+		const ExportSnapshotBinInfo& info)
+	{
+		const ExportSnapshotOffsets off = ComputeExportSnapshotOffsets(info);
+
+		ofs << "      <Grid Name=\"RigidBodies\" GridType=\"Uniform\">\n";
+		ofs << "        <Time Value=\""
+			<< std::setprecision(16) << info.time
+			<< "\" />\n";
+		ofs << "        <Topology TopologyType=\"Polyvertex\" "
+			<< "Dimensions=\"" << info.N_RB << "\"/>\n";
+		WriteXyzGeometry(ofs, "cmRB", info.N_RB,
+			off.cmRB, info.fileName);
+		ofs << "        <Attribute Name=\"aRB\" "
+			<< "AttributeType=\"Tensor\" Center=\"Node\">\n";
+		WriteBinaryDataItem(ofs, std::to_string(info.N_RB) + " 9",
+			"Float", 4, off.aRB, info.fileName, "          ");
+		ofs << "        </Attribute>\n";
+		ofs << "      </Grid>\n";
+	}
+
 	using XdmfGridWriter = void(*)(std::ofstream&, const ExportSnapshotBinInfo&);
 
 	// writes the XDMF envelope, writeBody fills the <Domain>
@@ -770,6 +816,15 @@ namespace Export
 			[](const ExportSnapshotBinInfo& info)
 			{
 				return info.N_R > 0;
+			});
+	}
+
+	static bool HasRigidBodies(const std::vector<ExportSnapshotBinInfo>& infos)
+	{
+		return std::any_of(infos.begin(), infos.end(),
+			[](const ExportSnapshotBinInfo& info)
+			{
+				return info.N_RB > 0;
 			});
 	}
 
@@ -1319,6 +1374,10 @@ namespace Export
 		assert(snap.yPosR.size() == N_R_size);
 		assert(snap.zPosR.size() == N_R_size);
 		assert(snap.volR.size() == N_R_size);
+		assert(snap.xCMRB.size() == snap.N_RB && snap.yCMRB.size() == snap.N_RB && snap.zCMRB.size() == snap.N_RB);
+		assert(snap.a00RB.size() == snap.N_RB && snap.a01RB.size() == snap.N_RB && snap.a02RB.size() == snap.N_RB);
+		assert(snap.a10RB.size() == snap.N_RB && snap.a11RB.size() == snap.N_RB && snap.a12RB.size() == snap.N_RB);
+		assert(snap.a20RB.size() == snap.N_RB && snap.a21RB.size() == snap.N_RB && snap.a22RB.size() == snap.N_RB);
 
 		if (includeB)
 		{
@@ -1349,6 +1408,7 @@ namespace Export
 			// arrays are written in the same order as referenced by the XDMF file:
 			// posF (XYZ triples), velMagF, rankF (only in distributed runs)
 			// posR (XYZ triples), volR, bodyIdR
+			// cmRB (XYZ triples), aRB (row-major 3x3 per body)
 			// (boundary arrays live in the shared static boundary file)
 
 			// N_B is informational here, the boundary arrays are not part of this file
@@ -1359,6 +1419,7 @@ namespace Export
 			info.N_B = N_B_size;
 			info.N_R = N_R_size;
 			info.N_rankF = snap.rankF.size();
+			info.N_RB = snap.N_RB;
 			const BinHeaderSnap hdr = MakeExportSnapshotHeader(info);
 
 			WritePod(ofs, hdr);
@@ -1371,6 +1432,9 @@ namespace Export
 			WriteXyz(ofs, snap.xPosR, snap.yPosR, snap.zPosR);
 			WriteVec(ofs, snap.volR);
 			WriteVec(ofs, snap.bodyIdR);
+
+			WriteXyz(ofs, snap.xCMRB, snap.yCMRB, snap.zCMRB);
+			WriteVec(ofs, InterleaveRigidBodyOrientations(snap));
 
 			EnsureStreamOk(ofs, "writing", tmpPath.string());
 			ofs.close();
@@ -1542,6 +1606,14 @@ namespace Export
 					return frame.second.N_R > 0;
 				});
 			if (hasRigid) { WriteCollection("rigid_particles.xdmf", "RigidParticles", WriteRigidParticleGrid); }
+			const bool hasRigidBodies = std::any_of(
+				distributedExportSnapshotInfos_.begin(),
+				distributedExportSnapshotInfos_.end(),
+				[](const auto& frame)
+				{
+					return frame.second.N_RB > 0;
+				});
+			if (hasRigidBodies) { WriteCollection("rigid_bodies.xdmf", "RigidBodies", WriteRigidBodyGrid); }
 			WriteCollection("fluid_surface.xdmf", "FluidSurface", WriteFluidSurfaceGrid);
 		}
 		catch (...)
@@ -1558,6 +1630,7 @@ namespace Export
 		const std::string fluidXdmfFileName = "fluid_surface.xdmf";
 		const std::string staticBoundaryXdmfFileName = "static_boundary.xdmf";
 		const std::string rigidParticleXdmfFileName = "rigid_particles.xdmf";
+		const std::string rigidBodyXdmfFileName = "rigid_bodies.xdmf";
 		const std::filesystem::path dirPath = saveOptions_.baseDir / dir;
 
 		// ensure export directory exists
@@ -1576,6 +1649,8 @@ namespace Export
 			dirPath / staticBoundaryXdmfFileName;
 		const std::filesystem::path rigidParticleXdmfPath =
 			dirPath / rigidParticleXdmfFileName;
+		const std::filesystem::path rigidBodyXdmfPath =
+			dirPath / rigidBodyXdmfFileName;
 
 		// make sure data for every particle is present
 		[[maybe_unused]] const uint32_t N_F_size = snap.N_F;
@@ -1641,6 +1716,17 @@ namespace Export
 		else
 		{
 			std::filesystem::remove(rigidParticleXdmfPath, removeEc);
+		}
+
+		if (HasRigidBodies(infos))
+		{
+			WriteXdmfCollectionFile(
+				rigidBodyXdmfPath, "RigidBodies", infos,
+				WriteRigidBodyGrid, saveOptions_);
+		}
+		else
+		{
+			std::filesystem::remove(rigidBodyXdmfPath, removeEc);
 		}
 	}
 

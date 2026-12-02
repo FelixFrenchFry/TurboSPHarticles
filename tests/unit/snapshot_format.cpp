@@ -22,17 +22,19 @@ namespace
 		const auto offsets = Export::ComputeExportSnapshotOffsets(info);
 		const auto boundary = Export::ComputeStaticBoundaryOffsets(info);
 
-		EXPECT_EQ(offsets.posF, 64u);
-		EXPECT_EQ(offsets.vF, 64u);
-		EXPECT_EQ(offsets.rankF, 64u);
-		EXPECT_EQ(offsets.posR, 64u);
-		EXPECT_EQ(offsets.volR, 64u);
-		EXPECT_EQ(offsets.bodyIdR, 64u);
-		EXPECT_EQ(offsets.totalBytes, 64u);
-		EXPECT_EQ(boundary.posB, 64u);
-		EXPECT_EQ(boundary.volB, 64u);
-		EXPECT_EQ(boundary.isMeshB, 64u);
-		EXPECT_EQ(boundary.totalBytes, 64u);
+		EXPECT_EQ(offsets.posF, 72u);
+		EXPECT_EQ(offsets.vF, 72u);
+		EXPECT_EQ(offsets.rankF, 72u);
+		EXPECT_EQ(offsets.posR, 72u);
+		EXPECT_EQ(offsets.volR, 72u);
+		EXPECT_EQ(offsets.bodyIdR, 72u);
+		EXPECT_EQ(offsets.cmRB, 72u);
+		EXPECT_EQ(offsets.aRB, 72u);
+		EXPECT_EQ(offsets.totalBytes, 72u);
+		EXPECT_EQ(boundary.posB, 72u);
+		EXPECT_EQ(boundary.volB, 72u);
+		EXPECT_EQ(boundary.isMeshB, 72u);
+		EXPECT_EQ(boundary.totalBytes, 72u);
 	}
 
 	// packs two fluid particles, two rank IDs, and three rigid particles in wire order
@@ -45,13 +47,13 @@ namespace
 
 		const auto offsets = Export::ComputeExportSnapshotOffsets(info);
 
-		EXPECT_EQ(offsets.posF, 64u);
-		EXPECT_EQ(offsets.vF, 88u);
-		EXPECT_EQ(offsets.rankF, 96u);
-		EXPECT_EQ(offsets.posR, 100u);
-		EXPECT_EQ(offsets.volR, 136u);
-		EXPECT_EQ(offsets.bodyIdR, 148u);
-		EXPECT_EQ(offsets.totalBytes, 160u);
+		EXPECT_EQ(offsets.posF, 72u);
+		EXPECT_EQ(offsets.vF, 96u);
+		EXPECT_EQ(offsets.rankF, 104u);
+		EXPECT_EQ(offsets.posR, 108u);
+		EXPECT_EQ(offsets.volR, 144u);
+		EXPECT_EQ(offsets.bodyIdR, 156u);
+		EXPECT_EQ(offsets.totalBytes, 168u);
 	}
 
 	// omitting rank IDs moves the rigid fields directly after the fluid fields
@@ -63,10 +65,27 @@ namespace
 
 		const auto offsets = Export::ComputeExportSnapshotOffsets(info);
 
-		EXPECT_EQ(offsets.posR, 96u);
-		EXPECT_EQ(offsets.volR, 132u);
-		EXPECT_EQ(offsets.bodyIdR, 144u);
-		EXPECT_EQ(offsets.totalBytes, 156u);
+		EXPECT_EQ(offsets.posR, 104u);
+		EXPECT_EQ(offsets.volR, 140u);
+		EXPECT_EQ(offsets.bodyIdR, 152u);
+		EXPECT_EQ(offsets.totalBytes, 164u);
+	}
+
+	// places the body centers of mass and row-major orientations after the rigid particle fields
+	TEST(SnapshotFormatTests, AppendsRigidBodyPoses)
+	{
+		Export::ExportSnapshotBinInfo info;
+		info.N_R = 3;
+		info.N_RB = 2;
+
+		const auto offsets = Export::ComputeExportSnapshotOffsets(info);
+
+		EXPECT_EQ(offsets.posR, 72u);
+		EXPECT_EQ(offsets.volR, 108u);
+		EXPECT_EQ(offsets.bodyIdR, 120u);
+		EXPECT_EQ(offsets.cmRB, 132u);
+		EXPECT_EQ(offsets.aRB, 156u);
+		EXPECT_EQ(offsets.totalBytes, 228u);
 	}
 
 	// packs boundary positions, volumes, and one-byte mesh flags without gaps
@@ -77,10 +96,10 @@ namespace
 
 		const auto offsets = Export::ComputeStaticBoundaryOffsets(info);
 
-		EXPECT_EQ(offsets.posB, 64u);
-		EXPECT_EQ(offsets.volB, 124u);
-		EXPECT_EQ(offsets.isMeshB, 144u);
-		EXPECT_EQ(offsets.totalBytes, 149u);
+		EXPECT_EQ(offsets.posB, 72u);
+		EXPECT_EQ(offsets.volB, 132u);
+		EXPECT_EQ(offsets.isMeshB, 152u);
+		EXPECT_EQ(offsets.totalBytes, 157u);
 	}
 
 	// retains offsets above 4 GiB without allocating particle arrays
@@ -91,9 +110,9 @@ namespace
 
 		const auto offsets = Export::ComputeExportSnapshotOffsets(info);
 
-		EXPECT_EQ(offsets.vF, 3'221'225'536ull);
-		EXPECT_EQ(offsets.posR, 4'294'967'360ull);
-		EXPECT_EQ(offsets.totalBytes, 4'294'967'360ull);
+		EXPECT_EQ(offsets.vF, 3'221'225'544ull);
+		EXPECT_EQ(offsets.posR, 4'294'967'368ull);
+		EXPECT_EQ(offsets.totalBytes, 4'294'967'368ull);
 	}
 
 	// rejects counts whose individual fields overflow the byte-size representation

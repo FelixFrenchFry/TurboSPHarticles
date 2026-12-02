@@ -40,6 +40,9 @@ namespace Export
 		std::filesystem::path writePath;
 	};
 
+	// rigid body orientation matrices in export order, 9 row-major floats per body
+	std::vector<float> InterleaveRigidBodyOrientations(const Sync::ExportSnapshot& snap);
+
 	// position spans are valid only for the duration of the scan callback
 	struct SimStatePositionView
 	{

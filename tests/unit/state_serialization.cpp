@@ -461,6 +461,39 @@ namespace
 		}
 	}
 
+	// explicit bytes pin the body pose table of an export snapshot behind the rigid particle fields
+	TEST_F(StateSerializationTests, WritesExportSnapshotRigidBodyPoses)
+	{
+		Sync::ExportSnapshot snap{};
+		snap.simStep = 7;
+		snap.simTime = 0.5;
+		snap.N_R = 3;
+		snap.bodyIdR = { 0, 0, 1 };
+		snap.xPosR = { 0.0f, 1.0f, 2.0f };
+		snap.yPosR = snap.zPosR = snap.volR = snap.xPosR;
+		snap.N_RB = 2;
+		snap.xCMRB = { 1.0f, 4.0f }; snap.yCMRB = { 2.0f, 5.0f }; snap.zCMRB = { 3.0f, 6.0f };
+		snap.a00RB = { 10.0f, 20.0f }; snap.a01RB = { 11.0f, 21.0f }; snap.a02RB = { 12.0f, 22.0f };
+		snap.a10RB = { 13.0f, 23.0f }; snap.a11RB = { 14.0f, 24.0f }; snap.a12RB = { 15.0f, 25.0f };
+		snap.a20RB = { 16.0f, 26.0f }; snap.a21RB = { 17.0f, 27.0f }; snap.a22RB = { 18.0f, 28.0f };
+		serializer_->SaveExportSnapshot(snap, "snap", false);
+
+		std::ifstream input(directory_ / "snap" / "particle_data_step_000000007.bin", std::ios::binary);
+		ASSERT_TRUE(input.is_open());
+		const auto bytes = std::vector<uint8_t>(
+			std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+
+		// 72 header bytes, 60 rigid particle bytes, then 12 center and 36 orientation bytes per body
+		ASSERT_EQ(bytes.size(), 228u);
+		EXPECT_EQ(bytes[64], 2u);
+		std::vector<uint8_t> expected;
+		AppendField(expected, std::vector<float>{ 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f });
+		AppendField(expected, std::vector<float>{
+			10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
+			20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f, 26.0f, 27.0f, 28.0f });
+		EXPECT_EQ(std::vector<uint8_t>(bytes.begin() + 132, bytes.end()), expected);
+	}
+
 	// population offsets follow the wire widths without allocating any particle arrays
 	TEST(SimStateFormatTests, ComputesMixedPopulationOffsets)
 	{

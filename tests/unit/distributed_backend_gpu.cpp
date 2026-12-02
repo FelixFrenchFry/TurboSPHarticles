@@ -302,6 +302,59 @@ namespace
 		EXPECT_FALSE(backend->ApplyRigidBodyStateFrom(bodies));
 	}
 
+	// export snapshots carry the body poses, which map relative positions onto the exported world positions
+	TEST_F(DistributedBackendGpuTests, ExportsRigidBodyPoses)
+	{
+		const auto expectPoses = [this](auto& backend)
+		{
+			Sync::RigidBodies bodies;
+			backend.CopyRigidBodyStateTo(bodies);
+			ASSERT_EQ(bodies.N_, 2u);
+			bodies.xCM[1] = 1.5f;
+			bodies.zCM[1] = -0.5f;
+			bodies.a00[1] = 0.0f; bodies.a01[1] = -1.0f;   // 90 degrees about z
+			bodies.a10[1] = 1.0f; bodies.a11[1] = 0.0f;
+			ASSERT_TRUE(backend.ApplyRigidBodyStateFrom(bodies));
+
+			Sync::ExportSnapshot snap{};
+			backend.PackExportSnapshot(snap, params_, false, std::nullopt);
+			ASSERT_EQ(snap.N_RB, 2u);
+			EXPECT_EQ(snap.xCMRB, bodies.xCM);
+			EXPECT_EQ(snap.yCMRB, bodies.yCM);
+			EXPECT_EQ(snap.zCMRB, bodies.zCM);
+			EXPECT_EQ(snap.a00RB, bodies.a00);
+			EXPECT_EQ(snap.a01RB, bodies.a01);
+			EXPECT_EQ(snap.a02RB, bodies.a02);
+			EXPECT_EQ(snap.a10RB, bodies.a10);
+			EXPECT_EQ(snap.a11RB, bodies.a11);
+			EXPECT_EQ(snap.a12RB, bodies.a12);
+			EXPECT_EQ(snap.a20RB, bodies.a20);
+			EXPECT_EQ(snap.a21RB, bodies.a21);
+			EXPECT_EQ(snap.a22RB, bodies.a22);
+
+			const auto viewR = backend.GetRigidParticleView();
+			ASSERT_EQ(snap.N_R, viewR.N_);
+			for (uint32_t i = 0; i < snap.N_R; i++)
+			{
+				SCOPED_TRACE(i);
+				const uint32_t b = snap.bodyIdR[i];
+				const float lx = viewR.xPosRel[i], ly = viewR.yPosRel[i], lz = viewR.zPosRel[i];
+				EXPECT_NEAR(snap.xPosR[i], snap.xCMRB[b] + snap.a00RB[b] * lx + snap.a01RB[b] * ly + snap.a02RB[b] * lz, 1e-6f);
+				EXPECT_NEAR(snap.yPosR[i], snap.yCMRB[b] + snap.a10RB[b] * lx + snap.a11RB[b] * ly + snap.a12RB[b] * lz, 1e-6f);
+				EXPECT_NEAR(snap.zPosR[i], snap.zCMRB[b] + snap.a20RB[b] * lx + snap.a21RB[b] * ly + snap.a22RB[b] * lz, 1e-6f);
+			}
+		};
+
+		{
+			SCOPED_TRACE("CPU");
+			expectPoses(*MakeSearchedBackend<Sim::SimBackend_CPU>());
+		}
+		{
+			SCOPED_TRACE("GPU");
+			expectPoses(*MakeSearchedBackend<Sim::SimBackend_GPU>());
+		}
+	}
+
 	// externally reduced body force and torque integrate like the CPU rigid-body integrator
 	TEST_F(DistributedBackendGpuTests, AppliesRigidBodyForceTorqueLikeCpu)
 	{

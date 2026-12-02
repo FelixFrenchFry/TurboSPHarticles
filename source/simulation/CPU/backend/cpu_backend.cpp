@@ -1302,6 +1302,13 @@ void SimBackend_CPU::PackLocalExportSnapshot(
 	snap.zPosR.assign(zPosR_.begin(), zPosR_.begin() + snap.N_R);
 	snap.volR.assign(volR_.begin(), volR_.begin() + snap.N_R);
 
+	// copy rigid body poses
+	snap.N_RB = N_RB_;
+	snap.xCMRB = xCMRB_; snap.yCMRB = yCMRB_; snap.zCMRB = zCMRB_;
+	snap.a00RB = a00RB_; snap.a01RB = a01RB_; snap.a02RB = a02RB_;
+	snap.a10RB = a10RB_; snap.a11RB = a11RB_; snap.a12RB = a12RB_;
+	snap.a20RB = a20RB_; snap.a21RB = a21RB_; snap.a22RB = a22RB_;
+
 	// classify fluid particles wanted for export
 	// (distributed halos take their near-surface flags from their owners, so every rank joins the exchange)
 	const bool nearSurfaceFlagsValid = FillFluidParticleNearSurfaceFlags(simParams, expNearSurfaceFlagsScratch_);

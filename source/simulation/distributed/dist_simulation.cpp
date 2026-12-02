@@ -246,6 +246,18 @@ namespace
 		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.yPosR));
 		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.zPosR));
 		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.volR));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.xCMRB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.yCMRB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.zCMRB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.a00RB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.a01RB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.a02RB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.a10RB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.a11RB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.a12RB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.a20RB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.a21RB));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.a22RB));
 
 		return usage;
 	}

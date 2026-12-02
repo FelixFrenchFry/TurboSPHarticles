@@ -57,6 +57,9 @@ bool Dist::SaveDistributedExportSnapshot(
 			{
 				throw std::runtime_error("Inconsistent local snapshot rank, body or boundary counts.");
 			}
+			ValidateArrays(exportSnap.N_RB, exportSnap.xCMRB, exportSnap.yCMRB, exportSnap.zCMRB, exportSnap.a00RB);
+			ValidateArrays(exportSnap.N_RB, exportSnap.a01RB, exportSnap.a02RB, exportSnap.a10RB, exportSnap.a11RB);
+			ValidateArrays(exportSnap.N_RB, exportSnap.a12RB, exportSnap.a20RB, exportSnap.a21RB, exportSnap.a22RB);
 
 			rankCounts.assign(size_t{3} * mpiContext.Size(), 0);
 			rankCounts[3 * mpiContext.Rank()] = exportSnap.N_F;
@@ -76,12 +79,14 @@ bool Dist::SaveDistributedExportSnapshot(
 		uint64_t step = exportSnap.simStep;
 		uint64_t timeBits = std::bit_cast<uint64_t>(exportSnap.simTime);
 		int boundary = includeB ? 1 : 0;
+		uint64_t N_RB = exportSnap.N_RB;
 		mpiContext.BroadcastUint64(step, mpiContext.RootRank());
 		mpiContext.BroadcastUint64(timeBits, mpiContext.RootRank());
 		mpiContext.BroadcastInt(boundary, mpiContext.RootRank());
+		mpiContext.BroadcastUint64(N_RB, mpiContext.RootRank());
 		if (!mpiContext.AllTrue(
 			step == exportSnap.simStep && timeBits == std::bit_cast<uint64_t>(exportSnap.simTime) &&
-			boundary == (includeB ? 1 : 0), "Snapshot frame agreement"))
+			boundary == (includeB ? 1 : 0) && N_RB == exportSnap.N_RB, "Snapshot frame agreement"))
 		{
 			return false;
 		}
@@ -106,9 +111,10 @@ bool Dist::SaveDistributedExportSnapshot(
 			info.N_F = info.N_rankF = layout.N_total[0];
 			info.N_B = layout.N_total[1];
 			info.N_R = layout.N_total[2];
+			info.N_RB = exportSnap.N_RB;
 			header = Export::MakeExportSnapshotHeader(info);
 			off = Export::ComputeExportSnapshotOffsets(info);
-			info.N_F = info.N_R = info.N_rankF = 0;
+			info.N_F = info.N_R = info.N_rankF = info.N_RB = 0;
 			boundaryHeader = Export::MakeExportSnapshotHeader(info);
 			boundaryOff = Export::ComputeStaticBoundaryOffsets(info);
 			const auto maxOffset = static_cast<uint64_t>(std::numeric_limits<MPI_Offset>::max());
@@ -117,7 +123,7 @@ bool Dist::SaveDistributedExportSnapshot(
 				throw std::runtime_error("Shared snapshot exceeds MPI_Offset range.");
 			}
 
-			const uint64_t N_localMax = std::max({ exportSnap.N_F, exportSnap.N_B, exportSnap.N_R });
+			const uint64_t N_localMax = std::max({ exportSnap.N_F, exportSnap.N_B, exportSnap.N_R, exportSnap.N_RB });
 			xyz.resize(3 * std::min(N_localMax, N_xyzChunk));
 			writeBoundary = includeB && layout.N_total[1] > 0;
 			if (mpiContext.IsRoot())
@@ -153,6 +159,11 @@ bool Dist::SaveDistributedExportSnapshot(
 		boundaryOff.volB += layout.beginIdx[1] * 4;
 		boundaryOff.isMeshB += layout.beginIdx[1];
 		const char dummy = 0;
+
+		// every rank holds all rigid bodies, the root writes them
+		const std::vector<float> noValues;
+		const std::vector<float> aRB = mpiContext.IsRoot()
+			? Export::InterleaveRigidBodyOrientations(exportSnap) : noValues;
 
 		// empty ranks participate in every chunk write
 		const auto WriteXyz = [&](
@@ -225,6 +236,12 @@ bool Dist::SaveDistributedExportSnapshot(
 				WriteXyz(file, exportSnap.xPosR, exportSnap.yPosR, exportSnap.zPosR, off.posR, layout.N_max[2]);
 				WriteValues(file, exportSnap.volR, off.volR, layout.N_max[2]);
 				WriteValues(file, exportSnap.bodyIdR, off.bodyIdR, layout.N_max[2]);
+				WriteXyz(file,
+					mpiContext.IsRoot() ? exportSnap.xCMRB : noValues,
+					mpiContext.IsRoot() ? exportSnap.yCMRB : noValues,
+					mpiContext.IsRoot() ? exportSnap.zCMRB : noValues,
+					off.cmRB, exportSnap.N_RB);
+				WriteValues(file, aRB, off.aRB, 9ull * exportSnap.N_RB);
 			}
 			mpiContext.CloseFile(file);
 			// every rank must close the file before root checks its size and publishes it

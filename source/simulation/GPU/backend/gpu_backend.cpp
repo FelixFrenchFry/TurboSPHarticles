@@ -1443,6 +1443,28 @@ void SimBackend_GPU::PackLocalExportSnapshot(
 		GPU::Copy_DeviceToHost(snap.zPosR.data(), d_zPosR_.Data(), snap.N_R, stream_);
 		GPU::Copy_DeviceToHost(snap.volR.data(), d_volR_.Data(), snap.N_R, stream_);
 	}
+
+	// copy rigid body poses
+	snap.N_RB = N_RB_;
+	snap.xCMRB.resize(N_RB_); snap.yCMRB.resize(N_RB_); snap.zCMRB.resize(N_RB_);
+	snap.a00RB.resize(N_RB_); snap.a01RB.resize(N_RB_); snap.a02RB.resize(N_RB_);
+	snap.a10RB.resize(N_RB_); snap.a11RB.resize(N_RB_); snap.a12RB.resize(N_RB_);
+	snap.a20RB.resize(N_RB_); snap.a21RB.resize(N_RB_); snap.a22RB.resize(N_RB_);
+	if (N_RB_ > 0)
+	{
+		GPU::Copy_DeviceToHost(snap.xCMRB.data(), d_xCMRB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.yCMRB.data(), d_yCMRB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.zCMRB.data(), d_zCMRB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.a00RB.data(), d_a00RB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.a01RB.data(), d_a01RB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.a02RB.data(), d_a02RB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.a10RB.data(), d_a10RB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.a11RB.data(), d_a11RB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.a12RB.data(), d_a12RB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.a20RB.data(), d_a20RB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.a21RB.data(), d_a21RB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(snap.a22RB.data(), d_a22RB_.Data(), N_RB_, stream_);
+	}
 	GPU::StreamSync(stream_);
 
 	// host staging for fluid neighbor list data

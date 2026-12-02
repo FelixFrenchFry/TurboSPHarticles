@@ -63,6 +63,13 @@ namespace Sync
 		std::vector<float> yPosR;
 		std::vector<float> zPosR;
 		std::vector<float> volR;
+
+		// data for rigid body pose export, indexed by bodyIdR
+		uint32_t N_RB;
+		std::vector<float> xCMRB, yCMRB, zCMRB; // center of mass
+		std::vector<float> a00RB, a01RB, a02RB; // orientation matrix A, stored row-major
+		std::vector<float> a10RB, a11RB, a12RB;
+		std::vector<float> a20RB, a21RB, a22RB;
 	};
 
 	// data structure for visualizing parts of the simulation state interactively
