@@ -29,16 +29,7 @@
 
 namespace
 {
-	// preprocessed triangle geometry shared by all sampling stages
-	struct TriangleData
-	{
-		glm::vec3 v0{ 0.0f };
-		glm::vec3 v1{ 0.0f };
-		glm::vec3 v2{ 0.0f };
-		float area = 0.0f; // triangle area before cumulative prefix
-		double cumulativeArea = 0.0;
-		float longestEdge = 0.0f;
-	};
+	using Scene::TriangleData;
 
 	// integer coordinate used by the temporary sample spatial hash
 	struct CellCoord
@@ -1160,12 +1151,35 @@ namespace Scene
 		storage_->stats = {};
 		storage_->stats.surfaceArea = static_cast<float>(storage_->surfaceArea);
 		storage_->acceptedSamples.clear();
-		// generate and select the initial Poisson sample set
-		SelectPoissonSamples();
 
-		// detect and repair remaining surface coverage gaps
-		RepairCoverage();
-		storage_->spatialHash.reset();
+	#ifdef TURBOSPHARTICLES_WITH_CUDA
+		const bool isSampledOnGpu = params_.backendType == Base::BackendType::GPU;
+		if (isSampledOnGpu)
+		{
+			// generate, select, and repair the sample set on the GPU
+			SampleSurface_GPU(
+				storage_->triangles,
+				storage_->surfaceArea,
+				params_,
+				minDistance_,
+				maxDistance_,
+				coverageProbeSpacing_,
+				storage_->acceptedSamples,
+				storage_->stats);
+		}
+	#else
+		constexpr bool isSampledOnGpu = false;
+	#endif
+
+		if (!isSampledOnGpu)
+		{
+			// generate and select the initial Poisson sample set
+			SelectPoissonSamples();
+
+			// detect and repair remaining surface coverage gaps
+			RepairCoverage();
+			storage_->spatialHash.reset();
+		}
 		ValidateSamples();
 
 		SurfaceSamplingResult result;

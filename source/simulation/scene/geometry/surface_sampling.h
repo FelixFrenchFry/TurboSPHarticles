@@ -15,6 +15,17 @@
 
 namespace Scene
 {
+	// preprocessed triangle geometry shared by all sampling stages
+	struct TriangleData
+	{
+		glm::vec3 v0{ 0.0f };
+		glm::vec3 v1{ 0.0f };
+		glm::vec3 v2{ 0.0f };
+		float area = 0.0f; // triangle area before cumulative prefix
+		double cumulativeArea = 0.0;
+		float longestEdge = 0.0f;
+	};
+
 	// generated input and output counts
 	struct SurfaceSamplingStats
 	{
@@ -67,5 +78,18 @@ namespace Scene
 		float maxDistance_ = 0.0f;
 		float coverageProbeSpacing_ = 0.0f;
 	};
+
+#ifdef TURBOSPHARTICLES_WITH_CUDA
+	// GPU Poisson selection and coverage repair, samples ordered by candidate stream index
+	void SampleSurface_GPU(
+		const std::vector<TriangleData>& triangles,
+		double surfaceArea,
+		const Sim::SimParams& params,
+		float minDistance,
+		float maxDistance,
+		float coverageProbeSpacing,
+		std::vector<glm::vec3>& acceptedSamples,
+		SurfaceSamplingStats& stats);
+#endif
 
 } // namespace Scene
