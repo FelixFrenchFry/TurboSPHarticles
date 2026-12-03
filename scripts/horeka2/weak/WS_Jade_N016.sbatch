@@ -1,37 +1,44 @@
 #!/bin/bash -x
-#HoreKa-2 Onyx
-#SBATCH --job-name=Run_WS_N004
-#SBATCH --partition=cpu
-#SBATCH --nodes=4
-#SBATCH --ntasks-per-node=2
-#SBATCH --cpus-per-task=96
+#HoreKa-2 Jade
+#SBATCH --job-name=WS_Jade_N016
+#SBATCH --partition=gpu-b200
+#SBATCH --nodes=16
+#SBATCH --ntasks-per-node=4
+#SBATCH --cpus-per-task=36
+#SBATCH --gres=gpu:4
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=04:00:00
+#SBATCH --time=02:00:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
+#SBATCH --export=NONE
 
 # weak scaling: one baseline block per rank, placed side by side along w
 profile="horeka2/WS"
-blockEdges=(100 200 300 400)
+blockEdges=(200 400 600 800)
 reps=2
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
 haloModes=(0 1)
 
-# rank layouts: each run as its own job step on the same nodes (cores per node split evenly)
-ranksPerNodeList=(2 4 8)
-coresPerNode=192
+# rank layouts: each run as its own job step on the same nodes (one rank per GPU)
+ranksPerNodeList=(4)
+coresPerGpu=36
 
 # modules
+module purge
 module load GCC/15.2.0
+module load CUDA/13.3.0
 module load OpenMPI
 
 # toolchain vars
 unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
 export CC=gcc
 export CXX=g++
+
+# job steps inherit the loaded modules
+export SLURM_EXPORT_ENV=ALL
 
 # build location (submit from the repo root)
 cd "$SLURM_SUBMIT_DIR"
@@ -41,7 +48,7 @@ echo "--- [ slurm job information ] --------------------------------------------
 echo "job id               = $SLURM_JOB_ID ($SLURM_JOB_NAME)"
 echo "partition            = $SLURM_JOB_PARTITION"
 echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
-echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerNode cores per node)"
+echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerGpu cores per rank)"
 echo "config profile       = $profile"
 echo "block edges          = ${blockEdges[*]} (one block per rank, $reps repetitions)"
 echo "halo modes           = ${haloModes[*]}"
@@ -55,13 +62,18 @@ echo "--- [ node hardware snapshot ] -------------------------------------------
 lscpu | grep -E "Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3"
 numactl --hardware
 free -h
+nvidia-smi --query-gpu=index,name,memory.total,pci.bus_id --format=csv
+nvidia-smi topo -m
+ompi_info --parsable --all | grep -E "mpi_built_with_cuda_support|accelerator"
+ucx_info -v
+ucx_info -d | grep -i -E "transport:.*(cuda|gdr)"
 echo ""
 
 # run (rank layouts outermost, repetitions interleaved over the block sizes, halo modes innermost)
 rcAll=0
 for ranksPerNode in "${ranksPerNodeList[@]}"; do
 	N_ranks=$(( SLURM_NNODES * ranksPerNode ))
-	cpusPerRank=$(( coresPerNode / ranksPerNode ))
+	cpusPerRank=$coresPerGpu
 	N_blocks=$N_ranks
 
 	for rep in $(seq 1 "$reps"); do
@@ -72,14 +84,15 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 			origin="[0.0,0.0,$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }')]"
 
 			for halo in "${haloModes[@]}"; do
-				exportDir=$(printf "WS_N%03d_R%03d_B%d_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$n" "$halo" "$rep")
+				exportDir=$(printf "WS_Jade_N%03d_R%03d_B%d_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$n" "$halo" "$rep")
 
 				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $edge x $edge x $width m, tank $tank x $tank x $width m ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
-					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 \
-					./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
+					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 \
+					./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
 					-p "$profile" \
+					--sim backendType=GPU \
 					--sim maxThreadsSim="$cpusPerRank" \
 					--sim distHaloMode="$halo" \
 					--sim exportDir="$exportDir" \

@@ -1,8 +1,8 @@
 #!/bin/bash -x
 #HoreKa-2 Onyx
-#SBATCH --job-name=Run_WS_N001
+#SBATCH --job-name=WS_Onyx_N004
 #SBATCH --partition=cpu
-#SBATCH --nodes=1
+#SBATCH --nodes=4
 #SBATCH --ntasks-per-node=2
 #SBATCH --cpus-per-task=96
 #SBATCH --threads-per-core=1
@@ -11,6 +11,7 @@
 #SBATCH --time=04:00:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
+#SBATCH --export=NONE
 
 # weak scaling: one baseline block per rank, placed side by side along w
 profile="horeka2/WS"
@@ -25,6 +26,7 @@ ranksPerNodeList=(2 4 8)
 coresPerNode=192
 
 # modules
+module purge
 module load GCC/15.2.0
 module load OpenMPI
 
@@ -32,6 +34,9 @@ module load OpenMPI
 unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
 export CC=gcc
 export CXX=g++
+
+# job steps inherit the loaded modules
+export SLURM_EXPORT_ENV=ALL
 
 # build location (submit from the repo root)
 cd "$SLURM_SUBMIT_DIR"
@@ -72,7 +77,7 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 			origin="[0.0,0.0,$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }')]"
 
 			for halo in "${haloModes[@]}"; do
-				exportDir=$(printf "WS_N%03d_R%03d_B%d_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$n" "$halo" "$rep")
+				exportDir=$(printf "WS_Onyx_N%03d_R%03d_B%d_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$n" "$halo" "$rep")
 
 				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $edge x $edge x $width m, tank $tank x $tank x $width m ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"

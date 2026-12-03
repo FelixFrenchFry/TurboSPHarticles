@@ -1,35 +1,32 @@
 #!/bin/bash -x
 #HoreKa-2 Onyx
-#SBATCH --job-name=Run_SS_N032
+#SBATCH --job-name=WS_Onyx_N128
 #SBATCH --partition=cpu
-#SBATCH --nodes=32
+#SBATCH --nodes=128
 #SBATCH --ntasks-per-node=2
 #SBATCH --cpus-per-task=96
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=02:00:00
+#SBATCH --time=04:00:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
+#SBATCH --export=NONE
 
-# strong scaling: fixed dam break scenes, fluid length x height x length in particles
-profile="horeka2/SS"
-sceneNames=(small medium big)
-sceneLengths=(1000 2000 4000)
-sceneHeight=400
-reps=1
-
-# scenes above this fluid particle count per node are skipped
-maxParticlesPerNode=1600000000
+# weak scaling: one baseline block per rank, placed side by side along w
+profile="horeka2/WS"
+blockEdges=(100 200 300 400)
+reps=2
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
 haloModes=(0 1)
 
 # rank layouts: each run as its own job step on the same nodes (cores per node split evenly)
-ranksPerNodeList=(8 16)
+ranksPerNodeList=(2 4 8)
 coresPerNode=192
 
 # modules
+module purge
 module load GCC/15.2.0
 module load OpenMPI
 
@@ -37,6 +34,9 @@ module load OpenMPI
 unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
 export CC=gcc
 export CXX=g++
+
+# job steps inherit the loaded modules
+export SLURM_EXPORT_ENV=ALL
 
 # build location (submit from the repo root)
 cd "$SLURM_SUBMIT_DIR"
@@ -48,7 +48,7 @@ echo "partition            = $SLURM_JOB_PARTITION"
 echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
 echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerNode cores per node)"
 echo "config profile       = $profile"
-echo "scenes               = ${sceneNames[*]} (lengths ${sceneLengths[*]}, height $sceneHeight, $reps repetitions)"
+echo "block edges          = ${blockEdges[*]} (one block per rank, $reps repetitions)"
 echo "halo modes           = ${haloModes[*]}"
 echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
 echo "working directory    = $(pwd)"
@@ -62,51 +62,40 @@ numactl --hardware
 free -h
 echo ""
 
-# run (rank layouts outermost, repetitions interleaved over the scenes, halo modes innermost)
+# run (rank layouts outermost, repetitions interleaved over the block sizes, halo modes innermost)
 rcAll=0
 for ranksPerNode in "${ranksPerNodeList[@]}"; do
 	N_ranks=$(( SLURM_NNODES * ranksPerNode ))
 	cpusPerRank=$(( coresPerNode / ranksPerNode ))
+	N_blocks=$N_ranks
 
 	for rep in $(seq 1 "$reps"); do
-		for i in "${!sceneNames[@]}"; do
-			scene=${sceneNames[$i]}
-			n=${sceneLengths[$i]}
-			h=$sceneHeight
-
-			N_particlesPerNode=$(( n * n * h / SLURM_NNODES ))
-			if [ "$N_particlesPerNode" -gt "$maxParticlesPerNode" ]; then
-				echo "--- [ skip $scene: $N_particlesPerNode fluid particles per node exceed $maxParticlesPerNode ] ---"
-				echo ""
-				continue
-			fi
-
-			length=$(awk -v n="$n" 'BEGIN { printf "%.2f", n * 0.01 }')
-			height=$(awk -v h="$h" 'BEGIN { printf "%.2f", h * 0.01 }')
-			tankLength=$(awk -v n="$n" 'BEGIN { printf "%.2f", 2 * n * 0.01 }')
-			tankHeight=$(awk -v h="$h" 'BEGIN { printf "%.2f", 2 * h * 0.01 }')
-			origin="[$(awk -v n="$n" 'BEGIN { printf "%.2f", -n * 0.01 }'),0.0,$(awk -v n="$n" 'BEGIN { printf "%.2f", -0.5 * n * 0.01 }')]"
+		for n in "${blockEdges[@]}"; do
+			edge=$(awk -v n="$n" 'BEGIN { printf "%.2f", n * 0.01 }')
+			tank=$(awk -v n="$n" 'BEGIN { printf "%.2f", 2 * n * 0.01 }')
+			width=$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", b * n * 0.01 }')
+			origin="[0.0,0.0,$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }')]"
 
 			for halo in "${haloModes[@]}"; do
-				exportDir=$(printf "SS_N%03d_R%03d_%s_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$rep")
+				exportDir=$(printf "WS_Onyx_N%03d_R%03d_B%d_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$n" "$halo" "$rep")
 
-				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $length x $height x $length m, tank $tankLength x $tankHeight x $length m ] ---"
+				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $edge x $edge x $width m, tank $tank x $tank x $width m ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
-					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=60 \
+					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 \
 					./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
 					-p "$profile" \
 					--sim maxThreadsSim="$cpusPerRank" \
 					--sim distHaloMode="$halo" \
 					--sim exportDir="$exportDir" \
 					--scene BreakingDam.fluid.origin="$origin" \
-					--scene BreakingDam.fluid.uLen="$length" \
-					--scene BreakingDam.fluid.vLen="$height" \
-					--scene BreakingDam.fluid.wLen="$length" \
+					--scene BreakingDam.fluid.uLen="$edge" \
+					--scene BreakingDam.fluid.vLen="$edge" \
+					--scene BreakingDam.fluid.wLen="$width" \
 					--scene BreakingDam.container.origin="$origin" \
-					--scene BreakingDam.container.uLen="$tankLength" \
-					--scene BreakingDam.container.vLen="$tankHeight" \
-					--scene BreakingDam.container.wLen="$length" \
+					--scene BreakingDam.container.uLen="$tank" \
+					--scene BreakingDam.container.vLen="$tank" \
+					--scene BreakingDam.container.wLen="$width" \
 					"$@"
 				rc=$?
 				echo "run exit code        = $rc"
