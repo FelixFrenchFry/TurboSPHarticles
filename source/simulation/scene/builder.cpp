@@ -8,6 +8,7 @@
 #include <exception>
 #include <glm/geometric.hpp>
 #include <glm/mat3x3.hpp>
+#include <glm/matrix.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
 #include <numbers>
@@ -428,6 +429,83 @@ bool ScenarioMgr::IsInsideBuildRegion(const glm::vec3& pos) const
 		&& (!buildRegionFilter_ || buildRegionFilter_(pos));
 }
 
+std::array<std::pair<uint32_t, uint32_t>, 3> ScenarioMgr::BuildRegionLatticeRanges(
+	const glm::vec3& origin,
+	const std::array<glm::vec3, 3>& axes,
+	const std::array<float, 3>& offsets,
+	const float step,
+	const float margin,
+	const std::array<uint32_t, 3>& counts) const
+{
+	std::array<std::pair<uint32_t, uint32_t>, 3> ranges{};
+	for (int axis = 0; axis < 3; axis++) { ranges[axis] = { 0u, counts[axis] }; }
+	if (!hasBuildRegion_ || !(step > 0.0f)) { return ranges; }
+
+	// the generator applies no jitter for a nonpositive amplitude
+	const double reach = std::max(0.0f, margin);
+
+	const glm::dmat3 latticeToWorld{ glm::dvec3{ axes[0] }, glm::dvec3{ axes[1] }, glm::dvec3{ axes[2] } };
+	const double determinant = glm::determinant(latticeToWorld);
+	if (!std::isfinite(determinant) || std::abs(determinant) < 1e-12) { return ranges; }
+	const glm::dmat3 worldToLattice = glm::inverse(latticeToWorld);
+
+	// world bounds of the lattice, padded by the margin and one step
+	glm::dvec3 latticeMin(std::numeric_limits<double>::infinity());
+	glm::dvec3 latticeMax(-std::numeric_limits<double>::infinity());
+	for (int corner = 0; corner < 8; corner++)
+	{
+		glm::dvec3 world(origin);
+		for (int axis = 0; axis < 3; axis++)
+		{
+			const double pad = reach + static_cast<double>(step);
+			const double coord = (corner & (1 << axis))
+				? offsets[axis] + (static_cast<double>(counts[axis]) - 1.0) * step + pad
+				: offsets[axis] - pad;
+			world += glm::dvec3(axes[axis]) * coord;
+		}
+		latticeMin = glm::min(latticeMin, world);
+		latticeMax = glm::max(latticeMax, world);
+	}
+
+	// the region clamped to the lattice bounds, finite also where the region is open at the global domain faces
+	const glm::dvec3 regionMin = glm::max(glm::dvec3(buildRegionMin_), latticeMin);
+	const glm::dvec3 regionMax = glm::min(glm::dvec3(buildRegionMax_), latticeMax);
+	if (regionMin.x > regionMax.x || regionMin.y > regionMax.y || regionMin.z > regionMax.z)
+	{
+		// the lattice lies outside the region
+		for (int axis = 0; axis < 3; axis++) { ranges[axis] = { 0u, 0u }; }
+		return ranges;
+	}
+
+	// lattice coordinates of the region corners, the region maps into their bounding box
+	glm::dvec3 coordMin(std::numeric_limits<double>::infinity());
+	glm::dvec3 coordMax(-std::numeric_limits<double>::infinity());
+	for (int corner = 0; corner < 8; corner++)
+	{
+		const glm::dvec3 world(
+			(corner & 1) ? regionMax.x : regionMin.x,
+			(corner & 2) ? regionMax.y : regionMin.y,
+			(corner & 4) ? regionMax.z : regionMin.z);
+		const glm::dvec3 coord = worldToLattice * (world - glm::dvec3(origin));
+		coordMin = glm::min(coordMin, coord);
+		coordMax = glm::max(coordMax, coord);
+	}
+
+	// one extra index per side covers clamped positions and rounding
+	for (int axis = 0; axis < 3; axis++)
+	{
+		const double first = std::floor((coordMin[axis] - reach - offsets[axis]) / step) - 1.0;
+		const double last = std::ceil((coordMax[axis] + reach - offsets[axis]) / step) + 1.0;
+		if (!std::isfinite(first) || !std::isfinite(last)) { continue; }
+
+		const double count = static_cast<double>(counts[axis]);
+		const uint32_t begin = static_cast<uint32_t>(std::clamp(first, 0.0, count));
+		const uint32_t end = static_cast<uint32_t>(std::clamp(last + 1.0, 0.0, count));
+		ranges[axis] = { begin, std::max(begin, end) };
+	}
+	return ranges;
+}
+
 void ScenarioMgr::BuildBoundaryContainer_OBB(const OBB& box,
 											 Sync::UniversalSimState& dst,
 											 const Sim::SimParams& params)
@@ -562,13 +640,16 @@ void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 	// keep only the generated particles inside the build region
 	if (hasBuildRegion_)
 	{
+		const auto [uRange, vRange, wRange] = BuildRegionLatticeRanges(
+			box.origin, { box.uHat, box.vHat, box.wHat }, { uOff, vOff, wOff }, size, jitAmp, { N_u, N_v, N_w });
+
 		// first pass, determine how many particles to keep
 		uint64_t N_keep = 0;
-		for (uint32_t kw = 0; kw < N_w; kw++) // depth
+		for (uint32_t kw = wRange.first; kw < wRange.second; kw++) // depth
 		{
-			for (uint32_t jv = 0; jv < N_v; jv++) // height
+			for (uint32_t jv = vRange.first; jv < vRange.second; jv++) // height
 			{
-				for (uint32_t iu = 0; iu < N_u; iu++) // width
+				for (uint32_t iu = uRange.first; iu < uRange.second; iu++) // width
 				{
 					const uint64_t idx = GlobalLatticeParticleId(
 						N_base, N_u, N_v, iu, jv, kw, "Fluid lattice ID");
@@ -588,11 +669,11 @@ void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 
 		// second pass, actually add particles
 		uint32_t outIdx = N_localBase;
-		for (uint32_t kw = 0; kw < N_w; kw++) // depth
+		for (uint32_t kw = wRange.first; kw < wRange.second; kw++) // depth
 		{
-			for (uint32_t jv = 0; jv < N_v; jv++) // height
+			for (uint32_t jv = vRange.first; jv < vRange.second; jv++) // height
 			{
-				for (uint32_t iu = 0; iu < N_u; iu++) // width
+				for (uint32_t iu = uRange.first; iu < uRange.second; iu++) // width
 				{
 					const uint64_t idx = GlobalLatticeParticleId(
 						N_base, N_u, N_v, iu, jv, kw, "Fluid lattice ID");
@@ -1522,17 +1603,21 @@ void ScenarioMgr::BuildBoundaryLayersOnFace(const OBBFace& face,
 		dst.ReserveBoundaryAdditional(N_face);
 	}
 
-	for (uint32_t layer = 0; layer < params.boundaryLayers; layer++)
+	const auto [uRange, vRange, layerRange] = BuildRegionLatticeRanges(
+		face.origin, { face.uHat, face.vHat, face.nHat }, { 0.0f, 0.0f, params.particleSizeB * 0.5f },
+		size, 0.0f, { N_u, N_v, params.boundaryLayers });
+
+	for (uint32_t layer = layerRange.first; layer < layerRange.second; layer++)
 	{
 		const float outOffset = params.particleSizeB * 0.5f
 							  + static_cast<float>(layer) * size;
 
-		for (uint32_t i = 0; i < N_u; i++)
+		for (uint32_t i = uRange.first; i < uRange.second; i++)
 		{
 			const float su = std::min(static_cast<float>(i) * size, face.uLen);
 			const glm::vec3 bu = face.uHat * su;
 
-			for (uint32_t j = 0; j < N_v; j++)
+			for (uint32_t j = vRange.first; j < vRange.second; j++)
 			{
 				const float sv = std::min(static_cast<float>(j) * size, face.vLen);
 				const glm::vec3 bv = face.vHat * sv;

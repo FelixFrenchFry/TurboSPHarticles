@@ -1027,41 +1027,35 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 
 	try
 	{
-		if (mpiContext_.IsRoot())
-		{
-			const Sim::SimParams probeParams =
-				MakeInitialDomainDecompProbeParams(simParams_);
-			simScenario_->Build(probeState, probeParams);
-			scenarioMgr_.FinalizeBuild(probeState, probeParams);
+		// every rank builds the probe particles of its region in the uniform startup layout
+		BuildRegionSimState(probeState, MakeInitialDomainDecompProbeParams(simParams_));
 
-			const auto& R = probeState.particlesR;
-			const auto& RB = probeState.rigidBodies;
-			probeXPosR.resize(R.N_);
-			probeYPosR.resize(R.N_);
-			probeZPosR.resize(R.N_);
-			for (uint32_t i = 0; i != R.N_; i++)
-			{
-				const uint32_t bodyIdx = R.bodyId[i];
-				const float x = R.xPosRel[i];
-				const float y = R.yPosRel[i];
-				const float z = R.zPosRel[i];
-				probeXPosR[i] = RB.xCM[bodyIdx] + std::fmaf(RB.a00[bodyIdx], x,
-					std::fmaf(RB.a01[bodyIdx], y, RB.a02[bodyIdx] * z));
-				probeYPosR[i] = RB.yCM[bodyIdx] + std::fmaf(RB.a10[bodyIdx], x,
-					std::fmaf(RB.a11[bodyIdx], y, RB.a12[bodyIdx] * z));
-				probeZPosR[i] = RB.zCM[bodyIdx] + std::fmaf(RB.a20[bodyIdx], x,
-					std::fmaf(RB.a21[bodyIdx], y, RB.a22[bodyIdx] * z));
-			}
+		const auto& R = probeState.particlesR;
+		const auto& RB = probeState.rigidBodies;
+		probeXPosR.resize(R.N_);
+		probeYPosR.resize(R.N_);
+		probeZPosR.resize(R.N_);
+		for (uint32_t i = 0; i != R.N_; i++)
+		{
+			const uint32_t bodyIdx = R.bodyId[i];
+			const float x = R.xPosRel[i];
+			const float y = R.yPosRel[i];
+			const float z = R.zPosRel[i];
+			probeXPosR[i] = RB.xCM[bodyIdx] + std::fmaf(RB.a00[bodyIdx], x,
+				std::fmaf(RB.a01[bodyIdx], y, RB.a02[bodyIdx] * z));
+			probeYPosR[i] = RB.yCM[bodyIdx] + std::fmaf(RB.a10[bodyIdx], x,
+				std::fmaf(RB.a11[bodyIdx], y, RB.a12[bodyIdx] * z));
+			probeZPosR[i] = RB.zCM[bodyIdx] + std::fmaf(RB.a20[bodyIdx], x,
+				std::fmaf(RB.a21[bodyIdx], y, RB.a22[bodyIdx] * z));
 		}
 	}
 	catch (const std::exception& ex)
 	{
-		SPDLOG_ERROR(
-			"[rank {}/{}] Failed to build initial domain decomp profile: {}",
-			mpiContext_.Rank(), mpiContext_.Size(), ex.what());
-		localOk = false;
+		// the other ranks may be waiting inside the mesh sampling collectives of the build
+		mpiContext_.Abort(
+			"Failed to build initial domain decomp profile: " +
+			std::string(ex.what()));
 	}
-	if (!mpiContext_.AllTrue(localOk)) { return false; }
 
 	DomainDecompRepartitionProfile profile{};
 	try
@@ -1070,25 +1064,39 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 		domainDecomp_->FillProfileBinning(binning);
 		ResetRepartitionProfile(binning, profile);
 
-		if (mpiContext_.IsRoot())
-		{
-			// every probe particle contributes to the profile
-			AccumulateRepartitionProfile(
-				{ .x = probeState.particlesF.xPos, .y = probeState.particlesF.yPos, .z = probeState.particlesF.zPos },
-				binning, profile.ownedFluidByUnit, "fluid");
-			AccumulateRepartitionProfile(
-				{ .x = probeState.particlesB.xPos, .y = probeState.particlesB.yPos, .z = probeState.particlesB.zPos },
-				binning, profile.ownedBoundaryByUnit, "boundary");
-			AccumulateRepartitionProfile(
-				{ .x = probeXPosR, .y = probeYPosR, .z = probeZPosR },
-				binning, profile.ownedRigidByUnit, "rigid");
+		// every rank bins the probe particles it owns, halo copies are binned by their owner
+		const int rank = mpiContext_.Rank();
+		std::vector<float> ownedXPos;
+		std::vector<float> ownedYPos;
+		std::vector<float> ownedZPos;
+		const auto AccumulateOwned = [&](
+			const std::vector<float>& xPos, const std::vector<float>& yPos, const std::vector<float>& zPos,
+			std::vector<uint64_t>& profileByUnit, const char* particleTypeName)
+			{
+				ownedXPos.clear();
+				ownedYPos.clear();
+				ownedZPos.clear();
+				for (size_t i = 0; i != xPos.size(); i++)
+				{
+					if (domainDecomp_->OwnerRank(glm::vec3(xPos[i], yPos[i], zPos[i])) != rank) { continue; }
+					ownedXPos.push_back(xPos[i]);
+					ownedYPos.push_back(yPos[i]);
+					ownedZPos.push_back(zPos[i]);
+				}
+				AccumulateRepartitionProfile(
+					{ .x = ownedXPos, .y = ownedYPos, .z = ownedZPos }, binning, profileByUnit, particleTypeName);
+			};
+		AccumulateOwned(probeState.particlesF.xPos, probeState.particlesF.yPos, probeState.particlesF.zPos,
+			profile.ownedFluidByUnit, "fluid");
+		AccumulateOwned(probeState.particlesB.xPos, probeState.particlesB.yPos, probeState.particlesB.zPos,
+			profile.ownedBoundaryByUnit, "boundary");
+		AccumulateOwned(probeXPosR, probeYPosR, probeZPosR, profile.ownedRigidByUnit, "rigid");
 
-			// the probe thins volumes by the particle size multiplier cubed and surfaces by its square,
-			// so scaling the fluid by the multiplier restores the real fluid to boundary and rigid ratio
-			const uint64_t probeFluidScale =
-				static_cast<uint64_t>(INITIAL_DOMAIN_DECOMP_PROFILE_PARTICLE_SIZE_MULTIPLIER);
-			for (uint64_t& binCount : profile.ownedFluidByUnit) { binCount *= probeFluidScale; }
-		}
+		// the probe thins volumes by the particle size multiplier cubed and surfaces by its square,
+		// so scaling the fluid by the multiplier restores the real fluid to boundary and rigid ratio
+		const uint64_t probeFluidScale =
+			static_cast<uint64_t>(INITIAL_DOMAIN_DECOMP_PROFILE_PARTICLE_SIZE_MULTIPLIER);
+		for (uint64_t& binCount : profile.ownedFluidByUnit) { binCount *= probeFluidScale; }
 	}
 	catch (const std::exception& ex)
 	{
@@ -1171,6 +1179,27 @@ void DistSimulationMgr::BuildGlobalSimState(Sync::UniversalSimState& globalSimSt
 	globalSimState.step = 0;
 	globalSimState.time = 0.0;
 
+	BuildRegionSimState(globalSimState, simParams_);
+	meshIdBeginB_ = scenarioMgr_.GetBoundaryMeshParticleIdBegin();
+
+	// the generated particle set does not depend on the build region, so these counts are
+	// the full scenario counts and every rank arrives at the same values
+	N_expectedGlobalF_ = scenarioMgr_.GetBuiltGlobalFluidParticleCount();
+	N_expectedGlobalB_ = scenarioMgr_.GetBuiltGlobalBoundaryParticleCount();
+	N_expectedGlobalR_ = scenarioMgr_.GetBuiltGlobalRigidParticleCount();
+
+	globalSimState.particlesF.ensureParticleIdsPresent();
+	globalSimState.particlesB.ensureParticleIdsPresent();
+	globalSimState.particlesR.ensureParticleIdsPresent();
+	globalSimState.particlesB.ensureBoundaryCoefficientsPresent(
+		simParams_.massB, simParams_.restDensity);
+	globalSimState.particlesR.ensureRigidCoefficientsPresent(
+		simParams_.massB, simParams_.restDensity);
+	globalSimState.ShrinkToFitAll();
+}
+
+void DistSimulationMgr::BuildRegionSimState(Sync::UniversalSimState& state, const Sim::SimParams& params)
+{
 	// expand the stored remote extent by one physical kernel radius so B and R
 	// coefficient computations still see complete halo neighborhoods
 	const AABB buildRegion = BuildRegionAABB(mpiContext_.Rank());
@@ -1201,25 +1230,9 @@ void DistSimulationMgr::BuildGlobalSimState(Sync::UniversalSimState& globalSimSt
 
 	scenarioMgr_.BeginBuildRegion(
 		buildRegion.min, buildRegion.max, std::move(regionFilter), std::move(samplingRouting));
-	simScenario_->Build(globalSimState, simParams_);
-	meshIdBeginB_ = scenarioMgr_.GetBoundaryMeshParticleIdBegin();
-	scenarioMgr_.FinalizeBuild(globalSimState, simParams_);
+	simScenario_->Build(state, params);
+	scenarioMgr_.FinalizeBuild(state, params);
 	scenarioMgr_.EndBuildRegion();
-
-	// the generated particle set does not depend on the build region, so these counts are
-	// the full scenario counts and every rank arrives at the same values
-	N_expectedGlobalF_ = scenarioMgr_.GetBuiltGlobalFluidParticleCount();
-	N_expectedGlobalB_ = scenarioMgr_.GetBuiltGlobalBoundaryParticleCount();
-	N_expectedGlobalR_ = scenarioMgr_.GetBuiltGlobalRigidParticleCount();
-
-	globalSimState.particlesF.ensureParticleIdsPresent();
-	globalSimState.particlesB.ensureParticleIdsPresent();
-	globalSimState.particlesR.ensureParticleIdsPresent();
-	globalSimState.particlesB.ensureBoundaryCoefficientsPresent(
-		simParams_.massB, simParams_.restDensity);
-	globalSimState.particlesR.ensureRigidCoefficientsPresent(
-		simParams_.massB, simParams_.restDensity);
-	globalSimState.ShrinkToFitAll();
 }
 
 AABB DistSimulationMgr::BuildRegionAABB(const int rank) const

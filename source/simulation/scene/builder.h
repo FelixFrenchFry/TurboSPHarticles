@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // internal
@@ -189,6 +190,16 @@ namespace Scene
 		// tests a world-space particle position against the current build region
 		// (always true while no build region is active)
 		bool IsInsideBuildRegion(const glm::vec3& pos) const;
+
+		// half-open index ranges per lattice axis that can reach the build region, all indices without one
+		// (lattice point k along axis a lies within margin of offsets[a] + k * step along axes[a] from origin)
+		std::array<std::pair<uint32_t, uint32_t>, 3> BuildRegionLatticeRanges(
+			const glm::vec3& origin,
+			const std::array<glm::vec3, 3>& axes,
+			const std::array<float, 3>& offsets,
+			float step,
+			float margin,
+			const std::array<uint32_t, 3>& counts) const;
 
 		// builds a slab of boundary particles on a given OBB face
 		void BuildBoundaryLayersOnFace(const OBBFace& face,

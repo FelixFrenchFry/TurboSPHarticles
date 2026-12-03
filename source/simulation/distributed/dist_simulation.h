@@ -103,6 +103,9 @@ namespace Dist
 		// builds the full scenario state before rank-local compaction
 		void BuildGlobalSimState(Sync::UniversalSimState& globalSimState);
 
+		// [ rank-reduced ] builds the particles of this rank's build region with the given params
+		void BuildRegionSimState(Sync::UniversalSimState& state, const Sim::SimParams& params);
+
 		// region a rank builds particles in: its halo extent plus one kernel radius,
 		// narrowed by the cell filter of cell-set decomps
 		AABB BuildRegionAABB(int rank) const;
