@@ -1,8 +1,6 @@
-# Procedural gun cruiser prototype, layout matched to cruiser_ship.obj.
-# No downloaded mesh geometry or texture was used as input.
-# Coordinates: +X bow, +Y up, +Z port. Design length 96 units.
-o cruiser_ship_prototype
-s 1
+# Gun cruiser
+# axes: +X bow, +Y up, +Z starboard, units: 96 = design length
+o cruiser_ship
 v 46.826923370 3.069652319 0.548999608
 v 47.251316071 3.099654198 -0.332598686
 v 47.096141815 3.099637747 0.388528883

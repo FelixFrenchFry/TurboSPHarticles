@@ -1,3 +1,5 @@
+# Rocky coastline, variant 9
+# axes: +Y up, base at y = 0, units: arbitrary
 o rocky_coastline_v9
 v -30.000000000 6.83857727 -24.000000000
 v -29.0384502 6.87089062 -24.000000000

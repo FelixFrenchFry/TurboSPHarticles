@@ -1,8 +1,6 @@
-# Procedural stealth frigate prototype, layout matched to frigate_ship.obj.
-# No downloaded mesh geometry or texture was used as input.
-# Coordinates: +X bow, +Y up, +Z port. Design length 96 units.
-o frigate_ship_prototype
-s 1
+# Stealth frigate
+# axes: +X bow, +Y up, +Z starboard, units: 96 = design length
+o frigate_ship
 v 46.353256226 5.816162109 -1.315046906
 v 46.868209839 5.064465046 -0.276623935
 v 47.065776825 5.144944191 -0.192831650

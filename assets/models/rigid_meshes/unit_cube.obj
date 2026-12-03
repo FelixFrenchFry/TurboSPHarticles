@@ -1,4 +1,6 @@
-# unit cube centered at the origin
+# Unit cube
+# axes: axis-aligned, centred at the origin, units: edge length 1
+o unit_cube
 v -0.5 -0.5 -0.5
 v 0.5 -0.5 -0.5
 v 0.5 0.5 -0.5

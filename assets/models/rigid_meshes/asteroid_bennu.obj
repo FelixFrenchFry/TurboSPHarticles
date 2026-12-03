@@ -1,8 +1,6 @@
-# Fresh procedural AsteroidBennu prototype.
-# No original mesh geometry or texture is imported.
-# Coordinates: +X longitudinal, +Y up, +Z port.
-o AsteroidBennuPrototype
-s 1
+# Asteroid Bennu
+# axes: +X longitudinal, +Y up, units: 96 = X extent
+o asteroid_bennu
 v 13.142488480 21.837884903 -36.141105652
 v -3.760967493 -30.039134979 34.030319214
 v -6.167193890 -32.789955139 29.969800949

@@ -1,8 +1,6 @@
-# Procedural torpedo prototype, layout matched to long_torpedo.obj.
-# No downloaded mesh geometry or texture was used as input.
-# Coordinates: +X bow, +Y up, +Z port. Design length 96 units.
-o long_torpedo_prototype
-s 1
+# Torpedo
+# axes: +X bow, +Y up, +Z starboard, units: 96 = design length
+o long_torpedo
 v 45.000431061 6.363426208 -2.341631889
 v 44.998218536 6.782627583 -1.923319101
 v 45.996242523 6.654089928 -1.482941747

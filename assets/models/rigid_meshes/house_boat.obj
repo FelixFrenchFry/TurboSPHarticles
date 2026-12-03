@@ -1,7 +1,6 @@
-# Procedural house boat prototype, layout matched to house_boat.obj.
-# No downloaded mesh geometry or texture was used as input.
-# Coordinates: +X bow, +Y up, +Z port. Design length 96 units.
-o house_boat_prototype
+# House boat
+# axes: +X bow, +Y up, +Z starboard, units: 96 = design length
+o house_boat
 v 44.568019867 17.818744659 -22.021768570
 v 44.658821106 17.924011230 -22.802940369
 v 44.411323547 17.652452469 -23.176822662

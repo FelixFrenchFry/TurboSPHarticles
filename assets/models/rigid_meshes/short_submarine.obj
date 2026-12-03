@@ -1,8 +1,6 @@
-# Procedural short submarine prototype, layout matched to short_submarine.obj.
-# No downloaded mesh geometry or texture was used as input.
-# Coordinates: +X bow, +Y up, +Z port. Design length 96 units.
-o short_submarine_prototype
-s 1
+# Short submarine
+# axes: +X bow, +Y up, +Z starboard, units: 96 = design length
+o short_submarine
 v 43.997566223 13.677571297 -4.261138916
 v 44.000930786 12.788891792 -5.002112865
 v 44.000873566 13.941360474 -3.971729040

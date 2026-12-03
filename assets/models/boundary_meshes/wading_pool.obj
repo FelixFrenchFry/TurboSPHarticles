@@ -1,4 +1,6 @@
-# floating wading pool: floor and four walls, open top, world coordinates
+# Floating wading pool: floor and four walls, open top
+# axes: +Y up, units: scene coordinates of the horeka2/WP01 profile
+o wading_pool
 v 1.480000 0.180000 0.955000
 v 1.480000 0.180000 0.995000
 v 1.480000 0.220000 0.995000

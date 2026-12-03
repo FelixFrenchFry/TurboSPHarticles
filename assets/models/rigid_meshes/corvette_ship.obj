@@ -1,8 +1,6 @@
-# Procedural naval cruiser prototype, layout matched to corvette_ship.obj.
-# No downloaded mesh geometry or texture was used as input.
-# Coordinates: +X bow, +Y up, +Z port. Design length 96 units.
-o corvette_ship_prototype
-s 1
+# Corvette ship
+# axes: +X bow, +Y up, +Z starboard, units: 96 = design length
+o corvette_ship
 v 45.541194916 4.394001484 0.975740850
 v 45.939815521 4.637320995 0.899592638
 v 46.184860229 4.569413185 0.708862484

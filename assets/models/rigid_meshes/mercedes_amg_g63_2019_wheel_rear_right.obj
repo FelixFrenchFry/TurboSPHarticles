@@ -1,5 +1,6 @@
-# rigid G63 wheel_rear_right, split from mercedes_amg_g63_2019.obj
-o wheel_rear_right
+# Mercedes-AMG G63 (2019) rear right wheel, split from mercedes_amg_g63_2019.obj
+# axes: +X front, +Y up, +Z right, units: metres
+o mercedes_amg_g63_2019_wheel_rear_right
 v -1.741031170 0.162789464 0.721683145
 v -1.744424224 0.167238086 0.721690953
 v -1.741777062 0.182772249 0.709661126

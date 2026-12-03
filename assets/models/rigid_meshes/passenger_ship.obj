@@ -1,8 +1,6 @@
-# Procedural double-ended passenger ferry prototype, layout matched to passenger_ship.obj.
-# No downloaded mesh geometry or texture was used as input.
-# Coordinates: +X bow, +Y up, +Z port. Design length 96 units.
-o passenger_ship_prototype
-s 1
+# Double-ended passenger ferry
+# axes: +X bow, +Y up, +Z starboard, units: 96 = design length
+o passenger_ship
 v 41.680381775 10.013782501 -6.584116459
 v 41.738910675 10.003077507 -6.674687862
 v 41.757003784 10.021190643 -6.527660847

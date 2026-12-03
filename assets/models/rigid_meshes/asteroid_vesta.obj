@@ -1,8 +1,6 @@
-# Fresh procedural AsteroidVesta prototype.
-# No original mesh geometry or texture is imported.
-# Coordinates: +X longitudinal, +Y up, +Z port.
-o AsteroidVestaPrototype
-s 1
+# Asteroid Vesta
+# axes: +X longitudinal, +Y up, units: 96 = X extent
+o asteroid_vesta
 v -11.744053841 -25.774320602 36.004741669
 v -11.124962807 -27.948669434 34.771949768
 v -7.451997280 -36.150550842 27.797769547

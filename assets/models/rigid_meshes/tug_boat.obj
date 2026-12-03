@@ -1,8 +1,6 @@
-# Procedural offshore tug prototype, layout matched to tug_boat.obj.
-# No downloaded mesh geometry or texture was used as input.
-# Coordinates: +X bow, +Y up, +Z port. Design length 96 units.
-o tug_boat_prototype
-s 1
+# Offshore tug
+# axes: +X bow, +Y up, +Z starboard, units: 96 = design length
+o tug_boat
 v 43.871681213 27.952156067 0.017455803
 v 43.904754639 30.624755859 0.006888884
 v 43.799800873 30.883815765 -0.017593499

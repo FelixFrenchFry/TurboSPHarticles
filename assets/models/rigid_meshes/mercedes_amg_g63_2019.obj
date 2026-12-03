@@ -1,4 +1,5 @@
-# Mercedes-AMG G63 (2019) closed rigid solid, metres, X length / Y up / Z width
+# Mercedes-AMG G63 (2019)
+# axes: +X front, +Y up, +Z right, units: metres
 o mercedes_amg_g63_2019
 v -2.019015312 0.477070004 1.003094792
 v -2.028774500 0.480154991 0.984043539

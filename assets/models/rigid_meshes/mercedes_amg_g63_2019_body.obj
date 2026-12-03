@@ -1,5 +1,6 @@
-# rigid G63 body, split from mercedes_amg_g63_2019.obj
-o body
+# Mercedes-AMG G63 (2019) body, split from mercedes_amg_g63_2019.obj
+# axes: +X front, +Y up, +Z right, units: metres
+o mercedes_amg_g63_2019_body
 v -2.159301043 0.442754686 -0.830285132
 v -2.118288755 0.442754745 -0.852116644
 v -2.045273066 0.421793550 -0.831505358

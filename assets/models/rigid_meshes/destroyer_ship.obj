@@ -1,8 +1,6 @@
-# Procedural destroyer prototype, layout matched to destroyer_ship.obj.
-# No downloaded mesh geometry or texture was used as input.
-# Coordinates: +X bow, +Y up, +Z port. Design length 96 units.
-o destroyer_ship_prototype
-s 1
+# Destroyer
+# axes: +X bow, +Y up, +Z starboard, units: 96 = design length
+o destroyer_ship
 v 47.943130493 5.392669678 0.000278297
 v 46.495628357 5.410038948 -0.962106645
 v 46.637538910 6.018393517 -1.481586695
