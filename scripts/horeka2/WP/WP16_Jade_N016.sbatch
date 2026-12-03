@@ -1,0 +1,88 @@
+#!/bin/bash -x
+#HoreKa-2 Jade
+#SBATCH --job-name=WP16_Jade_N016
+#SBATCH --partition=gpu-b200
+#SBATCH --nodes=16
+#SBATCH --ntasks-per-node=4
+#SBATCH --cpus-per-task=36
+#SBATCH --gres=gpu:4
+#SBATCH --threads-per-core=1
+#SBATCH --exclusive
+#SBATCH --mem=0
+#SBATCH --time=12:00:00
+#SBATCH --output=job_%j.out
+#SBATCH --error=job_%j.err
+#SBATCH --export=NONE
+
+# wading pool showcase: profile WP16 (steps, time step, exports and load balance interval set by the profile)
+profile="horeka2/WP16"
+
+# rank layout: one rank per GPU
+ranksPerNode=4
+coresPerGpu=36
+
+# modules
+module purge
+module load GCC/15.2.0
+module load CUDA/13.3.0
+module load OpenMPI
+
+# toolchain vars
+unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
+export CC=gcc
+export CXX=g++
+
+# job steps inherit the loaded modules
+export SLURM_EXPORT_ENV=ALL
+
+# build location (submit from the repo root)
+cd "$SLURM_SUBMIT_DIR"
+
+N_ranks=$(( SLURM_NNODES * ranksPerNode ))
+cpusPerRank=$coresPerGpu
+exportDir=$(printf "WP16_Jade_N%03d_R%03d" "$SLURM_NNODES" "$N_ranks")
+
+# diagnostics
+echo "--- [ slurm job information ] --------------------------------------------------"
+echo "job id               = $SLURM_JOB_ID ($SLURM_JOB_NAME)"
+echo "partition            = $SLURM_JOB_PARTITION"
+echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
+echo "ranks per node       = $ranksPerNode ($coresPerGpu cores per rank)"
+echo "config profile       = $profile"
+echo "export dir           = $exportDir"
+echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
+echo "working directory    = $(pwd)"
+echo ""
+echo "--- [ loaded modules ] ---------------------------------------------------------"
+module list
+echo ""
+echo "--- [ node hardware snapshot ] -------------------------------------------------"
+lscpu | grep -E "Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3"
+numactl --hardware
+free -h
+nvidia-smi --query-gpu=index,name,memory.total,pci.bus_id --format=csv
+nvidia-smi topo -m
+ompi_info --parsable --all | grep -E "mpi_built_with_cuda_support|accelerator"
+ucx_info -v
+ucx_info -d | grep -i -E "transport:.*(cuda|gdr)"
+echo ""
+
+# run
+echo "--- [ run $exportDir: $N_ranks ranks, $ranksPerNode ranks/node x $cpusPerRank cpus ] ---"
+echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
+srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
+	--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix \
+	./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
+	-p "$profile" \
+	--sim backendType=GPU \
+	--sim maxThreadsSim="$cpusPerRank" \
+	--sim exportDir="$exportDir" \
+	"$@"
+rc=$?
+echo "run exit code        = $rc"
+echo ""
+
+echo "--- [ job completion ] ---------------------------------------------------------"
+echo "finish time          = $(date '+%Y-%m-%d %H:%M:%S')"
+echo "exit code            = $rc"
+exit $rc

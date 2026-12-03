@@ -1,0 +1,279 @@
+{
+  "scenarios": {
+    "BoundaryRigidMeshes": {
+      "type": "BoundaryRigidMeshes",
+      "container": {
+        "origin": [ 0.0, 0.0, 0.0 ],
+        "uDir": [ 1.0, 0.0, 0.0 ],
+        "vDir": [ 0.0, 1.0, 0.0 ],
+        "wDir": [ 0.0, 0.0, 1.0 ],
+        "uLen": 10.0,
+        "vLen": 2.0,
+        "wLen": 8.0
+      },
+      "fluid": {
+        "origin": [ 1.525, 0.225, 1.0 ],
+        "uDir": [ 1.0, 0.0, 0.0 ],
+        "vDir": [ 0.0, 1.0, 0.0 ],
+        "wDir": [ 0.0, 0.0, 1.0 ],
+        "uLen": 8.0,
+        "vLen": 0.1,
+        "wLen": 6.0
+      },
+      "boundaryBodies": [
+        {
+          "model": "WadingPool",
+          "modelTargetExtent": 8.09,
+          "boundaryMesh": {
+            "centerOfPosition": [ 5.525, 0.275, 4.0 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          }
+        }
+      ],
+      "rigidBodies": [
+        {
+          "model": "MercedesAmgG63Body",
+          "modelTargetExtent": 1.0,
+          "rigidBody": {
+            "centerOfPosition": [ 0.93501, 0.45242, 2.19999 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 3.25, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 4.52
+        },
+        {
+          "model": "MercedesAmgG63WheelFrontLeft",
+          "modelTargetExtent": 0.160692,
+          "rigidBody": {
+            "centerOfPosition": [ 1.29837, 0.30092, 2.03044 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 3.25, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -40.4658 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 4.52
+        },
+        {
+          "model": "MercedesAmgG63WheelFrontRight",
+          "modelTargetExtent": 0.160692,
+          "rigidBody": {
+            "centerOfPosition": [ 1.29837, 0.30092, 2.37015 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 3.25, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -40.4658 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 4.52
+        },
+        {
+          "model": "MercedesAmgG63WheelRearLeft",
+          "modelTargetExtent": 0.161277,
+          "rigidBody": {
+            "centerOfPosition": [ 0.70591, 0.30109, 2.03044 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 3.25, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -40.4658 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 4.52
+        },
+        {
+          "model": "MercedesAmgG63WheelRearRight",
+          "modelTargetExtent": 0.161277,
+          "rigidBody": {
+            "centerOfPosition": [ 0.70591, 0.30109, 2.37015 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 3.25, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -40.4658 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 4.52
+        },
+        {
+          "model": "MercedesAmgG63Body",
+          "modelTargetExtent": 1.0,
+          "rigidBody": {
+            "centerOfPosition": [ 0.93501, 0.45242, 3.39999 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 1.75, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 8.4
+        },
+        {
+          "model": "MercedesAmgG63WheelFrontLeft",
+          "modelTargetExtent": 0.160692,
+          "rigidBody": {
+            "centerOfPosition": [ 1.29837, 0.30092, 3.23044 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 1.75, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -21.7893 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 8.4
+        },
+        {
+          "model": "MercedesAmgG63WheelFrontRight",
+          "modelTargetExtent": 0.160692,
+          "rigidBody": {
+            "centerOfPosition": [ 1.29837, 0.30092, 3.57015 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 1.75, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -21.7893 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 8.4
+        },
+        {
+          "model": "MercedesAmgG63WheelRearLeft",
+          "modelTargetExtent": 0.161277,
+          "rigidBody": {
+            "centerOfPosition": [ 0.70591, 0.30109, 3.23044 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 1.75, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -21.7893 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 8.4
+        },
+        {
+          "model": "MercedesAmgG63WheelRearRight",
+          "modelTargetExtent": 0.161277,
+          "rigidBody": {
+            "centerOfPosition": [ 0.70591, 0.30109, 3.57015 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 1.75, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -21.7893 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 8.4
+        },
+        {
+          "model": "MercedesAmgG63Body",
+          "modelTargetExtent": 1.0,
+          "rigidBody": {
+            "centerOfPosition": [ 0.93501, 0.45242, 4.59999 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 2.5, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 5.88
+        },
+        {
+          "model": "MercedesAmgG63WheelFrontLeft",
+          "modelTargetExtent": 0.160692,
+          "rigidBody": {
+            "centerOfPosition": [ 1.29837, 0.30092, 4.43044 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 2.5, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -31.1276 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 5.88
+        },
+        {
+          "model": "MercedesAmgG63WheelFrontRight",
+          "modelTargetExtent": 0.160692,
+          "rigidBody": {
+            "centerOfPosition": [ 1.29837, 0.30092, 4.77015 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 2.5, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -31.1276 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 5.88
+        },
+        {
+          "model": "MercedesAmgG63WheelRearLeft",
+          "modelTargetExtent": 0.161277,
+          "rigidBody": {
+            "centerOfPosition": [ 0.70591, 0.30109, 4.43044 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 2.5, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -31.1276 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 5.88
+        },
+        {
+          "model": "MercedesAmgG63WheelRearRight",
+          "modelTargetExtent": 0.161277,
+          "rigidBody": {
+            "centerOfPosition": [ 0.70591, 0.30109, 4.77015 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 2.5, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, -31.1276 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 5.88
+        },
+        {
+          "model": "MercedesAmgG63",
+          "modelTargetExtent": 1.0,
+          "rigidBody": {
+            "centerOfPosition": [ 0.93501, 0.42755, 5.8 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 1.75, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 2.5, 0.0 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 8.4
+        }
+      ]
+    }
+  }
+}

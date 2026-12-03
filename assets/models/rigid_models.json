@@ -155,6 +155,84 @@
         "enclosedVolume": 406386.4431848413,
         "watertight": true
       }
+    },
+    "MercedesAmgG63": {
+      "file": "mercedes_amg_g63_2019.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 639178,
+        "triangleCount": 1281348,
+        "sourceExtent": [4.874545813, 1.966260052, 2.1872999670000004],
+        "enclosedVolume": 8.713430919154415,
+        "watertight": true
+      }
+    },
+    "MercedesAmgG63Body": {
+      "file": "mercedes_amg_g63_2019_body.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 313433,
+        "triangleCount": 629562,
+        "sourceExtent": [4.874545813, 1.7237599639999999, 2.1872999670000004],
+        "enclosedVolume": 8.401284311754342,
+        "watertight": true
+      }
+    },
+    "MercedesAmgG63WheelFrontLeft": {
+      "file": "mercedes_amg_g63_2019_wheel_front_left.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.001624979, -8.18e-07, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 83572,
+        "triangleCount": 167212,
+        "sourceExtent": [0.783299923, 0.783300019, 0.283619941],
+        "enclosedVolume": 0.07813895259097958,
+        "watertight": true
+      }
+    },
+    "MercedesAmgG63WheelFrontRight": {
+      "file": "mercedes_amg_g63_2019_wheel_front_right.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.001631204, 5.194e-06, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 79764,
+        "triangleCount": 159596,
+        "sourceExtent": [0.783299923, 0.783300017, 0.28362298500000005],
+        "enclosedVolume": 0.07813513665419702,
+        "watertight": true
+      }
+    },
+    "MercedesAmgG63WheelRearLeft": {
+      "file": "mercedes_amg_g63_2019_wheel_rear_left.obj",
+      "massProperties": {
+        "centerOfMassOffset": [-0.001763948, -0.001075637, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 84572,
+        "triangleCount": 169212,
+        "sourceExtent": [0.783299923, 0.786150074, 0.283623057],
+        "enclosedVolume": 0.07793801910024413,
+        "watertight": true
+      }
+    },
+    "MercedesAmgG63WheelRearRight": {
+      "file": "mercedes_amg_g63_2019_wheel_rear_right.obj",
+      "massProperties": {
+        "centerOfMassOffset": [-0.001757526, -0.001069145, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 80570,
+        "triangleCount": 161208,
+        "sourceExtent": [0.783299923, 0.786149953, 0.283622959],
+        "enclosedVolume": 0.07793449954110236,
+        "watertight": true
+      }
     }
   }
 }

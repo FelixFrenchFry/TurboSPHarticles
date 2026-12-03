@@ -98,6 +98,16 @@
         "enclosedVolume": 8524.451524520286,
         "watertight": true
       }
+    },
+    "WadingPool": {
+      "file": "wading_pool.obj",
+      "metadata": {
+        "vertexCount": 48,
+        "triangleCount": 92,
+        "sourceExtent": [8.09, 0.19, 6.09],
+        "enclosedVolume": 2.139924,
+        "watertight": true
+      }
     }
   }
 }

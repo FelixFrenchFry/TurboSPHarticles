@@ -176,7 +176,7 @@ namespace Dist
 	};
 
 	// estimated relative memory usage per particle
-	inline constexpr ParticleTypeWeights MEMORY_PARTICLE_WEIGHTS{ .weightF = 100, .weightB = 30, .weightR = 150 };
+	inline constexpr ParticleTypeWeights MEMORY_PARTICLE_WEIGHTS{ .weightF = 100, .weightB = 20, .weightR = 100 };
 
 	// estimated relative compute cost per particle
 	inline constexpr ParticleTypeWeights COMPUTE_PARTICLE_WEIGHTS{ .weightF = 100, .weightB = 5, .weightR = 25 };
