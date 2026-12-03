@@ -23,9 +23,10 @@ coresPerGpu=36
 
 # modules
 module purge
-module load GCC/15.2.0
-module load CUDA/13.3.0
-module load OpenMPI
+module load NVHPC/26.9-CUDA-13.3.0
+
+# same UCX setting as the HPC-X env.sh wrapper
+export UCX_CUDA_IPC_ENABLE_MNNVL=no
 
 # toolchain vars
 unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
@@ -62,9 +63,11 @@ numactl --hardware
 free -h
 nvidia-smi --query-gpu=index,name,memory.total,pci.bus_id --format=csv
 nvidia-smi topo -m
-ompi_info --parsable --all | grep -E "mpi_built_with_cuda_support|accelerator"
-ucx_info -v
-ucx_info -d | grep -i -E "transport:.*(cuda|gdr)"
+# HPC-X tools (not on PATH), found next to the MPI library
+ompiDir=$(dirname "$(mpicxx --showme:libdirs | awk '{print $1}')")
+"$ompiDir/bin/ompi_info" --parsable --all | grep -E "mpi_built_with_cuda_support|accelerator"
+"$ompiDir/../ucx/bin/ucx_info" -v
+"$ompiDir/../ucx/bin/ucx_info" -d | grep -i -E "transport:.*(cuda|gdr)"
 echo ""
 
 # run

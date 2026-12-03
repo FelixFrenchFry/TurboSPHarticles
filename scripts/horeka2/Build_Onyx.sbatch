@@ -19,7 +19,9 @@ preset="Linux-x64-Release-Headless-CPU-MPI"
 # modules
 module purge
 module load GCC/15.2.0
-module load OpenMPI
+module load OpenMPI/5.0.10-GCC-15.2.0
+module load CMake/3.31.11-GCCcore-15.2.0
+module load Ninja/1.13.2-GCCcore-15.2.0
 
 # toolchain vars
 unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS

@@ -33,7 +33,7 @@ coresPerNode=192
 # modules
 module purge
 module load GCC/15.2.0
-module load OpenMPI
+module load OpenMPI/5.0.10-GCC-15.2.0
 
 # toolchain vars
 unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
