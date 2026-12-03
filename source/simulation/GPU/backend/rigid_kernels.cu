@@ -478,7 +478,7 @@ namespace GPU
 		float* __restrict__ a00RB, float* __restrict__ a01RB, float* __restrict__ a02RB,
 		float* __restrict__ a10RB, float* __restrict__ a11RB, float* __restrict__ a12RB,
 		float* __restrict__ a20RB, float* __restrict__ a21RB, float* __restrict__ a22RB,
-		const float* __restrict__ massInvRB, float* __restrict__ stopTimeLeftRB,
+		const float* __restrict__ massInvRB, float* __restrict__ stopTimeLeftRB, const uint32_t* __restrict__ lockedAxesRB,
 		const float* __restrict__ iBodyInv00RB, const float* __restrict__ iBodyInv01RB, const float* __restrict__ iBodyInv02RB,
 		const float* __restrict__ iBodyInv10RB, const float* __restrict__ iBodyInv11RB, const float* __restrict__ iBodyInv12RB,
 		const float* __restrict__ iBodyInv20RB, const float* __restrict__ iBodyInv21RB, const float* __restrict__ iBodyInv22RB)
@@ -493,9 +493,12 @@ namespace GPU
 		const float slowdown = stopTimeLeft > 0.0f ? fmaxf(0.0f, stopTimeLeft - timeStep) / stopTimeLeft : 1.0f;
 		stopTimeLeftRB[bodyIdx] = fmaxf(0.0f, stopTimeLeft - timeStep);
 
-		xVelRB[bodyIdx] = (xVelRB[bodyIdx] + timeStep * xForceRB[bodyIdx] * massInv) * slowdown;
-		yVelRB[bodyIdx] = (yVelRB[bodyIdx] + timeStep * yForceRB[bodyIdx] * massInv) * slowdown;
-		zVelRB[bodyIdx] = (zVelRB[bodyIdx] + timeStep * zForceRB[bodyIdx] * massInv) * slowdown;
+		// dynamic bodies keep their velocity along locked axes
+		const uint32_t lockedAxes = lockedAxesRB[bodyIdx];
+
+		if (!(lockedAxes & 1u)) { xVelRB[bodyIdx] = (xVelRB[bodyIdx] + timeStep * xForceRB[bodyIdx] * massInv) * slowdown; }
+		if (!(lockedAxes & 2u)) { yVelRB[bodyIdx] = (yVelRB[bodyIdx] + timeStep * yForceRB[bodyIdx] * massInv) * slowdown; }
+		if (!(lockedAxes & 4u)) { zVelRB[bodyIdx] = (zVelRB[bodyIdx] + timeStep * zForceRB[bodyIdx] * massInv) * slowdown; }
 
 		xCMRB[bodyIdx] += timeStep * xVelRB[bodyIdx];
 		yCMRB[bodyIdx] += timeStep * yVelRB[bodyIdx];
@@ -741,7 +744,7 @@ namespace GPU
 		float* a00RB, float* a01RB, float* a02RB,
 		float* a10RB, float* a11RB, float* a12RB,
 		float* a20RB, float* a21RB, float* a22RB,
-		const float* massInvRB, float* stopTimeLeftRB,
+		const float* massInvRB, float* stopTimeLeftRB, const uint32_t* lockedAxesRB,
 		const float* iBodyInv00RB, const float* iBodyInv01RB, const float* iBodyInv02RB,
 		const float* iBodyInv10RB, const float* iBodyInv11RB, const float* iBodyInv12RB,
 		const float* iBodyInv20RB, const float* iBodyInv21RB, const float* iBodyInv22RB)
@@ -763,7 +766,7 @@ namespace GPU
 			a00RB, a01RB, a02RB,
 			a10RB, a11RB, a12RB,
 			a20RB, a21RB, a22RB,
-			massInvRB, stopTimeLeftRB,
+			massInvRB, stopTimeLeftRB, lockedAxesRB,
 			iBodyInv00RB, iBodyInv01RB, iBodyInv02RB,
 			iBodyInv10RB, iBodyInv11RB, iBodyInv12RB,
 			iBodyInv20RB, iBodyInv21RB, iBodyInv22RB);

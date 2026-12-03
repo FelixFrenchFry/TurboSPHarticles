@@ -105,7 +105,7 @@ namespace GPU
 		float* a00RB, float* a01RB, float* a02RB,
 		float* a10RB, float* a11RB, float* a12RB,
 		float* a20RB, float* a21RB, float* a22RB,
-		const float* massInvRB, float* stopTimeLeftRB,
+		const float* massInvRB, float* stopTimeLeftRB, const uint32_t* lockedAxesRB,
 		const float* iBodyInv00RB, const float* iBodyInv01RB, const float* iBodyInv02RB,
 		const float* iBodyInv10RB, const float* iBodyInv11RB, const float* iBodyInv12RB,
 		const float* iBodyInv20RB, const float* iBodyInv21RB, const float* iBodyInv22RB);

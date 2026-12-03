@@ -142,7 +142,7 @@ namespace Export
 		manifest["format"] = "TSPCheckpoint";
 		manifest["version"] = 3;
 		manifest["mode"] = GetCheckpointModeName(mode);
-		manifest["stateFormat"] = "TSPSIM-3";
+		manifest["stateFormat"] = "TSPSIM-4";
 		manifest["step"] = step;
 		manifest["time"] = time;
 		manifest["params"] = Sim::ToJson(params);
@@ -155,7 +155,7 @@ namespace Export
 		auto manifest = nlohmann::json::parse(text);
 		if (manifest.at("format") != "TSPCheckpoint" ||
 			manifest.at("version") != 3 ||
-			manifest.at("stateFormat") != "TSPSIM-3")
+			manifest.at("stateFormat") != "TSPSIM-4")
 		{
 			throw std::runtime_error("Unsupported checkpoint format.");
 		}

@@ -2,6 +2,7 @@
 #pragma once
 
 // external
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <exception>
@@ -50,6 +51,7 @@ namespace Scene
 		glm::vec3 rigidInitOmega;
 		bool rigidKinematic = false; // scripted motion, keeps the initial velocity and spin
 		float rigidKinematicStopTime = 0.0f; // kinematic slowdown to a stop over this time, 0 never stops
+		uint32_t rigidLockedAxes = 0; // world velocity axes a dynamic body keeps at their initial value (bit 0 x, bit 1 y, bit 2 z)
 	};
 
 	// sets the initial linear and angular motion of a built rigid body
@@ -170,6 +172,7 @@ namespace Scene
 		// zero inverse mass marks a kinematic body
 		if (cfg.rigidKinematic) { dst.rigidBodies.massInv[bodyIdx] = 0.0f; }
 		dst.rigidBodies.stopTimeLeft[bodyIdx] = cfg.rigidKinematicStopTime;
+		dst.rigidBodies.lockedAxes[bodyIdx] = cfg.rigidLockedAxes;
 	}
 
 	// reads one rigid mesh entry (model, target extent, pose, material, and motion)
@@ -208,6 +211,20 @@ namespace Scene
 				throw std::runtime_error(scenarioName + ".rigidKinematicStopTime must be a finite non-negative number on a kinematic body.");
 			}
 			cfg.rigidKinematicStopTime = it->get<float>();
+		}
+
+		// optional, absent means no locked axes
+		if (const auto it = j.find("rigidLockedAxes"); it != j.end())
+		{
+			if (!it->is_array() || it->size() != 3 || cfg.rigidKinematic ||
+				!std::ranges::all_of(*it, [](const nlohmann::json& axis) { return axis.is_boolean(); }))
+			{
+				throw std::runtime_error(scenarioName + ".rigidLockedAxes must be three true or false values on a dynamic body.");
+			}
+			for (uint32_t axis = 0; axis < 3; axis++)
+			{
+				if ((*it)[axis].get<bool>()) { cfg.rigidLockedAxes |= 1u << axis; }
+			}
 		}
 
 		return cfg;

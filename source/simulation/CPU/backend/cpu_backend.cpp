@@ -329,6 +329,7 @@ void SimBackend_CPU::PullFromUniversalSimState(
 	massRB_ = std::move(RB.mass);
 	massInvRB_ = std::move(RB.massInv);
 	stopTimeLeftRB_ = std::move(RB.stopTimeLeft);
+	lockedAxesRB_ = std::move(RB.lockedAxes);
 	iBodyInv00RB_ = std::move(RB.iBodyInv00);
 	iBodyInv01RB_ = std::move(RB.iBodyInv01);
 	iBodyInv02RB_ = std::move(RB.iBodyInv02);
@@ -441,6 +442,7 @@ void SimBackend_CPU::PushToUniversalSimState(
 	transferField(RB.mass, massRB_);
 	transferField(RB.massInv, massInvRB_);
 	transferField(RB.stopTimeLeft, stopTimeLeftRB_);
+	transferField(RB.lockedAxes, lockedAxesRB_);
 	transferField(RB.iBodyInv00, iBodyInv00RB_);
 	transferField(RB.iBodyInv01, iBodyInv01RB_);
 	transferField(RB.iBodyInv02, iBodyInv02RB_);
@@ -1791,6 +1793,7 @@ void SimBackend_CPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_Vector(massRB_));
 		Add(usage, MemUsageOf_Vector(massInvRB_));
 		Add(usage, MemUsageOf_Vector(stopTimeLeftRB_));
+		Add(usage, MemUsageOf_Vector(lockedAxesRB_));
 		Add(usage, MemUsageOf_Vector(iBodyInv00RB_));
 		Add(usage, MemUsageOf_Vector(iBodyInv01RB_));
 		Add(usage, MemUsageOf_Vector(iBodyInv02RB_));
@@ -2626,9 +2629,12 @@ void SimBackend_CPU::PredictRigidBodies(const float timeStep)
 		const float stopTimeLeft = stopTimeLeftRB_[bodyIdx];
 		const float slowdown = stopTimeLeft > 0.0f ? std::max(0.0f, stopTimeLeft - timeStep) / stopTimeLeft : 1.0f;
 
-		xVelPredRB_[bodyIdx] = (xVelRB_[bodyIdx] + timeStep * xForceRB_[bodyIdx] * massInv) * slowdown;
-		yVelPredRB_[bodyIdx] = (yVelRB_[bodyIdx] + timeStep * yForceRB_[bodyIdx] * massInv) * slowdown;
-		zVelPredRB_[bodyIdx] = (zVelRB_[bodyIdx] + timeStep * zForceRB_[bodyIdx] * massInv) * slowdown;
+		// dynamic bodies keep their velocity along locked axes
+		const uint32_t lockedAxes = lockedAxesRB_[bodyIdx];
+
+		xVelPredRB_[bodyIdx] = (lockedAxes & 1u) ? xVelRB_[bodyIdx] : (xVelRB_[bodyIdx] + timeStep * xForceRB_[bodyIdx] * massInv) * slowdown;
+		yVelPredRB_[bodyIdx] = (lockedAxes & 2u) ? yVelRB_[bodyIdx] : (yVelRB_[bodyIdx] + timeStep * yForceRB_[bodyIdx] * massInv) * slowdown;
+		zVelPredRB_[bodyIdx] = (lockedAxes & 4u) ? zVelRB_[bodyIdx] : (zVelRB_[bodyIdx] + timeStep * zForceRB_[bodyIdx] * massInv) * slowdown;
 
 		// kinematic bodies (zero inverse mass) keep their angular momentum and angular velocity
 		if (!(massInv > 0.0f))

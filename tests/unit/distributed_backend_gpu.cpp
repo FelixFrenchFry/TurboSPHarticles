@@ -502,6 +502,52 @@ namespace
 		}
 	}
 
+	// a dynamic body keeps its velocity along locked axes and responds to force on the others
+	TEST_F(DistributedBackendGpuTests, KeepsLockedAxisVelocityOfDynamicRigidBody)
+	{
+		const auto expectLocked = [this]<typename Backend>()
+		{
+			auto state = MakeScene();
+			state.rigidBodies.xVel[0] = 1.5f;
+			state.rigidBodies.lockedAxes[0] = 1u; // x
+			auto backend = std::make_unique<Backend>(*benchmarks_);
+			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
+			backend->PullFromUniversalSimState(state, params_);
+			backend->ExecuteNeighborSearch(params_);
+
+			Sim::RigidBodyForceTorque forceTorque;
+			forceTorque.Resize(2);
+			forceTorque.xForce = { 4.0f, -2.0f };
+			forceTorque.yForce = { 1.0f, 3.0f };
+			forceTorque.zTorque = { 0.5f, -1.0f };
+			constexpr float timeStep = 0.01f;
+			constexpr uint32_t N_steps = 3;
+			for (uint32_t step = 0; step < N_steps; step++)
+			{
+				ASSERT_TRUE(backend->ApplyRigidBodyForceTorque(forceTorque, timeStep));
+			}
+
+			Sync::RigidBodies bodies;
+			backend->CopyRigidBodyStateTo(bodies);
+			EXPECT_EQ(bodies.xVel[0], 1.5f);
+			EXPECT_GT(bodies.yVel[0], 0.0f);
+			EXPECT_GT(bodies.zOmega[0], 0.0f);
+			EXPECT_NEAR(bodies.xCM[0], 1.5f * timeStep * N_steps, 1e-6f);
+
+			// the unlocked body responds on every axis
+			EXPECT_LT(bodies.xVel[1], 0.0f);
+		};
+
+		{
+			SCOPED_TRACE("CPU");
+			expectLocked.template operator()<Sim::SimBackend_CPU>();
+		}
+		{
+			SCOPED_TRACE("GPU");
+			expectLocked.template operator()<Sim::SimBackend_GPU>();
+		}
+	}
+
 	// with every particle owned, the finalized partial reproduces the record, which matches the CPU backend
 	TEST_F(DistributedBackendGpuTests, FinalizesStatisticsPartialLikeRecordAndCpu)
 	{
