@@ -1,0 +1,252 @@
+{
+  "scenarios": {
+    "BoundaryRigidMeshes": {
+      "type": "BoundaryRigidMeshes",
+      "container": {
+        "origin": [ 0.0, 0.0, 0.0 ],
+        "uDir": [ 1.0, 0.0, 0.0 ],
+        "vDir": [ 0.0, 1.0, 0.0 ],
+        "wDir": [ 0.0, 0.0, 1.0 ],
+        "uLen": 32.8,
+        "vLen": 8.0,
+        "wLen": 16.0
+      },
+      "fluid": {
+        "origin": [ 0.0, 0.0, 0.0 ],
+        "uDir": [ 1.0, 0.0, 0.0 ],
+        "vDir": [ 0.0, 1.0, 0.0 ],
+        "wDir": [ 0.0, 0.0, 1.0 ],
+        "uLen": 20.0,
+        "vLen": 1.6,
+        "wLen": 16.0
+      },
+      "boundaryBodies": [
+        {
+          "model": "RockyCoastlineV9",
+          "modelTargetExtent": 16.0,
+          "boundaryMesh": {
+            "position": [ 0.0, 0.0, 0.0 ],
+            "yawDeg": -90.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          }
+        }
+      ],
+      "rigidBodies": [
+        {
+          "model": "CorvetteShip",
+          "modelTargetExtent": 2.0,
+          "rigidBody": {
+            "centerOfPosition": [ 17.0, 1.79616, 3.2 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "CruiserShip",
+          "modelTargetExtent": 3.2,
+          "rigidBody": {
+            "centerOfPosition": [ 17.0, 1.82764, 5.6 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "PassengerShip",
+          "modelTargetExtent": 2.8,
+          "rigidBody": {
+            "centerOfPosition": [ 17.0, 1.9638, 8.0 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 400.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "TugBoat",
+          "modelTargetExtent": 0.8,
+          "rigidBody": {
+            "centerOfPosition": [ 17.0, 1.73664, 10.4 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "ShortSubmarine",
+          "modelTargetExtent": 1.2,
+          "rigidBody": {
+            "centerOfPosition": [ 17.0, 1.81736, 12.8 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 1000.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "AsteroidBennu",
+          "modelTargetExtent": 1.2,
+          "rigidBody": {
+            "centerOfPosition": [ 12.8, 2.2, 0.8 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 1200.0,
+          "rigidInitVel": [ 4.0, 0.0, 6.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "Rosatomflot50LetPobedy",
+          "modelTargetExtent": 2.8,
+          "rigidBody": {
+            "centerOfPosition": [ 2.0, 1.90132, 12.0 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 2.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ],
+          "rigidLockedAxes": [
+            true,
+            false,
+            false
+          ]
+        },
+        {
+          "model": "AirbusA350900",
+          "modelTargetExtent": 2.4,
+          "rigidBody": {
+            "centerOfPosition": [ 1.6, 2.02072, 3.6 ],
+            "yawDeg": 180.0,
+            "pitchDeg": -5.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 900.0,
+          "rigidInitVel": [ 8.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "EverGiven",
+          "modelTargetExtent": 4.0,
+          "rigidBody": {
+            "centerOfPosition": [ 6.4, 2.03644, 7.0 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 45.0
+          },
+          "rigidDensity": 500.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "IceFloeV1",
+          "modelTargetExtent": 1.2,
+          "rigidBody": {
+            "centerOfPosition": [ 4.0, 1.68912, 10.4 ],
+            "yawDeg": -9.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 900.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "IceFloeV2",
+          "modelTargetExtent": 1.04,
+          "rigidBody": {
+            "centerOfPosition": [ 5.6, 1.68756, 13.8 ],
+            "yawDeg": -11.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 900.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "IceFloeV3",
+          "modelTargetExtent": 0.96,
+          "rigidBody": {
+            "centerOfPosition": [ 7.2, 1.66036, 10.4 ],
+            "yawDeg": -12.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 900.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "IceFloeV4",
+          "modelTargetExtent": 1.2,
+          "rigidBody": {
+            "centerOfPosition": [ 8.8, 1.70564, 13.8 ],
+            "yawDeg": -13.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 900.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "IceFloeV5",
+          "modelTargetExtent": 1.2,
+          "rigidBody": {
+            "centerOfPosition": [ 10.4, 1.69736, 10.2 ],
+            "yawDeg": -15.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 900.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "IceFloeV6",
+          "modelTargetExtent": 0.8,
+          "rigidBody": {
+            "centerOfPosition": [ 12.0, 1.77968, 13.8 ],
+            "yawDeg": 15.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 900.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "IceFloeV7",
+          "modelTargetExtent": 1.2,
+          "rigidBody": {
+            "centerOfPosition": [ 13.2, 1.65572, 10.4 ],
+            "yawDeg": -6.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 900.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        }
+      ]
+    }
+  }
+}

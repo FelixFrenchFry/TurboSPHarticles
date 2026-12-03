@@ -78,6 +78,45 @@
         "watertight": true
       }
     },
+    "EverGiven": {
+      "file": "evergreen_ever_given.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, -0.1, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 374898,
+        "triangleCount": 769464,
+        "sourceExtent": [96.000469116, 17.523108482, 14.39339161],
+        "enclosedVolume": 14325.419731406626,
+        "watertight": true
+      }
+    },
+    "EverGivenUnloaded": {
+      "file": "evergreen_ever_given_unloaded.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, -0.1, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 339726,
+        "triangleCount": 696772,
+        "sourceExtent": [96.000347733, 17.523108482, 14.39339161],
+        "enclosedVolume": 10137.880829004336,
+        "watertight": true
+      }
+    },
+    "Rosatomflot50LetPobedy": {
+      "file": "rosatomflot_50_let_pobedy.obj",
+      "massProperties": {
+        "centerOfMassOffset": [-0.025, -0.1, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 306820,
+        "triangleCount": 630368,
+        "sourceExtent": [160.5912323, 55.001285553, 29.605306626],
+        "enclosedVolume": 78948.27111278461,
+        "watertight": true
+      }
+    },
     "HouseBoat": {
       "file": "house_boat.obj",
       "massProperties": {
@@ -231,6 +270,227 @@
         "triangleCount": 160376,
         "sourceExtent": [0.783299923, 0.786149953, 0.283622959],
         "enclosedVolume": 0.07793449932273644,
+        "watertight": true
+      }
+    },
+    "SpaceXFalconHeavy": {
+      "file": "spacex_falcon_heavy_b5.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 281168,
+        "triangleCount": 566776,
+        "sourceExtent": [12.000771522, 70.01943007800001, 5.230200291],
+        "enclosedVolume": 1775.236365358536,
+        "watertight": true
+      }
+    },
+    "SpaceXStarship": {
+      "file": "spacex_starship_b2.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 132758,
+        "triangleCount": 272192,
+        "sourceExtent": [16.666096687, 123.10638603000001, 11.691612244],
+        "enclosedVolume": 7401.213201794156,
+        "watertight": true
+      }
+    },
+    "AirbusA350900": {
+      "file": "airbus_a350_900.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 347379,
+        "triangleCount": 694962,
+        "sourceExtent": [66.799995422, 16.188426018, 64.783596039],
+        "enclosedVolume": 1974.758565849694,
+        "watertight": true
+      }
+    },
+    "IceFloeV1": {
+      "file": "ice_floe_v1.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 2688,
+        "triangleCount": 5372,
+        "sourceExtent": [14.142548, 1.149724, 8.320973],
+        "enclosedVolume": 59.78542859241448,
+        "watertight": true
+      }
+    },
+    "IceFloeV2": {
+      "file": "ice_floe_v2.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 3762,
+        "triangleCount": 7520,
+        "sourceExtent": [21.328446, 2.645226, 14.463208999999999],
+        "enclosedVolume": 358.39959989720774,
+        "watertight": true
+      }
+    },
+    "IceFloeV3": {
+      "file": "ice_floe_v3.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 1932,
+        "triangleCount": 3860,
+        "sourceExtent": [13.088917, 0.563781, 4.287152000000001],
+        "enclosedVolume": 14.843529892381145,
+        "watertight": true
+      }
+    },
+    "IceFloeV4": {
+      "file": "ice_floe_v4.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 3566,
+        "triangleCount": 7128,
+        "sourceExtent": [27.485453, 3.304763, 19.520170999999998],
+        "enclosedVolume": 792.3852491442387,
+        "watertight": true
+      }
+    },
+    "IceFloeV5": {
+      "file": "ice_floe_v5.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 7346,
+        "triangleCount": 14688,
+        "sourceExtent": [3.201726, 0.42484299999999997, 2.7],
+        "enclosedVolume": 1.7982598853763707,
+        "watertight": true
+      }
+    },
+    "IceFloeV6": {
+      "file": "ice_floe_v6.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 7004,
+        "triangleCount": 14004,
+        "sourceExtent": [17.0, 5.984376, 10.0],
+        "enclosedVolume": 285.15422663727185,
+        "watertight": true
+      }
+    },
+    "IceFloeV7": {
+      "file": "ice_floe_v7.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, 0.0, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 7020,
+        "triangleCount": 14036,
+        "sourceExtent": [15.034609, 0.42235, 8.5],
+        "enclosedVolume": 20.518387844999367,
+        "watertight": true
+      }
+    },
+    "IcebergV1": {
+      "file": "iceberg_v1.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, -0.055, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 5304,
+        "triangleCount": 10604,
+        "sourceExtent": [62.959189, 28.642633, 40.305205],
+        "enclosedVolume": 46836.383446176675,
+        "watertight": true
+      }
+    },
+    "IcebergV2": {
+      "file": "iceberg_v2.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, -0.075, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 4342,
+        "triangleCount": 8680,
+        "sourceExtent": [56.353029, 36.26241, 36.824881000000005],
+        "enclosedVolume": 31044.810010316476,
+        "watertight": true
+      }
+    },
+    "IcebergV3": {
+      "file": "iceberg_v3.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, -0.105, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 4400,
+        "triangleCount": 8796,
+        "sourceExtent": [47.337086, 40.676821000000004, 31.750594],
+        "enclosedVolume": 24225.51550197341,
+        "watertight": true
+      }
+    },
+    "IcebergV4": {
+      "file": "iceberg_v4.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, -0.07, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 3722,
+        "triangleCount": 7444,
+        "sourceExtent": [66.468017, 38.418509, 28.926279],
+        "enclosedVolume": 35204.83051881058,
+        "watertight": true
+      }
+    },
+    "IcebergV5": {
+      "file": "iceberg_v5.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, -0.065, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 7258,
+        "triangleCount": 14512,
+        "sourceExtent": [53.254605999999995, 28.436324, 33.337974],
+        "enclosedVolume": 24656.482006523616,
+        "watertight": true
+      }
+    },
+    "IcebergV6": {
+      "file": "iceberg_v6.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, -0.1, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 6070,
+        "triangleCount": 12136,
+        "sourceExtent": [10.426081, 8.812096, 6.1],
+        "enclosedVolume": 222.39332967941573,
+        "watertight": true
+      }
+    },
+    "IcebergV7": {
+      "file": "iceberg_v7.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, -0.115, 0.0]
+      },
+      "metadata": {
+        "vertexCount": 9456,
+        "triangleCount": 18908,
+        "sourceExtent": [31.529843, 29.674247, 21.245155],
+        "enclosedVolume": 8841.583341135107,
         "watertight": true
       }
     }
