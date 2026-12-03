@@ -15,7 +15,7 @@ using namespace Dist;
 namespace
 {
 	constexpr uint64_t N_forceTorqueComponents = 6;
-	constexpr uint64_t N_rigidBodyStateComponents = 21;
+	constexpr uint64_t N_rigidBodyStateComponents = 22;
 
 	// appends one SoA field to a packed collective buffer
 	void PackFloatVector(
@@ -102,6 +102,7 @@ void RigidBodySyncBuffers::PackRigidBodyState(
 	PackFloatVector(rigidBodies.a20, stateValues, dstOffset);
 	PackFloatVector(rigidBodies.a21, stateValues, dstOffset);
 	PackFloatVector(rigidBodies.a22, stateValues, dstOffset);
+	PackFloatVector(rigidBodies.stopTimeLeft, stateValues, dstOffset);
 }
 
 void RigidBodySyncBuffers::UnpackRigidBodyState(
@@ -131,6 +132,7 @@ void RigidBodySyncBuffers::UnpackRigidBodyState(
 	UnpackFloatVector(stateValues, rigidBodies.a20, srcOffset);
 	UnpackFloatVector(stateValues, rigidBodies.a21, srcOffset);
 	UnpackFloatVector(stateValues, rigidBodies.a22, srcOffset);
+	UnpackFloatVector(stateValues, rigidBodies.stopTimeLeft, srcOffset);
 }
 
 void Dist::SumRigidBodyForceTorqueAcrossRanks(

@@ -21,7 +21,7 @@ namespace
 {
 	nlohmann::json MakeFileInfo()
 	{
-		return { { "file", "state.bin" }, { "bytes", 604u },
+		return { { "file", "state.bin" }, { "bytes", 612u },
 			{ "fluidCount", 2u }, { "boundaryCount", 1u },
 			{ "rigidCount", 3u }, { "bodyCount", 2u } };
 	}
@@ -181,7 +181,7 @@ namespace
 
 			EXPECT_EQ(manifest.at("format"), "TSPCheckpoint");
 			EXPECT_EQ(manifest.at("version"), 3);
-			EXPECT_EQ(manifest.at("stateFormat"), "TSPSIM-2");
+			EXPECT_EQ(manifest.at("stateFormat"), "TSPSIM-3");
 			EXPECT_EQ(manifest.at("mode"), mode == Export::CheckpointMode::Single ? "single" : "distributed");
 			EXPECT_EQ(manifest.at("step").get<uint64_t>(), 5'000'000'000ull);
 			EXPECT_DOUBLE_EQ(manifest.at("time").get<double>(), 1.25);
@@ -561,7 +561,7 @@ namespace
 	TEST_F(CheckpointFileTests, LoadsStateFromPublishedManifest)
 	{
 		SaveState();
-		ASSERT_EQ(std::filesystem::file_size(directory_ / "state.bin"), 604u);
+		ASSERT_EQ(std::filesystem::file_size(directory_ / "state.bin"), 612u);
 		Export::PublishCheckpointManifest(directory_, MakeManifest());
 		const auto manifest = Export::ParseCheckpointManifest(
 			Export::ReadCheckpointManifestText(directory_ / "manifest.json"));

@@ -328,6 +328,7 @@ void SimBackend_CPU::PullFromUniversalSimState(
 	a22RB_ = std::move(RB.a22);
 	massRB_ = std::move(RB.mass);
 	massInvRB_ = std::move(RB.massInv);
+	stopTimeLeftRB_ = std::move(RB.stopTimeLeft);
 	iBodyInv00RB_ = std::move(RB.iBodyInv00);
 	iBodyInv01RB_ = std::move(RB.iBodyInv01);
 	iBodyInv02RB_ = std::move(RB.iBodyInv02);
@@ -439,6 +440,7 @@ void SimBackend_CPU::PushToUniversalSimState(
 	transferField(RB.a22, a22RB_);
 	transferField(RB.mass, massRB_);
 	transferField(RB.massInv, massInvRB_);
+	transferField(RB.stopTimeLeft, stopTimeLeftRB_);
 	transferField(RB.iBodyInv00, iBodyInv00RB_);
 	transferField(RB.iBodyInv01, iBodyInv01RB_);
 	transferField(RB.iBodyInv02, iBodyInv02RB_);
@@ -1194,6 +1196,7 @@ void SimBackend_CPU::CopyRigidBodyStateTo(
 	rigidBodies.a00 = a00RB_; rigidBodies.a01 = a01RB_; rigidBodies.a02 = a02RB_;
 	rigidBodies.a10 = a10RB_; rigidBodies.a11 = a11RB_; rigidBodies.a12 = a12RB_;
 	rigidBodies.a20 = a20RB_; rigidBodies.a21 = a21RB_; rigidBodies.a22 = a22RB_;
+	rigidBodies.stopTimeLeft = stopTimeLeftRB_;
 }
 
 bool SimBackend_CPU::ApplyRigidBodyStateFrom(
@@ -1225,7 +1228,8 @@ bool SimBackend_CPU::ApplyRigidBodyStateFrom(
 		!bodySizeValid(rigidBodies.a12) ||
 		!bodySizeValid(rigidBodies.a20) ||
 		!bodySizeValid(rigidBodies.a21) ||
-		!bodySizeValid(rigidBodies.a22))
+		!bodySizeValid(rigidBodies.a22) ||
+		!bodySizeValid(rigidBodies.stopTimeLeft))
 	{
 		return false;
 	}
@@ -1237,6 +1241,7 @@ bool SimBackend_CPU::ApplyRigidBodyStateFrom(
 	a00RB_ = rigidBodies.a00; a01RB_ = rigidBodies.a01; a02RB_ = rigidBodies.a02;
 	a10RB_ = rigidBodies.a10; a11RB_ = rigidBodies.a11; a12RB_ = rigidBodies.a12;
 	a20RB_ = rigidBodies.a20; a21RB_ = rigidBodies.a21; a22RB_ = rigidBodies.a22;
+	stopTimeLeftRB_ = rigidBodies.stopTimeLeft;
 	UpdateRigidParticles();
 	return true;
 }
@@ -1785,6 +1790,7 @@ void SimBackend_CPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_Vector(a22RB_));
 		Add(usage, MemUsageOf_Vector(massRB_));
 		Add(usage, MemUsageOf_Vector(massInvRB_));
+		Add(usage, MemUsageOf_Vector(stopTimeLeftRB_));
 		Add(usage, MemUsageOf_Vector(iBodyInv00RB_));
 		Add(usage, MemUsageOf_Vector(iBodyInv01RB_));
 		Add(usage, MemUsageOf_Vector(iBodyInv02RB_));
@@ -2616,9 +2622,25 @@ void SimBackend_CPU::PredictRigidBodies(const float timeStep)
 	{
 		const float massInv = massInvRB_[bodyIdx];
 
-		xVelPredRB_[bodyIdx] = xVelRB_[bodyIdx] + timeStep * xForceRB_[bodyIdx] * massInv;
-		yVelPredRB_[bodyIdx] = yVelRB_[bodyIdx] + timeStep * yForceRB_[bodyIdx] * massInv;
-		zVelPredRB_[bodyIdx] = zVelRB_[bodyIdx] + timeStep * zForceRB_[bodyIdx] * massInv;
+		// kinematic bodies with a stop time slow down linearly until they stop
+		const float stopTimeLeft = stopTimeLeftRB_[bodyIdx];
+		const float slowdown = stopTimeLeft > 0.0f ? std::max(0.0f, stopTimeLeft - timeStep) / stopTimeLeft : 1.0f;
+
+		xVelPredRB_[bodyIdx] = (xVelRB_[bodyIdx] + timeStep * xForceRB_[bodyIdx] * massInv) * slowdown;
+		yVelPredRB_[bodyIdx] = (yVelRB_[bodyIdx] + timeStep * yForceRB_[bodyIdx] * massInv) * slowdown;
+		zVelPredRB_[bodyIdx] = (zVelRB_[bodyIdx] + timeStep * zForceRB_[bodyIdx] * massInv) * slowdown;
+
+		// kinematic bodies (zero inverse mass) keep their angular momentum and angular velocity
+		if (!(massInv > 0.0f))
+		{
+			xAngMomPredRB_[bodyIdx] = xAngMomRB_[bodyIdx];
+			yAngMomPredRB_[bodyIdx] = yAngMomRB_[bodyIdx];
+			zAngMomPredRB_[bodyIdx] = zAngMomRB_[bodyIdx];
+			xOmegaPredRB_[bodyIdx] = xOmegaRB_[bodyIdx] * slowdown;
+			yOmegaPredRB_[bodyIdx] = yOmegaRB_[bodyIdx] * slowdown;
+			zOmegaPredRB_[bodyIdx] = zOmegaRB_[bodyIdx] * slowdown;
+			continue;
+		}
 
 		xAngMomPredRB_[bodyIdx] = xAngMomRB_[bodyIdx] + timeStep * xTorqueRB_[bodyIdx];
 		yAngMomPredRB_[bodyIdx] = yAngMomRB_[bodyIdx] + timeStep * yTorqueRB_[bodyIdx];
@@ -2671,6 +2693,7 @@ void SimBackend_CPU::IntegrateRigidBodies(const float timeStep)
 		xAngMomRB_[bodyIdx] = xAngMomPredRB_[bodyIdx];
 		yAngMomRB_[bodyIdx] = yAngMomPredRB_[bodyIdx];
 		zAngMomRB_[bodyIdx] = zAngMomPredRB_[bodyIdx];
+		stopTimeLeftRB_[bodyIdx] = std::max(0.0f, stopTimeLeftRB_[bodyIdx] - timeStep);
 
 		xCMRB_[bodyIdx] += timeStep * xVelRB_[bodyIdx];
 		yCMRB_[bodyIdx] += timeStep * yVelRB_[bodyIdx];

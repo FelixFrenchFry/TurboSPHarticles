@@ -276,6 +276,7 @@ void SimBackend_GPU::PullFromUniversalSimState(
 		GPU::Copy_HostToDevice(d_a22RB_.Data(), RB.a22.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_massRB_.Data(), RB.mass.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_massInvRB_.Data(), RB.massInv.data(), N_RB_, stream_);
+		GPU::Copy_HostToDevice(d_stopTimeLeftRB_.Data(), RB.stopTimeLeft.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_iBodyInv00RB_.Data(), RB.iBodyInv00.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_iBodyInv01RB_.Data(), RB.iBodyInv01.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_iBodyInv02RB_.Data(), RB.iBodyInv02.data(), N_RB_, stream_);
@@ -353,6 +354,7 @@ void SimBackend_GPU::PushToUniversalSimState(
 		GPU::Copy_DeviceToHost(RB.a22.data(), d_a22RB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.mass.data(), d_massRB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.massInv.data(), d_massInvRB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(RB.stopTimeLeft.data(), d_stopTimeLeftRB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.iBodyInv00.data(), d_iBodyInv00RB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.iBodyInv01.data(), d_iBodyInv01RB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.iBodyInv02.data(), d_iBodyInv02RB_.Data(), N_RB_, stream_);
@@ -1280,6 +1282,7 @@ void SimBackend_GPU::CopyRigidBodyStateTo(
 	rigidBodies.a00.resize(N_RB_); rigidBodies.a01.resize(N_RB_); rigidBodies.a02.resize(N_RB_);
 	rigidBodies.a10.resize(N_RB_); rigidBodies.a11.resize(N_RB_); rigidBodies.a12.resize(N_RB_);
 	rigidBodies.a20.resize(N_RB_); rigidBodies.a21.resize(N_RB_); rigidBodies.a22.resize(N_RB_);
+	rigidBodies.stopTimeLeft.resize(N_RB_);
 	if (N_RB_ == 0) { return; }
 
 	GPU::Copy_DeviceToHost(rigidBodies.xCM.data(), d_xCMRB_.Data(), N_RB_, stream_);
@@ -1303,6 +1306,7 @@ void SimBackend_GPU::CopyRigidBodyStateTo(
 	GPU::Copy_DeviceToHost(rigidBodies.a20.data(), d_a20RB_.Data(), N_RB_, stream_);
 	GPU::Copy_DeviceToHost(rigidBodies.a21.data(), d_a21RB_.Data(), N_RB_, stream_);
 	GPU::Copy_DeviceToHost(rigidBodies.a22.data(), d_a22RB_.Data(), N_RB_, stream_);
+	GPU::Copy_DeviceToHost(rigidBodies.stopTimeLeft.data(), d_stopTimeLeftRB_.Data(), N_RB_, stream_);
 	GPU::StreamSync(stream_);
 }
 
@@ -1335,7 +1339,8 @@ bool SimBackend_GPU::ApplyRigidBodyStateFrom(
 		!bodySizeValid(rigidBodies.a12) ||
 		!bodySizeValid(rigidBodies.a20) ||
 		!bodySizeValid(rigidBodies.a21) ||
-		!bodySizeValid(rigidBodies.a22))
+		!bodySizeValid(rigidBodies.a22) ||
+		!bodySizeValid(rigidBodies.stopTimeLeft))
 	{
 		return false;
 	}
@@ -1362,6 +1367,7 @@ bool SimBackend_GPU::ApplyRigidBodyStateFrom(
 	GPU::Copy_HostToDevice(d_a20RB_.Data(), rigidBodies.a20.data(), N_RB_, stream_);
 	GPU::Copy_HostToDevice(d_a21RB_.Data(), rigidBodies.a21.data(), N_RB_, stream_);
 	GPU::Copy_HostToDevice(d_a22RB_.Data(), rigidBodies.a22.data(), N_RB_, stream_);
+	GPU::Copy_HostToDevice(d_stopTimeLeftRB_.Data(), rigidBodies.stopTimeLeft.data(), N_RB_, stream_);
 	UpdateRigidParticles();
 	GPU::StreamSync(stream_);
 	return true;
@@ -2174,6 +2180,7 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_a22RB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_massRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_massInvRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_stopTimeLeftRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_iBodyInv00RB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_iBodyInv01RB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_iBodyInv02RB_));
@@ -2370,7 +2377,7 @@ void SimBackend_GPU::IntegrateRigidBodies(const float timeStep)
 		d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
 		d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
 		d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
-		d_massInvRB_.Data(),
+		d_massInvRB_.Data(), d_stopTimeLeftRB_.Data(),
 		d_iBodyInv00RB_.Data(), d_iBodyInv01RB_.Data(), d_iBodyInv02RB_.Data(),
 		d_iBodyInv10RB_.Data(), d_iBodyInv11RB_.Data(), d_iBodyInv12RB_.Data(),
 		d_iBodyInv20RB_.Data(), d_iBodyInv21RB_.Data(), d_iBodyInv22RB_.Data());

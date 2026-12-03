@@ -48,6 +48,8 @@ namespace Scene
 		float rigidDensity;
 		glm::vec3 rigidInitVel;
 		glm::vec3 rigidInitOmega;
+		bool rigidKinematic = false; // scripted motion, keeps the initial velocity and spin
+		float rigidKinematicStopTime = 0.0f; // kinematic slowdown to a stop over this time, 0 never stops
 	};
 
 	// sets the initial linear and angular motion of a built rigid body
@@ -164,6 +166,10 @@ namespace Scene
 		}
 
 		ApplyInitialRigidBodyState(dst.rigidBodies, bodyIdx, cfg);
+
+		// zero inverse mass marks a kinematic body
+		if (cfg.rigidKinematic) { dst.rigidBodies.massInv[bodyIdx] = 0.0f; }
+		dst.rigidBodies.stopTimeLeft[bodyIdx] = cfg.rigidKinematicStopTime;
 	}
 
 	// reads one rigid mesh entry (model, target extent, pose, material, and motion)
@@ -183,6 +189,26 @@ namespace Scene
 		cfg.rigidDensity = ReadScenarioFloat(j, "rigidDensity", scenarioName);
 		cfg.rigidInitVel = ReadScenarioVector<3>(j, "rigidInitVel", scenarioName);
 		cfg.rigidInitOmega = ReadScenarioVector<3>(j, "rigidInitOmega", scenarioName);
+
+		// optional, absent means a dynamic body
+		if (const auto it = j.find("rigidKinematic"); it != j.end())
+		{
+			if (!it->is_boolean())
+			{
+				throw std::runtime_error(scenarioName + ".rigidKinematic must be true or false.");
+			}
+			cfg.rigidKinematic = it->get<bool>();
+		}
+
+		// optional, absent means a kinematic body never stops
+		if (const auto it = j.find("rigidKinematicStopTime"); it != j.end())
+		{
+			if (!it->is_number() || !std::isfinite(it->get<float>()) || it->get<float>() < 0.0f || !cfg.rigidKinematic)
+			{
+				throw std::runtime_error(scenarioName + ".rigidKinematicStopTime must be a finite non-negative number on a kinematic body.");
+			}
+			cfg.rigidKinematicStopTime = it->get<float>();
+		}
 
 		return cfg;
 	}

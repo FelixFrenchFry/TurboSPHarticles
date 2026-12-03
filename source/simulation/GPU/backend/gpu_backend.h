@@ -391,6 +391,9 @@ namespace Sim
 		DeviceBuffer<float> d_massRB_;
 		DeviceBuffer<float> d_massInvRB_;
 
+		// time until a kinematic body stops, 0 keeps its motion
+		DeviceBuffer<float> d_stopTimeLeftRB_;
+
 		// inverse inertia in body frame, stored row-major
 		DeviceBuffer<float> d_iBodyInv00RB_, d_iBodyInv01RB_, d_iBodyInv02RB_;
 		DeviceBuffer<float> d_iBodyInv10RB_, d_iBodyInv11RB_, d_iBodyInv12RB_;
@@ -724,7 +727,7 @@ namespace Sim
 				d_a00RB_.Size() != N_newRB || d_a01RB_.Size() != N_newRB || d_a02RB_.Size() != N_newRB ||
 				d_a10RB_.Size() != N_newRB || d_a11RB_.Size() != N_newRB || d_a12RB_.Size() != N_newRB ||
 				d_a20RB_.Size() != N_newRB || d_a21RB_.Size() != N_newRB || d_a22RB_.Size() != N_newRB ||
-				d_massRB_.Size() != N_newRB || d_massInvRB_.Size() != N_newRB ||
+				d_massRB_.Size() != N_newRB || d_massInvRB_.Size() != N_newRB || d_stopTimeLeftRB_.Size() != N_newRB ||
 				d_iBodyInv00RB_.Size() != N_newRB || d_iBodyInv01RB_.Size() != N_newRB || d_iBodyInv02RB_.Size() != N_newRB ||
 				d_iBodyInv10RB_.Size() != N_newRB || d_iBodyInv11RB_.Size() != N_newRB || d_iBodyInv12RB_.Size() != N_newRB ||
 				d_iBodyInv20RB_.Size() != N_newRB || d_iBodyInv21RB_.Size() != N_newRB || d_iBodyInv22RB_.Size() != N_newRB;
@@ -769,7 +772,7 @@ namespace Sim
 			d_a00RB_.Resize(N_RB_); d_a01RB_.Resize(N_RB_); d_a02RB_.Resize(N_RB_);
 			d_a10RB_.Resize(N_RB_); d_a11RB_.Resize(N_RB_); d_a12RB_.Resize(N_RB_);
 			d_a20RB_.Resize(N_RB_); d_a21RB_.Resize(N_RB_); d_a22RB_.Resize(N_RB_);
-			d_massRB_.Resize(N_RB_); d_massInvRB_.Resize(N_RB_);
+			d_massRB_.Resize(N_RB_); d_massInvRB_.Resize(N_RB_); d_stopTimeLeftRB_.Resize(N_RB_);
 			d_iBodyInv00RB_.Resize(N_RB_); d_iBodyInv01RB_.Resize(N_RB_); d_iBodyInv02RB_.Resize(N_RB_);
 			d_iBodyInv10RB_.Resize(N_RB_); d_iBodyInv11RB_.Resize(N_RB_); d_iBodyInv12RB_.Resize(N_RB_);
 			d_iBodyInv20RB_.Resize(N_RB_); d_iBodyInv21RB_.Resize(N_RB_); d_iBodyInv22RB_.Resize(N_RB_);

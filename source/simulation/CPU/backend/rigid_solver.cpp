@@ -216,6 +216,7 @@ void CPU::RigidContactGeometry(
 	const float* RESTRICT yPosRelR,
 	const float* RESTRICT zPosRelR,
 	const uint32_t* RESTRICT bodyIdR,
+	const float* RESTRICT massInvRB,
 	const float* RESTRICT a00RB,
 	const float* RESTRICT a01RB,
 	const float* RESTRICT a02RB,
@@ -255,6 +256,15 @@ void CPU::RigidContactGeometry(
 		{
 			for (uint32_t i = r.begin(); i != r.end(); i++)
 			{
+				// kinematic bodies (zero inverse mass) do not turn from contact loads
+				if (!(massInvRB[i] > 0.0f))
+				{
+					iWorldInv00RB[i] = 0.0f; iWorldInv01RB[i] = 0.0f; iWorldInv02RB[i] = 0.0f;
+					iWorldInv10RB[i] = 0.0f; iWorldInv11RB[i] = 0.0f; iWorldInv12RB[i] = 0.0f;
+					iWorldInv20RB[i] = 0.0f; iWorldInv21RB[i] = 0.0f; iWorldInv22RB[i] = 0.0f;
+					continue;
+				}
+
 				const float t00 = a00RB[i] * iBodyInv00RB[i] + a01RB[i] * iBodyInv10RB[i] + a02RB[i] * iBodyInv20RB[i];
 				const float t01 = a00RB[i] * iBodyInv01RB[i] + a01RB[i] * iBodyInv11RB[i] + a02RB[i] * iBodyInv21RB[i];
 				const float t02 = a00RB[i] * iBodyInv02RB[i] + a01RB[i] * iBodyInv12RB[i] + a02RB[i] * iBodyInv22RB[i];
@@ -398,7 +408,7 @@ void CPU::RigidContactDensityAndDiagonal(
 					density[i] = rho;
 					pressure[i] = 0.0f;
 					source[i] = rho - 1.0f;
-					omega[i] = hasContact ? 0.5f : 0.0f;
+					omega[i] = hasContact && diagonal[i] > 0.0f ? 0.5f : 0.0f;
 				}
 			}, tbb::auto_partitioner{});
 	};
@@ -584,6 +594,8 @@ double CPU::RigidContactDensityError(
 	const float* RESTRICT sourceTermContactB,
 	const float* RESTRICT pressureContactR,
 	const float* RESTRICT pressureContactB,
+	const float* RESTRICT diagElemContactR,
+	const float* RESTRICT diagElemContactB,
 	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
 	const RigidBoundaryContactNeighbors& contactNeighbors,
 	const float particleSizeInvF,
@@ -602,6 +614,7 @@ double CPU::RigidContactDensityError(
 		const float* zPos = boundary ? zPosB : zPosR;
 		const float* source = boundary ? sourceTermContactB : sourceTermContactR;
 		const float* pressure = boundary ? pressureContactB : pressureContactR;
+		const float* diagonal = boundary ? diagElemContactB : diagElemContactR;
 		float* error = boundary ? densityErrorContactB : densityErrorContactR;
 		return tbb::parallel_reduce(tbb::blocked_range<uint32_t>(0, N), 0.0,
 			[&](const tbb::blocked_range<uint32_t>& r, double sum) -> double
@@ -632,6 +645,8 @@ double CPU::RigidContactDensityError(
 						});
 					if (!std::isfinite(residual)) { throw std::runtime_error("Non-finite CPU rigid contact density error."); }
 					error[i] = residual;
+					// skip contacts no pressure can resolve (only immovable bodies and boundaries involved)
+					if (!(diagonal[i] > 0.0f)) { continue; }
 					// also release excess pressure when a contact separates
 					sum += pressure[i] > 0.0f ? std::abs(residual) : std::max(residual, 0.0f);
 				}
@@ -719,6 +734,7 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 	CPU::RigidContactGeometry(
 		xPosRelR_.data(), yPosRelR_.data(), zPosRelR_.data(),
 		bodyIdR_.data(),
+		massInvRB_.data(),
 		a00RB_.data(), a01RB_.data(), a02RB_.data(),
 		a10RB_.data(), a11RB_.data(), a12RB_.data(),
 		a20RB_.data(), a21RB_.data(), a22RB_.data(),
@@ -771,6 +787,7 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 		xVelPredR_.data(), yVelPredR_.data(), zVelPredR_.data(),
 		sourceTermContactR_.data(), sourceTermContactB_.data(),
 		pressureContactR_.data(), pressureContactB_.data(),
+		diagElemContactR_.data(), diagElemContactB_.data(),
 		*neighborList_,
 		rigidBoundaryContactNeighbors_,
 		constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
@@ -819,6 +836,7 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 			xVelContactR_.data(), yVelContactR_.data(), zVelContactR_.data(),
 			sourceTermContactR_.data(), sourceTermContactB_.data(),
 			pressureContactR_.data(), pressureContactB_.data(),
+			diagElemContactR_.data(), diagElemContactB_.data(),
 			*neighborList_,
 			rigidBoundaryContactNeighbors_,
 			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,

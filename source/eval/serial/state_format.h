@@ -119,6 +119,7 @@ namespace Export
 		visit(states.a22...);
 		visit(states.mass...);
 		visit(states.massInv...);
+		visit(states.stopTimeLeft...);
 		visit(states.iBodyInv00...);
 		visit(states.iBodyInv01...);
 		visit(states.iBodyInv02...);

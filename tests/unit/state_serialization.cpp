@@ -47,7 +47,7 @@ namespace
 		&Sync::RigidBodies::a00, &Sync::RigidBodies::a01, &Sync::RigidBodies::a02,
 		&Sync::RigidBodies::a10, &Sync::RigidBodies::a11, &Sync::RigidBodies::a12,
 		&Sync::RigidBodies::a20, &Sync::RigidBodies::a21, &Sync::RigidBodies::a22,
-		&Sync::RigidBodies::mass, &Sync::RigidBodies::massInv,
+		&Sync::RigidBodies::mass, &Sync::RigidBodies::massInv, &Sync::RigidBodies::stopTimeLeft,
 		&Sync::RigidBodies::iBodyInv00, &Sync::RigidBodies::iBodyInv01, &Sync::RigidBodies::iBodyInv02,
 		&Sync::RigidBodies::iBodyInv10, &Sync::RigidBodies::iBodyInv11, &Sync::RigidBodies::iBodyInv12,
 		&Sync::RigidBodies::iBodyInv20, &Sync::RigidBodies::iBodyInv21, &Sync::RigidBodies::iBodyInv22 };
@@ -156,7 +156,7 @@ namespace
 	{
 		// fixed mixed-state header, independent of the native header struct and production offset helpers
 		std::vector<uint8_t> bytes{
-			'T', 'S', 'P', 'S', 'I', 'M', '2', 0,
+			'T', 'S', 'P', 'S', 'I', 'M', '3', 0,
 			4, 3, 2, 1, 64, 0, 0, 0,
 			8, 7, 6, 5, 4, 3, 2, 1,
 			0, 0, 0, 0, 0, 0, 0x29, 0x40,
@@ -252,10 +252,10 @@ namespace
 	{
 		const auto state = MakeState();
 		const auto expected = ExpectedMixedStateBytes(state);
-		ASSERT_EQ(expected.size(), 604u);
+		ASSERT_EQ(expected.size(), 612u);
 		serializer_->SaveUniversalSimState(state, "state.bin");
 
-		EXPECT_EQ(std::filesystem::file_size(directory_ / "state.bin"), 604u);
+		EXPECT_EQ(std::filesystem::file_size(directory_ / "state.bin"), 612u);
 		EXPECT_EQ(ReadBytes(), expected);
 	}
 
@@ -288,7 +288,7 @@ namespace
 
 			ExpectStateEqual(actual, expected);
 			EXPECT_EQ(std::filesystem::file_size(directory_ / "state.bin"),
-				64ull + 72ull * counts[0] + 28ull * counts[1] + 32ull * counts[2] + 136ull * counts[3]);
+				64ull + 72ull * counts[0] + 28ull * counts[1] + 32ull * counts[2] + 140ull * counts[3]);
 		}
 	}
 
@@ -504,7 +504,7 @@ namespace
 		EXPECT_EQ(actual.boundary, 208u);
 		EXPECT_EQ(actual.rigid, 236u);
 		EXPECT_EQ(actual.rigidBodies, 332u);
-		EXPECT_EQ(actual.totalBytes, 604u);
+		EXPECT_EQ(actual.totalBytes, 612u);
 	}
 
 	// absent populations leave every offset at the end of the header

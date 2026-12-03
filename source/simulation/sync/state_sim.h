@@ -516,6 +516,9 @@ namespace Sync
 		std::vector<float> mass;
 		std::vector<float> massInv;
 
+		// time until a kinematic body stops, 0 keeps its motion
+		std::vector<float> stopTimeLeft;
+
 		// inverse inertia in body frame, stored row-major
 		std::vector<float> iBodyInv00, iBodyInv01, iBodyInv02;
 		std::vector<float> iBodyInv10, iBodyInv11, iBodyInv12;
@@ -536,6 +539,7 @@ namespace Sync
 			a20.reserve(N); a21.reserve(N); a22.reserve(N);
 
 			mass.reserve(N); massInv.reserve(N);
+			stopTimeLeft.reserve(N);
 
 			iBodyInv00.reserve(N); iBodyInv01.reserve(N); iBodyInv02.reserve(N);
 			iBodyInv10.reserve(N); iBodyInv11.reserve(N); iBodyInv12.reserve(N);
@@ -560,6 +564,7 @@ namespace Sync
 
 			mass.resize(N_);
 			massInv.resize(N_);
+			stopTimeLeft.resize(N_);
 
 			iBodyInv00.resize(N_); iBodyInv01.resize(N_); iBodyInv02.resize(N_);
 			iBodyInv10.resize(N_); iBodyInv11.resize(N_); iBodyInv12.resize(N_);
@@ -581,6 +586,7 @@ namespace Sync
 			a20.shrink_to_fit(); a21.shrink_to_fit(); a22.shrink_to_fit();
 
 			mass.shrink_to_fit(); massInv.shrink_to_fit();
+			stopTimeLeft.shrink_to_fit();
 
 			iBodyInv00.shrink_to_fit(); iBodyInv01.shrink_to_fit(); iBodyInv02.shrink_to_fit();
 			iBodyInv10.shrink_to_fit(); iBodyInv11.shrink_to_fit(); iBodyInv12.shrink_to_fit();

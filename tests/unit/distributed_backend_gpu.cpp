@@ -398,6 +398,110 @@ namespace
 		EXPECT_FALSE(backendGPU->ApplyRigidBodyForceTorque(forceTorque, timeStep));
 	}
 
+	// a kinematic body (zero inverse mass) keeps its velocity and spin under force and torque
+	TEST_F(DistributedBackendGpuTests, KeepsKinematicRigidBodyMotion)
+	{
+		const auto expectKinematic = [this]<typename Backend>()
+		{
+			auto state = MakeScene();
+			state.rigidBodies.massInv[0] = 0.0f;
+			state.rigidBodies.xVel[0] = 1.5f;
+			state.rigidBodies.zOmega[0] = 2.0f;
+			state.rigidBodies.zAngMom[0] = 0.5f; // spin 2 for iBodyInv22 = 4
+			state.rigidBodies.xAngMom[0] = 0.3f; // off the spin axis, must not tilt the spin
+			auto backend = std::make_unique<Backend>(*benchmarks_);
+			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
+			backend->PullFromUniversalSimState(state, params_);
+			backend->ExecuteNeighborSearch(params_);
+
+			Sim::RigidBodyForceTorque forceTorque;
+			forceTorque.Resize(2);
+			forceTorque.xForce = { 4.0f, -2.0f };
+			forceTorque.yForce = { 1.0f, 3.0f };
+			forceTorque.xTorque = { -0.25f, 0.75f };
+			forceTorque.zTorque = { 0.5f, -1.0f };
+			constexpr float timeStep = 0.01f;
+			constexpr uint32_t N_steps = 3;
+			for (uint32_t step = 0; step < N_steps; step++)
+			{
+				ASSERT_TRUE(backend->ApplyRigidBodyForceTorque(forceTorque, timeStep));
+			}
+
+			Sync::RigidBodies bodies;
+			backend->CopyRigidBodyStateTo(bodies);
+			EXPECT_EQ(bodies.xVel[0], 1.5f);
+			EXPECT_EQ(bodies.yVel[0], 0.0f);
+			EXPECT_EQ(bodies.xAngMom[0], 0.3f);
+			EXPECT_EQ(bodies.zAngMom[0], 0.5f);
+			EXPECT_EQ(bodies.xOmega[0], 0.0f);
+			EXPECT_EQ(bodies.yOmega[0], 0.0f);
+			EXPECT_EQ(bodies.zOmega[0], 2.0f);
+			EXPECT_NEAR(bodies.xCM[0], 1.5f * timeStep * N_steps, 1e-6f);
+			EXPECT_GT(bodies.a10[0], 0.0f); // turned about z
+
+			// the dynamic body still responds
+			EXPECT_NE(bodies.xVel[1], 0.0f);
+		};
+
+		{
+			SCOPED_TRACE("CPU");
+			expectKinematic.template operator()<Sim::SimBackend_CPU>();
+		}
+		{
+			SCOPED_TRACE("GPU");
+			expectKinematic.template operator()<Sim::SimBackend_GPU>();
+		}
+	}
+
+	// a kinematic body with a stop time slows down linearly and stays at rest after it
+	TEST_F(DistributedBackendGpuTests, StopsKinematicRigidBodyAtStopTime)
+	{
+		const auto expectStop = [this]<typename Backend>()
+		{
+			constexpr float timeStep = 0.01f;
+			auto state = MakeScene();
+			state.rigidBodies.massInv[0] = 0.0f;
+			state.rigidBodies.xVel[0] = 1.0f;
+			state.rigidBodies.zOmega[0] = 2.0f;
+			state.rigidBodies.stopTimeLeft[0] = 4.0f * timeStep;
+			auto backend = std::make_unique<Backend>(*benchmarks_);
+			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
+			backend->PullFromUniversalSimState(state, params_);
+			backend->ExecuteNeighborSearch(params_);
+
+			Sim::RigidBodyForceTorque forceTorque;
+			forceTorque.Resize(2);
+			Sync::RigidBodies bodies;
+			for (uint32_t step = 0; step < 2; step++)
+			{
+				ASSERT_TRUE(backend->ApplyRigidBodyForceTorque(forceTorque, timeStep));
+			}
+			backend->CopyRigidBodyStateTo(bodies);
+			EXPECT_NEAR(bodies.xVel[0], 0.5f, 1e-5f);
+			EXPECT_NEAR(bodies.zOmega[0], 1.0f, 1e-5f);
+			EXPECT_NEAR(bodies.stopTimeLeft[0], 2.0f * timeStep, 1e-6f);
+
+			for (uint32_t step = 0; step < 4; step++)
+			{
+				ASSERT_TRUE(backend->ApplyRigidBodyForceTorque(forceTorque, timeStep));
+			}
+			backend->CopyRigidBodyStateTo(bodies);
+			EXPECT_EQ(bodies.xVel[0], 0.0f);
+			EXPECT_EQ(bodies.zOmega[0], 0.0f);
+			EXPECT_EQ(bodies.stopTimeLeft[0], 0.0f);
+			EXPECT_NEAR(bodies.xCM[0], timeStep * (0.75f + 0.5f + 0.25f), 1e-6f);
+		};
+
+		{
+			SCOPED_TRACE("CPU");
+			expectStop.template operator()<Sim::SimBackend_CPU>();
+		}
+		{
+			SCOPED_TRACE("GPU");
+			expectStop.template operator()<Sim::SimBackend_GPU>();
+		}
+	}
+
 	// with every particle owned, the finalized partial reproduces the record, which matches the CPU backend
 	TEST_F(DistributedBackendGpuTests, FinalizesStatisticsPartialLikeRecordAndCpu)
 	{
