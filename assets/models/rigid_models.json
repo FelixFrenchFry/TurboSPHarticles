@@ -84,10 +84,10 @@
         "centerOfMassOffset": [0.0, 0.0, 0.0]
       },
       "metadata": {
-        "vertexCount": 29179,
-        "triangleCount": 58770,
+        "vertexCount": 29161,
+        "triangleCount": 58734,
         "sourceExtent": [96.35507965100001, 48.038166046, 50.286376953],
-        "enclosedVolume": 70084.08475876402,
+        "enclosedVolume": 70084.08477683336,
         "watertight": true
       }
     },
@@ -162,10 +162,10 @@
         "centerOfMassOffset": [0.0, 0.0, 0.0]
       },
       "metadata": {
-        "vertexCount": 639178,
-        "triangleCount": 1281348,
+        "vertexCount": 621358,
+        "triangleCount": 1245708,
         "sourceExtent": [4.874545813, 1.966260052, 2.1872999670000004],
-        "enclosedVolume": 8.713430919154415,
+        "enclosedVolume": 8.71342953343377,
         "watertight": true
       }
     },
@@ -175,10 +175,10 @@
         "centerOfMassOffset": [0.0, 0.0, 0.0]
       },
       "metadata": {
-        "vertexCount": 313433,
-        "triangleCount": 629562,
+        "vertexCount": 303516,
+        "triangleCount": 609728,
         "sourceExtent": [4.874545813, 1.7237599639999999, 2.1872999670000004],
-        "enclosedVolume": 8.401284311754342,
+        "enclosedVolume": 8.401282889500374,
         "watertight": true
       }
     },
@@ -188,10 +188,10 @@
         "centerOfMassOffset": [0.001624979, -8.18e-07, 0.0]
       },
       "metadata": {
-        "vertexCount": 83572,
-        "triangleCount": 167212,
+        "vertexCount": 83088,
+        "triangleCount": 166244,
         "sourceExtent": [0.783299923, 0.783300019, 0.283619941],
-        "enclosedVolume": 0.07813895259097958,
+        "enclosedVolume": 0.07813895229834862,
         "watertight": true
       }
     },
@@ -201,10 +201,10 @@
         "centerOfMassOffset": [0.001631204, 5.194e-06, 0.0]
       },
       "metadata": {
-        "vertexCount": 79764,
-        "triangleCount": 159596,
+        "vertexCount": 79374,
+        "triangleCount": 158816,
         "sourceExtent": [0.783299923, 0.783300017, 0.28362298500000005],
-        "enclosedVolume": 0.07813513665419702,
+        "enclosedVolume": 0.07813513638937708,
         "watertight": true
       }
     },
@@ -214,10 +214,10 @@
         "centerOfMassOffset": [-0.001763948, -0.001075637, 0.0]
       },
       "metadata": {
-        "vertexCount": 84572,
-        "triangleCount": 169212,
+        "vertexCount": 84138,
+        "triangleCount": 168344,
         "sourceExtent": [0.783299923, 0.786150074, 0.283623057],
-        "enclosedVolume": 0.07793801910024413,
+        "enclosedVolume": 0.07793801895952225,
         "watertight": true
       }
     },
@@ -227,10 +227,10 @@
         "centerOfMassOffset": [-0.001757526, -0.001069145, 0.0]
       },
       "metadata": {
-        "vertexCount": 80570,
-        "triangleCount": 161208,
+        "vertexCount": 80154,
+        "triangleCount": 160376,
         "sourceExtent": [0.783299923, 0.786149953, 0.283622959],
-        "enclosedVolume": 0.07793449954110236,
+        "enclosedVolume": 0.07793449932273644,
         "watertight": true
       }
     }
