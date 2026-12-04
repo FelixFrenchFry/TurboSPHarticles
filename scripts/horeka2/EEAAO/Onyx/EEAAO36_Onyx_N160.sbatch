@@ -15,7 +15,7 @@
 
 # EEAAO showcase: profile EEAAO36 (steps, time step, exports and load balance interval set by the profile)
 profile="horeka2/EEAAO36"
-exportDir="EEAAO36_Onyx"
+exportDir="EEAAO36_Onyx_N160"
 
 # rank layout: 16 cores per rank (two 8-core CCDs)
 ranksPerNode=12
