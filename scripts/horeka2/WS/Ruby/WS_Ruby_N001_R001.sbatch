@@ -17,7 +17,7 @@
 # weak scaling: one baseline block per rank, placed side by side along w
 profile="horeka2/WS"
 blockEdges=(200 400 600)
-reps=1
+reps=2
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
 haloModes=(0 1)
