@@ -133,7 +133,7 @@
           "model": "AirbusA350900",
           "modelTargetExtent": 2.4,
           "rigidBody": {
-            "centerOfPosition": [ 1.6, 2.02072, 3.6 ],
+            "centerOfPosition": [ 1.6, 1.82072, 3.6 ],
             "yawDeg": 180.0,
             "pitchDeg": -5.0,
             "rollDeg": 0.0

@@ -64,7 +64,7 @@
   "exportEnabled": true,
   "saveFinalState": false,
   "exportDir": "WP25",
-  "exportInterval": 250,
+  "exportInterval": 125,
   "checkpointTime": 0,
   "surfaceNbrCountRatio": 0.8,
   "progressReportMode": "Auto"

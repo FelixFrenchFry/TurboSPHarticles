@@ -1,0 +1,40 @@
+{
+  "scenarios": {
+    "RigidMeshes": {
+      "type": "RigidMeshes",
+      "container": {
+        "origin": [ 0.0, 0.0, 0.0 ],
+        "uDir": [ 1.0, 0.0, 0.0 ],
+        "vDir": [ 0.0, 1.0, 0.0 ],
+        "wDir": [ 0.0, 0.0, 1.0 ],
+        "uLen": 54.0,
+        "vLen": 18.0,
+        "wLen": 18.0
+      },
+      "fluid": {
+        "origin": [ 0.0, 0.0, 0.0 ],
+        "uDir": [ 1.0, 0.0, 0.0 ],
+        "vDir": [ 0.0, 1.0, 0.0 ],
+        "wDir": [ 0.0, 0.0, 1.0 ],
+        "uLen": 54.0,
+        "vLen": 2.4,
+        "wLen": 18.0
+      },
+      "rigidBodies": [
+        {
+          "model": "AirbusA350900",
+          "modelTargetExtent": 12.0,
+          "rigidBody": {
+            "centerOfPosition": [ 8.0, 3.186, 9.0 ],
+            "yawDeg": 180.0,
+            "pitchDeg": -3.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 700.0,
+          "rigidInitVel": [ 18.38, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        }
+      ]
+    }
+  }
+}

@@ -64,7 +64,7 @@
   "exportEnabled": true,
   "saveFinalState": false,
   "exportDir": "WP16",
-  "exportInterval": 160,
+  "exportInterval": 80,
   "checkpointTime": 0,
   "surfaceNbrCountRatio": 0.8,
   "progressReportMode": "Auto"

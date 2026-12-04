@@ -64,7 +64,7 @@
   "exportEnabled": true,
   "saveFinalState": false,
   "exportDir": "WP09",
-  "exportInterval": 90,
+  "exportInterval": 45,
   "checkpointTime": 0,
   "surfaceNbrCountRatio": 0.8,
   "progressReportMode": "Auto"
