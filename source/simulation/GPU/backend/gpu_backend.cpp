@@ -647,19 +647,22 @@ bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 
 	// decide the new owner and the halo destinations of every owned particle
 	const float extraPct = particleFieldExtraAllocCapacityPct_;
-	ReserveParticleFieldWithExtra(d_routeOwnerRanks_, N_owned, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_particleCountsScratch_, N_owned, 0, extraPct, stream_);
+	neighborSearch_->InvalidateReusableCellIds();
+	EnsureNsSharedScratchCapacity(3ull * N_owned * sizeof(uint32_t));
+	int* const d_routeOwnerRanks = reinterpret_cast<int*>(d_nsSharedScratch_.Data());
+	uint32_t* const d_particleCountsScratch = reinterpret_cast<uint32_t*>(d_nsSharedScratch_.Data()) + N_owned;
+	uint32_t* const d_particleCountEndsScratch = d_particleCountsScratch + N_owned;
 	GPU::Launch_ClassifyOwnedParticleRoutes(
 		domainDecompLookup_,
 		xPos, yPos, zPos,
 		N_owned, stream_,
-		d_routeOwnerRanks_.Data(), d_particleCountsScratch_.Data());
+		d_routeOwnerRanks, d_particleCountsScratch);
 
 	uint32_t N_departing = 0;
 	uint32_t N_outer = 0;
 	uint32_t N_unroutable = 0;
 	GPU::Launch_CountOwnedParticleRoutes(
-		d_routeOwnerRanks_.Data(), d_particleCountsScratch_.Data(), N_owned, rank, stream_,
+		d_routeOwnerRanks, d_particleCountsScratch, N_owned, rank, stream_,
 		N_departing, N_outer, N_unroutable);
 	if (N_unroutable > 0)
 	{
@@ -671,21 +674,20 @@ bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 	ReserveParticleFieldWithExtra(d_routeDepartingLocalIdxs_, N_departing, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_routeDepartingOwnerRanks_, N_departing, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_routeOuterLocalIdxs_, N_outer, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_particleCountEndsScratch_, N_outer, 0, extraPct, stream_);
 	GPU::Launch_CollectOwnedParticleRoutes(
-		d_routeOwnerRanks_.Data(), d_particleCountsScratch_.Data(), N_owned, rank, stream_,
+		d_routeOwnerRanks, d_particleCountsScratch, N_owned, rank, stream_,
 		d_routeDepartingLocalIdxs_.Data(), d_routeDepartingOwnerRanks_.Data(), d_routeOuterLocalIdxs_.Data());
 
 	uint32_t N_haloRoutes = 0;
 	GPU::Launch_ScanCountsAtLocalIdxs(
-		d_particleCountsScratch_.Data(), d_routeOuterLocalIdxs_.Data(), N_outer, stream_,
-		d_particleCountEndsScratch_.Data(), N_haloRoutes);
+		d_particleCountsScratch, d_routeOuterLocalIdxs_.Data(), N_outer, stream_,
+		d_particleCountEndsScratch, N_haloRoutes);
 	ReserveParticleFieldWithExtra(d_routeHaloDstRanks_, N_haloRoutes, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_routeHaloLocalIdxs_, N_haloRoutes, 0, extraPct, stream_);
 	GPU::Launch_FillOwnedParticleHaloRoutes(
 		domainDecompLookup_,
 		xPos, yPos, zPos,
-		d_routeOwnerRanks_.Data(), d_routeOuterLocalIdxs_.Data(), N_outer, d_particleCountEndsScratch_.Data(), stream_,
+		d_routeOwnerRanks, d_routeOuterLocalIdxs_.Data(), N_outer, d_particleCountEndsScratch, stream_,
 		d_routeHaloDstRanks_.Data(), d_routeHaloLocalIdxs_.Data());
 
 	// download the routes, the outer fluid list follows from the solver sync lists instead of the outer flags
@@ -1246,10 +1248,11 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	{
 		throw std::runtime_error("Invalid GPU rigid particle attachment.");
 	}
-	ReserveParticleFieldWithExtra(d_particleCountsScratch_, N_ownedR, 0, extraPct, stream_);
+	neighborSearch_->InvalidateReusableCellIds();
+	EnsureNsSharedScratchCapacity(static_cast<uint64_t>(N_ownedR) * sizeof(uint32_t));
 	GPU::Launch_BuildRigidParticleIndicesByBody(
 		d_bodyIdR_.Data(), N_ownedR, N_RB_, stream_,
-		d_particleCountsScratch_.Data(),
+		reinterpret_cast<uint32_t*>(d_nsSharedScratch_.Data()),
 		d_particleOffsetsR_ByBody_.Data(), d_particleLocalIdxsR_ByBody_.Data());
 	UpdateRigidParticles();
 
@@ -2109,12 +2112,9 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 
 		Add(usage, MemUsageOf_DeviceBuffer(d_compactionMoves_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_domainDecompLookup_.packedArrays));
-		Add(usage, MemUsageOf_DeviceBuffer(d_routeOwnerRanks_));
-		Add(usage, MemUsageOf_DeviceBuffer(d_particleCountsScratch_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeDepartingLocalIdxs_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeDepartingOwnerRanks_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeOuterLocalIdxs_));
-		Add(usage, MemUsageOf_DeviceBuffer(d_particleCountEndsScratch_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeHaloDstRanks_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeHaloLocalIdxs_));
 		for (const PayloadSegmentDeviceStorage* payloads : { &redistPayloadsF_, &redistPayloadsB_, &redistPayloadsR_ })
@@ -2135,7 +2135,6 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_syncEntryLocalIdxs_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_syncBucketCounts_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_syncFailFlags_));
-		Add(usage, MemUsageOf_DeviceBuffer(d_newFluidLocalIdx_FromOldLocalIdx_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncSendLocalIdxsF_[0]));
 		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncSendLocalIdxsF_[1]));
 		Add(usage, MemUsageOf_DeviceBuffer(d_solverSyncRecvLocalIdxsF_[0]));
@@ -3062,31 +3061,33 @@ bool SimBackend_GPU::BuildFluidSolverSyncLists(
 
 	// the per-particle entry counts and ends use the shared particle count scratch
 	const uint32_t N_countedMax = std::max(N_ownedF, N_haloF);
-	ReserveParticleFieldWithExtra(d_particleCountsScratch_, N_countedMax, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_particleCountEndsScratch_, N_countedMax, 0, extraPct, stream_);
+	neighborSearch_->InvalidateReusableCellIds();
+	EnsureNsSharedScratchCapacity(2ull * N_countedMax * sizeof(uint32_t));
+	uint32_t* const d_particleCountsScratch = reinterpret_cast<uint32_t*>(d_nsSharedScratch_.Data());
+	uint32_t* const d_particleCountEndsScratch = d_particleCountsScratch + N_countedMax;
 
 	// send side, outer particles are the owned ones with at least one send entry
 	GPU::Launch_CountFluidSyncSendEntries(
 		syncList, d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), N_ownedF, stream_,
-		d_particleCountsScratch_.Data());
+		d_particleCountsScratch);
 	uint32_t N_outerF = 0;
-	GPU::Launch_CountOuterFluidParticles(d_particleCountsScratch_.Data(), N_ownedF, stream_, N_outerF);
+	GPU::Launch_CountOuterFluidParticles(d_particleCountsScratch, N_ownedF, stream_, N_outerF);
 	ReserveParticleFieldWithExtra(d_outerFluidParticleLocalIdxs_, N_outerF, 0, extraPct, stream_);
 	GPU::Launch_CollectOuterFluidParticles(
-		d_particleCountsScratch_.Data(), N_ownedF, stream_, d_outerFluidParticleLocalIdxs_.Data());
+		d_particleCountsScratch, N_ownedF, stream_, d_outerFluidParticleLocalIdxs_.Data());
 	N_outerF_ = N_outerF;
 	output.N_outerF = N_outerF;
 
 	uint32_t N_sendEntries = 0;
 	GPU::Launch_ScanCountsAtLocalIdxs(
-		d_particleCountsScratch_.Data(), d_outerFluidParticleLocalIdxs_.Data(), N_outerF, stream_,
-		d_particleCountEndsScratch_.Data(), N_sendEntries);
+		d_particleCountsScratch, d_outerFluidParticleLocalIdxs_.Data(), N_outerF, stream_,
+		d_particleCountEndsScratch, N_sendEntries);
 	ReserveParticleFieldWithExtra(d_syncEntryBuckets_, N_sendEntries, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_syncEntryIds_, N_sendEntries, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_syncEntryLocalIdxs_, N_sendEntries, 0, extraPct, stream_);
 	GPU::Launch_FillFluidSyncSendEntries(
 		syncList, d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), d_idF_.Data(),
-		d_outerFluidParticleLocalIdxs_.Data(), N_outerF, d_particleCountEndsScratch_.Data(), stream_,
+		d_outerFluidParticleLocalIdxs_.Data(), N_outerF, d_particleCountEndsScratch, stream_,
 		d_syncEntryBuckets_.Data(), d_syncEntryIds_.Data(), d_syncEntryLocalIdxs_.Data());
 	if (!BuildFluidSolverSyncSideLists(N_sendEntries, N_peers, true, output))
 	{
@@ -3097,7 +3098,7 @@ bool SimBackend_GPU::BuildFluidSolverSyncLists(
 	ReserveParticleFieldWithExtra(d_syncFailFlags_, 1, 0, extraPct, stream_);
 	GPU::Launch_CountFluidSyncRecvEntries(
 		syncList, d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), N_ownedF, N_haloF, stream_,
-		d_particleCountsScratch_.Data(), d_syncFailFlags_.Data());
+		d_particleCountsScratch, d_syncFailFlags_.Data());
 	uint32_t failFlags = 0;
 	GPU::Copy_DeviceToHost(&failFlags, d_syncFailFlags_.Data(), 1, stream_);
 	GPU::StreamSync(stream_);
@@ -3112,13 +3113,13 @@ bool SimBackend_GPU::BuildFluidSolverSyncLists(
 
 	uint32_t N_recvEntries = 0;
 	GPU::Launch_ScanCounts(
-		d_particleCountsScratch_.Data(), N_haloF, stream_, d_particleCountEndsScratch_.Data(), N_recvEntries);
+		d_particleCountsScratch, N_haloF, stream_, d_particleCountEndsScratch, N_recvEntries);
 	ReserveParticleFieldWithExtra(d_syncEntryBuckets_, N_recvEntries, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_syncEntryIds_, N_recvEntries, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_syncEntryLocalIdxs_, N_recvEntries, 0, extraPct, stream_);
 	GPU::Launch_FillFluidSyncRecvEntries(
 		syncList, d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), d_idF_.Data(),
-		N_ownedF, N_haloF, d_particleCountEndsScratch_.Data(), stream_,
+		N_ownedF, N_haloF, d_particleCountEndsScratch, stream_,
 		d_syncEntryBuckets_.Data(), d_syncEntryIds_.Data(), d_syncEntryLocalIdxs_.Data());
 	if (!BuildFluidSolverSyncSideLists(N_recvEntries, N_peers, false, output))
 	{
@@ -3247,24 +3248,34 @@ void SimBackend_GPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs
 	const bool computeFirstHaloLayerPressAcc)
 {
 	if (!useDistributedStepWork_) { return; }
+	if (d_newFluidLocalIdx_FromOldLocalIdx_ == nullptr &&
+		(N_outerF_ > 0 ||
+		 N_solverSyncSendLocalIdxsF_[0] > 0 || N_solverSyncSendLocalIdxsF_[1] > 0 ||
+		 N_solverSyncRecvLocalIdxsF_[0] > 0 || N_solverSyncRecvLocalIdxsF_[1] > 0))
+	{
+		throw std::runtime_error("GPU solver sync lists require the inverted re-order of the latest particle re-order.");
+	}
 
 	// the neighbor search kept the inverted re-order, since the solver sync lists depend on it
 	GPU::Launch_RemapFluidParticleLocalIdxs(
-		d_newFluidLocalIdx_FromOldLocalIdx_.Data(), N_outerF_, stream_,
+		d_newFluidLocalIdx_FromOldLocalIdx_, N_outerF_, stream_,
 		d_outerFluidParticleLocalIdxs_.Data());
 	for (uint32_t haloExtentIdx = 0; haloExtentIdx != N_solverSyncSendLocalIdxsF_.size(); haloExtentIdx++)
 	{
 		GPU::Launch_RemapFluidParticleLocalIdxs(
-			d_newFluidLocalIdx_FromOldLocalIdx_.Data(),
+			d_newFluidLocalIdx_FromOldLocalIdx_,
 			N_solverSyncSendLocalIdxsF_[haloExtentIdx], stream_,
 			d_solverSyncSendLocalIdxsF_[haloExtentIdx].Data());
 		GPU::Launch_RemapFluidParticleLocalIdxs(
-			d_newFluidLocalIdx_FromOldLocalIdx_.Data(),
+			d_newFluidLocalIdx_FromOldLocalIdx_,
 			N_solverSyncRecvLocalIdxsF_[haloExtentIdx], stream_,
 			d_solverSyncRecvLocalIdxsF_[haloExtentIdx].Data());
 	}
 
 	BuildDistributedSolverChunkIdxs(computeFirstHaloLayerPressAcc);
+
+	// the neighbor search construction overwrites the inverted re-order next
+	d_newFluidLocalIdx_FromOldLocalIdx_ = nullptr;
 }
 
 void SimBackend_GPU::BuildDistributedSolverChunkIdxs(

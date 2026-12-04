@@ -42,6 +42,9 @@ namespace Sim
 
 		Mem::ParticleClassMemUsage GetMemUsage() const;
 
+		// the cell IDs kept in the shared scratch for the next construction are about to be overwritten
+		void InvalidateReusableCellIds() { cellIdsAvailableForReuse_ = false; }
+
 	private:
 
 		SimBackend_GPU& be_;

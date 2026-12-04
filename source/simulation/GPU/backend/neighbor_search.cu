@@ -1065,16 +1065,10 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 		// keep the inverted re-order for the distributed solver sync lists, before it is reset below
 		if (be_.useDistributedStepWork_)
 		{
-			if (be_.d_newFluidLocalIdx_FromOldLocalIdx_.Size() < N_F)
-			{
-				be_.d_newFluidLocalIdx_FromOldLocalIdx_.Resize(Sim::CheckedCapacityWithSlack(
-					N_F,
-					Base::ExtraPercent(N_F, be_.extraAllocCapacityPct_),
-					Sim::MaxLocalIndexCount,
-					"GPU fluid re-order inverse reserve"));
-			}
+			// (into the alternate sort keys, free after the particle ID gather and until the next sort)
+			be_.d_newFluidLocalIdx_FromOldLocalIdx_ = reinterpret_cast<uint32_t*>(sortScratch.d_altKeys);
 			GPU::Launch_InvertFluidParticleReOrder(
-				d_permF, N_F, be_.stream_, be_.d_newFluidLocalIdx_FromOldLocalIdx_.Data());
+				d_permF, N_F, be_.stream_, be_.d_newFluidLocalIdx_FromOldLocalIdx_);
 		}
 
 		// F arrays are now in sorted order, so sorted particle index becomes identity

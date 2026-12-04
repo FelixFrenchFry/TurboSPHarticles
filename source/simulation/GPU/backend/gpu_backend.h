@@ -461,7 +461,6 @@ namespace Sim
 		DomainDecompLookupDeviceData d_domainDecompLookup_;
 		GPU::DomainDecompLookupDevice domainDecompLookup_{};
 		// owned particle routes of one species at a time, decided on the device and grouped by destination on the host
-		DeviceBuffer<int> d_routeOwnerRanks_;
 		DeviceBuffer<uint32_t> d_routeDepartingLocalIdxs_;
 		DeviceBuffer<int> d_routeDepartingOwnerRanks_;
 		DeviceBuffer<uint32_t> d_routeOuterLocalIdxs_;
@@ -474,8 +473,7 @@ namespace Sim
 		std::vector<uint32_t> h_routeCounts_ByDstRank_;
 		// per-particle counts and their prefix ends, shared by the routing and the solver sync list build
 		// (the counts also hold the sorted body indices of the rigid body membership rebuild)
-		DeviceBuffer<uint32_t> d_particleCountsScratch_;
-		DeviceBuffer<uint32_t> d_particleCountEndsScratch_;
+		// (inside the shared neighbor search scratch, one entry per counted particle each)
 		// fluid, boundary, and rigid redistribution payloads
 		PayloadSegmentDeviceStorage redistPayloadsF_{ N_FLUID_PAYLOAD_FIELDS };
 		PayloadSegmentDeviceStorage redistPayloadsB_{ N_BOUNDARY_PAYLOAD_FIELDS };
@@ -498,7 +496,8 @@ namespace Sim
 		// distributed solver synchronization
 		I_DistributedFluidSolverSync* distributedFluidSolverSync_ = nullptr;
 		// inverted particle re-order, written by the neighbor search for the solver sync lists
-		DeviceBuffer<uint32_t> d_newFluidLocalIdx_FromOldLocalIdx_;
+		// (inside the shared neighbor search scratch, behind the cell IDs kept for the neighbor search construction)
+		uint32_t* d_newFluidLocalIdx_FromOldLocalIdx_ = nullptr;
 		// peer-major send and receive local index lists of the solver sync plan per halo extent (single, double)
 		// (built on the device, the lists follow every re-order)
 		std::array<uint32_t, 2> N_solverSyncSendLocalIdxsF_{};
@@ -796,6 +795,8 @@ namespace Sim
 					extraAllocCapacityPct_),
 				std::numeric_limits<uint64_t>::max(),
 				"GPU neighbor-search scratch reserve");
+			// (the inverted re-order sits in the scratch and is lost with the old allocation)
+			d_newFluidLocalIdx_FromOldLocalIdx_ = nullptr;
 			d_nsSharedScratch_.Resize(capacity);
 		}
 	};
