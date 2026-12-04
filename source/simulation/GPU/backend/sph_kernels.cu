@@ -109,30 +109,8 @@ namespace GPU
 		return (dist < c_kernelConstants.size) ? innerFac : outerFac;
 	}
 
-	__device__ __forceinline__
-	uint32_t SELL32ReadNeighbor_Delta16x2(
-		const uint64_t chunkBase,
-		const uint32_t chunkBaseIdx,
-		const uint32_t chunkBaseIdx2,
-		const uint32_t lane,
-		const uint32_t k,
-		const uint16_t* __restrict__ nbrListDelta16)
-	{
-		// the top bit selects the second base index
-		const uint32_t delta = static_cast<uint32_t>(
-			nbrListDelta16[chunkBase + static_cast<uint64_t>(k) * N_SELL_WIDTH + lane]);
-		return ((delta & 0x8000u) ? chunkBaseIdx2 : chunkBaseIdx) + (delta & 0x7fffu);
-	}
-
-	__device__ __forceinline__
-	uint32_t SELL32ReadNeighbor_Abs32(
-		const uint64_t chunkBase,
-		const uint32_t lane,
-		const uint32_t k,
-		const uint32_t* __restrict__ nbrListAbs32)
-	{
-		return nbrListAbs32[chunkBase + static_cast<uint64_t>(k) * N_SELL_WIDTH + lane];
-	}
+	static_assert(N_SELL_ROW_GROUP_SIZE == 4u,
+		"Chunked SELL32 neighbor loop assumes four Delta16x2 rows or two Abs32 rows per 64-bit word.");
 
 	template <typename F>
 	__device__ __forceinline__
@@ -147,21 +125,41 @@ namespace GPU
 		const uint32_t* __restrict__ nbrListAbs32,
 		F&& func)
 	{
+		// (a list without neighbors can have no storage to point into)
+		if (count == 0u) { return; }
+
 		if (chunkFormat == static_cast<uint8_t>(NbrChunkFormat::Delta16x2))
 		{
+			// one 64-bit word holds the four rows of a row group
+			const uint64_t* const rowGroups =
+				reinterpret_cast<const uint64_t*>(nbrListDelta16) + chunkBase / 4u + lane;
+			uint64_t rowGroup = 0u;
 			for (uint32_t k = 0; k < count; k++)
 			{
-				const uint32_t j = SELL32ReadNeighbor_Delta16x2(
-					chunkBase, chunkBaseIdx, chunkBaseIdx2, lane, k, nbrListDelta16);
+				if (k % 4u == 0u) { rowGroup = rowGroups[static_cast<uint64_t>(k / 4u) * N_SELL_WIDTH]; }
+
+				// the top bit selects the second base index
+				const uint32_t delta = static_cast<uint32_t>(rowGroup) & 0xffffu;
+				rowGroup >>= 16u;
+				const uint32_t j = ((delta & 0x8000u) ? chunkBaseIdx2 : chunkBaseIdx) + (delta & 0x7fffu);
 				func(j);
 			}
 		}
 		else
 		{
+			// one 64-bit word holds two of the four rows of a row group
+			const uint64_t* const rowPairs =
+				reinterpret_cast<const uint64_t*>(nbrListAbs32) + chunkBase / 2u + lane * 2u;
+			uint64_t rowPair = 0u;
 			for (uint32_t k = 0; k < count; k++)
 			{
-				const uint32_t j = SELL32ReadNeighbor_Abs32(
-					chunkBase, lane, k, nbrListAbs32);
+				if (k % 2u == 0u)
+				{
+					rowPair = rowPairs[static_cast<uint64_t>(k / 4u) * (2u * N_SELL_WIDTH) + (k / 2u) % 2u];
+				}
+
+				const uint32_t j = static_cast<uint32_t>(rowPair);
+				rowPair >>= 32u;
 				func(j);
 			}
 		}

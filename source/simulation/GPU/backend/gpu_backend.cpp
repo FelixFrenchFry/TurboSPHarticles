@@ -54,8 +54,7 @@ namespace
 	{
 		const uint32_t chunk = i / GPU::N_SELL_WIDTH;
 		const uint32_t lane = i % GPU::N_SELL_WIDTH;
-		const uint64_t linearIdx =
-			static_cast<uint64_t>(k) * GPU::N_SELL_WIDTH + lane;
+		const uint64_t linearIdx = GPU::SellEntryIdx(k, lane);
 		const uint64_t base = chunkOffsets[chunk];
 
 		if (chunkFormat[chunk] == static_cast<uint8_t>(GPU::NbrChunkFormat::Delta16x2))

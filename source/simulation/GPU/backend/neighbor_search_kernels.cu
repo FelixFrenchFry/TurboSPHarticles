@@ -200,12 +200,18 @@ namespace GPU
 		chunkFormat[chunk] = static_cast<uint8_t>(NbrChunkFormat::Abs32);
 	}
 
+	static_assert(N_SELL_ROW_GROUP_SIZE == 4u,
+		"Chunked SELL32 neighbor stores assume four Delta16x2 rows or two Abs32 rows per 64-bit word.");
+
+	// the rows of the lane are collected in a register and stored as one 64-bit word
+	// (Delta16x2: the four rows of a row group, Abs32: two of them)
 	__device__ __forceinline__
 	void StoreNeighbor_CompressedSell32(
 		const uint64_t chunkBase,
 		const uint32_t chunkPitch,
 		const uint32_t lane,
 		uint32_t& wr,
+		uint64_t& rowGroup,
 		const uint32_t j,
 		const uint32_t chunkBaseIdx,
 		const uint32_t chunkBaseIdx2,
@@ -216,8 +222,6 @@ namespace GPU
 	{
 		if (wr < chunkPitch)
 		{
-			const uint64_t linearIdx = wr * N_SELL_WIDTH + lane;
-
 			if (chunkFormat == static_cast<uint8_t>(NbrChunkFormat::Delta16x2))
 			{
 				// neighbors outside the first group set the top bit and use the second base index
@@ -231,9 +235,17 @@ namespace GPU
 				}
 				#endif
 
-				nbrListDelta16[chunkBase + linearIdx] = isFirstGroup
+				const uint16_t delta = isFirstGroup
 					? static_cast<uint16_t>(j - chunkBaseIdx)
 					: static_cast<uint16_t>(0x8000u | (j - chunkBaseIdx2));
+
+				rowGroup |= static_cast<uint64_t>(delta) << (16u * (wr % 4u));
+				if (wr % 4u == 3u)
+				{
+					reinterpret_cast<uint64_t*>(nbrListDelta16)[
+						chunkBase / 4u + static_cast<uint64_t>(wr / 4u) * N_SELL_WIDTH + lane] = rowGroup;
+					rowGroup = 0u;
+				}
 			}
 			else
 			{
@@ -245,7 +257,14 @@ namespace GPU
 				}
 				#endif
 
-				nbrListAbs32[chunkBase + linearIdx] = j;
+				rowGroup |= static_cast<uint64_t>(j) << (32u * (wr % 2u));
+				if (wr % 2u == 1u)
+				{
+					reinterpret_cast<uint64_t*>(nbrListAbs32)[
+						chunkBase / 2u + static_cast<uint64_t>(wr / 4u) * (2u * N_SELL_WIDTH)
+						+ lane * 2u + (wr / 2u) % 2u] = rowGroup;
+					rowGroup = 0u;
+				}
 			}
 
 			wr++;
@@ -253,6 +272,33 @@ namespace GPU
 		else
 		{
 			atomicOr(overflowFlag, NbrListError_FillOverflow);
+		}
+	}
+
+	// stores the rows left in the register after the last neighbor of the lane
+	__device__ __forceinline__
+	void StoreOpenRowGroup_CompressedSell32(
+		const uint64_t chunkBase,
+		const uint32_t lane,
+		const uint32_t wr,
+		const uint64_t rowGroup,
+		const uint8_t chunkFormat,
+		uint16_t* __restrict__ nbrListDelta16,
+		uint32_t* __restrict__ nbrListAbs32)
+	{
+		if (chunkFormat == static_cast<uint8_t>(NbrChunkFormat::Delta16x2))
+		{
+			if (wr % 4u != 0u)
+			{
+				reinterpret_cast<uint64_t*>(nbrListDelta16)[
+					chunkBase / 4u + static_cast<uint64_t>(wr / 4u) * N_SELL_WIDTH + lane] = rowGroup;
+			}
+		}
+		else if (wr % 2u != 0u)
+		{
+			reinterpret_cast<uint64_t*>(nbrListAbs32)[
+				chunkBase / 2u + static_cast<uint64_t>(wr / 4u) * (2u * N_SELL_WIDTH)
+				+ lane * 2u + (wr / 2u) % 2u] = rowGroup;
 		}
 	}
 
@@ -991,6 +1037,9 @@ namespace GPU
 		uint32_t wrFF = 0;
 		uint32_t wrFB = 0;
 		uint32_t wrFR = 0;
+		uint64_t rowGroupFF = 0;
+		uint64_t rowGroupFB = 0;
+		uint64_t rowGroupFR = 0;
 
 		// store all particles j in the cached neighboring grid cells
 		for (uint32_t s = 0; s < N_queryCellSlots; s++)
@@ -1013,7 +1062,7 @@ namespace GPU
 				{
 					// add fluid neighbor to the list
 					StoreNeighbor_CompressedSell32(
-						baseFF, pitchFF, lane, wrFF, j,
+						baseFF, pitchFF, lane, wrFF, rowGroupFF, j,
 						baseIdxFF, baseIdx2FF, formatFF,
 						nbrListDelta16FF, nbrListAbs32FF,
 						overflowFlag);
@@ -1032,13 +1081,19 @@ namespace GPU
 				{
 					// add boundary neighbor to the list
 					StoreNeighbor_CompressedSell32(
-						baseFB, pitchFB, lane, wrFB, j,
+						baseFB, pitchFB, lane, wrFB, rowGroupFB, j,
 						baseIdxFB, baseIdx2FB, formatFB,
 						nbrListDelta16FB, nbrListAbs32FB,
 						overflowFlag);
 				}
 			}
 		}
+
+		// store the last fluid and boundary neighbors of the lists
+		StoreOpenRowGroup_CompressedSell32(
+			baseFF, lane, wrFF, rowGroupFF, formatFF, nbrListDelta16FF, nbrListAbs32FF);
+		StoreOpenRowGroup_CompressedSell32(
+			baseFB, lane, wrFB, rowGroupFB, formatFB, nbrListDelta16FB, nbrListAbs32FB);
 
 		// FR fill neighbor list
 		if (c_ns_N_R > 0u)
@@ -1066,13 +1121,17 @@ namespace GPU
 					{
 						// add rigid neighbor to the list
 						StoreNeighbor_CompressedSell32(
-							baseFR, pitchFR, lane, wrFR, j,
+							baseFR, pitchFR, lane, wrFR, rowGroupFR, j,
 							baseIdxFR, baseIdx2FR, formatFR,
 							nbrListDelta16FR, nbrListAbs32FR,
 							overflowFlag);
 					}
 				}
 			}
+
+			// store the last rigid neighbors of the list
+			StoreOpenRowGroup_CompressedSell32(
+				baseFR, lane, wrFR, rowGroupFR, formatFR, nbrListDelta16FR, nbrListAbs32FR);
 		}
 	}
 

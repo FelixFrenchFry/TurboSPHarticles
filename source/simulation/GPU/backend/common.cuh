@@ -3,12 +3,30 @@
 
 // external
 #include <cstdint>
+#include <cuda_runtime.h>
 
 
 
 namespace GPU
 {
 	static constexpr uint32_t N_SELL_WIDTH = 32u;
+
+	// rows of a lane stored next to each other in a SELL32 chunk
+	static constexpr uint32_t N_SELL_ROW_GROUP_SIZE = 4u;
+
+	// rows stored for a SELL32 chunk, its pitch rounded up to whole row groups
+	__host__ __device__ inline uint32_t SellChunkStoredPitch(const uint32_t pitch) noexcept
+	{
+		return (pitch + N_SELL_ROW_GROUP_SIZE - 1u) / N_SELL_ROW_GROUP_SIZE * N_SELL_ROW_GROUP_SIZE;
+	}
+
+	// index of neighbor k of a lane inside its SELL32 chunk
+	// (the first row group of every lane, lane after lane, then the second row group of every lane)
+	__host__ __device__ inline uint64_t SellEntryIdx(const uint32_t k, const uint32_t lane) noexcept
+	{
+		return static_cast<uint64_t>(k / N_SELL_ROW_GROUP_SIZE) * (N_SELL_ROW_GROUP_SIZE * N_SELL_WIDTH)
+			+ lane * N_SELL_ROW_GROUP_SIZE + k % N_SELL_ROW_GROUP_SIZE;
+	}
 
 	// threads per block for kernels without a tuned block size
 	static constexpr uint32_t N_DEFAULT_BLOCK_SIZE = 256u;

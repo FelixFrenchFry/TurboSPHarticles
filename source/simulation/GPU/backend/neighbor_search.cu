@@ -53,7 +53,7 @@ namespace
 		{
 			if (thrust::get<1>(t) != targetFormat_) { return 0u; }
 
-			return static_cast<uint64_t>(thrust::get<0>(t)) * GPU::N_SELL_WIDTH;
+			return static_cast<uint64_t>(GPU::SellChunkStoredPitch(thrust::get<0>(t))) * GPU::N_SELL_WIDTH;
 		}
 
 		uint8_t targetFormat_;
