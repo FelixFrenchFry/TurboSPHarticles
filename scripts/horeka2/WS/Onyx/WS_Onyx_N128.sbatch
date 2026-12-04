@@ -8,14 +8,14 @@
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=04:00:00
+#SBATCH --time=03:00:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
 
 # weak scaling: one baseline block per rank, placed side by side along w
 profile="horeka2/WS"
-blockEdges=(100 200 300 400)
+blockEdges=(100 200 400)
 reps=2
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
