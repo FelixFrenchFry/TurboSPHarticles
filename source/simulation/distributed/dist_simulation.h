@@ -36,6 +36,20 @@ namespace Dist
 	inline constexpr float INITIAL_DOMAIN_DECOMP_PROFILE_PARTICLE_SIZE_MULTIPLIER = 8.0f;
 	inline constexpr int DIST_SIMULATION_TAG_MESH_SAMPLES = 5910;
 
+	// relative single-thread cost of mesh surface sampling per sample and per triangle (measured)
+	inline constexpr double MESH_SAMPLING_COST_PER_SAMPLE = 16.0;
+	inline constexpr double MESH_SAMPLING_COST_PER_TRIANGLE = 1.1;
+
+	// end pieces of a mesh below this share of a rank's sampling cost join their neighbor piece
+	inline constexpr double MESH_SAMPLING_MIN_PIECE_SHARE = 0.25;
+
+	// full-resolution sampling size of one mesh, estimated by the probe build
+	struct MeshSamplingEstimate
+	{
+		double N_samples = 0.0;
+		uint64_t N_triangles = 0;
+	};
+
 	class DistSimulationMgr final
 	{
 	public:
@@ -104,16 +118,23 @@ namespace Dist
 		void BuildGlobalSimState(Sync::UniversalSimState& globalSimState);
 
 		// [ rank-reduced ] builds the particles of this rank's build region with the given params
-		void BuildRegionSimState(Sync::UniversalSimState& state, const Sim::SimParams& params);
+		// (the probe build records the sampling size of each mesh, the full build splits each mesh by these sizes)
+		void BuildRegionSimState(Sync::UniversalSimState& state, const Sim::SimParams& params, bool isProbeBuild);
 
 		// region a rank builds particles in: its halo extent plus one kernel radius,
 		// narrowed by the cell filter of cell-set decomps
 		AABB BuildRegionAABB(int rank) const;
 		std::optional<SfcRegionFilter> MakeBuildRegionFilter(int rank) const;
 
+		// triangles of a mesh this rank samples: owned centroids in the probe build,
+		// the rank's piece of the cost line split in the full build
+		std::vector<uint32_t> SelectMeshSamplingTriangles(
+			const std::vector<glm::vec3>& centroids, const std::vector<float>& areas, bool isProbeBuild) const;
+
 		// [ rank-reduced ] first mesh-wide sample index of this rank, N_global receives the count of all ranks
-		// (throws on every rank if any rank failed to sample)
-		uint64_t AssignMeshSampleIdxs(uint64_t N_local, bool isLocalOk, uint64_t& N_global) const;
+		// (throws on every rank if any rank failed to sample or the ranks do not own every triangle once)
+		uint64_t AssignMeshSampleIdxs(
+			uint64_t N_local, uint64_t N_ownedTriangles, uint64_t N_triangles, bool isLocalOk, uint64_t& N_global) const;
 
 		// [ rank-reduced ] replaces this rank's mesh samples by the samples of all ranks inside its build region
 		void ExchangeMeshSurfaceSamples(
@@ -223,6 +244,10 @@ namespace Dist
 		Scene::ScenarioMgr scenarioMgr_;
 		std::unique_ptr<Scene::ISimScenario> simScenario_{ nullptr };
 		std::optional<uint64_t> meshIdBeginB_{};
+
+		// mesh sampling estimates of the probe build per mesh in build order, and the mesh index within the current build
+		std::vector<MeshSamplingEstimate> meshSamplingEstimates_{};
+		size_t meshSamplingIdx_ = 0;
 
 		// distributed domain and simulation state
 		std::unique_ptr<IDomainDecomp> domainDecomp_{ nullptr };

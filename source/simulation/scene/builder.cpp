@@ -1202,23 +1202,43 @@ MeshSurfaceSamples ScenarioMgr::SampleMeshSurface(
 		return samples;
 	}
 
-	// sample the triangles whose world-space centroid this rank owns
+	// sample the triangles the routing assigns to this rank
 	std::exception_ptr localError;
+	uint64_t N_triangles = 0;
+	uint64_t N_ownedTriangles = 0;
 	try
 	{
 		SubdivideLongTriangles(mesh, MESH_SAMPLING_MAX_TRIANGLE_EDGE_PARTICLE_SIZES * params.particleSizeF);
-
-		std::vector<glm::uvec3> ownedTriangles;
-		for (const glm::uvec3& triangle : mesh.triangles)
+		N_triangles = mesh.triangles.size();
+		if (mesh.triangles.size() > std::numeric_limits<uint32_t>::max())
 		{
-			const glm::vec3 centroid =
-				(mesh.vertices[triangle.x] + mesh.vertices[triangle.y] + mesh.vertices[triangle.z]) / 3.0f;
-			if (samplingRouting_.isOwnedCentroid(origin + orientation * centroid))
-			{
-				ownedTriangles.push_back(triangle);
-			}
+			throw std::length_error("Mesh surface sampling exceeds the uint32 triangle limit.");
 		}
-		mesh.triangles = std::move(ownedTriangles);
+
+		// keep the per-triangle selection data scoped to the selection
+		{
+			std::vector<glm::vec3> centroids(mesh.triangles.size());
+			std::vector<float> areas(mesh.triangles.size());
+			for (size_t triangleIdx = 0; triangleIdx < mesh.triangles.size(); triangleIdx++)
+			{
+				const glm::uvec3& triangle = mesh.triangles[triangleIdx];
+				const glm::vec3& v0 = mesh.vertices[triangle.x];
+				const glm::vec3& v1 = mesh.vertices[triangle.y];
+				const glm::vec3& v2 = mesh.vertices[triangle.z];
+				centroids[triangleIdx] = origin + orientation * ((v0 + v1 + v2) / 3.0f);
+				areas[triangleIdx] = 0.5f * glm::length(glm::cross(v1 - v0, v2 - v0));
+			}
+			const std::vector<uint32_t> ownedTriangleIdxs = samplingRouting_.selectOwnedTriangles(centroids, areas);
+
+			std::vector<glm::uvec3> ownedTriangles;
+			ownedTriangles.reserve(ownedTriangleIdxs.size());
+			for (const uint32_t triangleIdx : ownedTriangleIdxs)
+			{
+				ownedTriangles.push_back(mesh.triangles[triangleIdx]);
+			}
+			mesh.triangles = std::move(ownedTriangles);
+		}
+		N_ownedTriangles = mesh.triangles.size();
 
 		if (!mesh.triangles.empty())
 		{
@@ -1238,7 +1258,7 @@ MeshSurfaceSamples ScenarioMgr::SampleMeshSurface(
 	try
 	{
 		N_lowerRanks = samplingRouting_.assignSampleIdxs(
-			samples.positions.size(), !localError, samples.N_global);
+			samples.positions.size(), N_ownedTriangles, N_triangles, !localError, samples.N_global);
 	}
 	catch (...)
 	{

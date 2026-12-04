@@ -28,6 +28,7 @@
 #include "source/base/enum_hub.h"
 #include "source/base/helpers.h"
 #include "source/eval/memory/memory.h"
+#include "source/simulation/scene/geometry/mesh_sampling_split.h"
 #include "source/simulation/scene/scenario_sim.h"
 #include "dist_device.h"
 #include "dist_diagnostics.h"
@@ -1028,7 +1029,7 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 	try
 	{
 		// every rank builds the probe particles of its region in the uniform startup layout
-		BuildRegionSimState(probeState, MakeInitialDomainDecompProbeParams(simParams_));
+		BuildRegionSimState(probeState, MakeInitialDomainDecompProbeParams(simParams_), true);
 
 		const auto& R = probeState.particlesR;
 		const auto& RB = probeState.rigidBodies;
@@ -1179,7 +1180,7 @@ void DistSimulationMgr::BuildGlobalSimState(Sync::UniversalSimState& globalSimSt
 	globalSimState.step = 0;
 	globalSimState.time = 0.0;
 
-	BuildRegionSimState(globalSimState, simParams_);
+	BuildRegionSimState(globalSimState, simParams_, false);
 	meshIdBeginB_ = scenarioMgr_.GetBoundaryMeshParticleIdBegin();
 
 	// the generated particle set does not depend on the build region, so these counts are
@@ -1198,7 +1199,8 @@ void DistSimulationMgr::BuildGlobalSimState(Sync::UniversalSimState& globalSimSt
 	globalSimState.ShrinkToFitAll();
 }
 
-void DistSimulationMgr::BuildRegionSimState(Sync::UniversalSimState& state, const Sim::SimParams& params)
+void DistSimulationMgr::BuildRegionSimState(
+	Sync::UniversalSimState& state, const Sim::SimParams& params, const bool isProbeBuild)
 {
 	// expand the stored remote extent by one physical kernel radius so B and R
 	// coefficient computations still see complete halo neighborhoods
@@ -1212,15 +1214,31 @@ void DistSimulationMgr::BuildRegionSimState(Sync::UniversalSimState& state, cons
 			(const glm::vec3& position) mutable { return filter.Contains(position); };
 	}
 
-	// every rank samples the mesh triangles it owns and receives the mesh samples of its build region
+	// every rank samples its triangles of each mesh and receives the mesh samples of its build region,
+	// the probe build records the sampling size of each mesh for the split of the full build
+	if (isProbeBuild) { meshSamplingEstimates_.clear(); }
+	meshSamplingIdx_ = 0;
 	Scene::MeshSamplingRouting samplingRouting;
-	samplingRouting.isOwnedCentroid = [this](const glm::vec3& centroid)
+	samplingRouting.selectOwnedTriangles = [this, isProbeBuild](
+		const std::vector<glm::vec3>& centroids, const std::vector<float>& areas)
 		{
-			return domainDecomp_->OwnerRank(centroid) == mpiContext_.Rank();
+			return SelectMeshSamplingTriangles(centroids, areas, isProbeBuild);
 		};
-	samplingRouting.assignSampleIdxs = [this](const uint64_t N_local, const bool isLocalOk, uint64_t& N_global)
+	samplingRouting.assignSampleIdxs = [this, isProbeBuild](const uint64_t N_local, const uint64_t N_ownedTriangles,
+		const uint64_t N_triangles, const bool isLocalOk, uint64_t& N_global)
 		{
-			return AssignMeshSampleIdxs(N_local, isLocalOk, N_global);
+			const uint64_t N_lowerRanks =
+				AssignMeshSampleIdxs(N_local, N_ownedTriangles, N_triangles, isLocalOk, N_global);
+			if (isProbeBuild)
+			{
+				// the probe thins surfaces by the particle size multiplier squared
+				constexpr double probeSurfaceScale =
+					INITIAL_DOMAIN_DECOMP_PROFILE_PARTICLE_SIZE_MULTIPLIER * INITIAL_DOMAIN_DECOMP_PROFILE_PARTICLE_SIZE_MULTIPLIER;
+				meshSamplingEstimates_.push_back(
+					{ .N_samples = static_cast<double>(N_global) * probeSurfaceScale, .N_triangles = N_triangles });
+			}
+			meshSamplingIdx_++;
+			return N_lowerRanks;
 		};
 	samplingRouting.exchange = [this](
 		Scene::MeshSurfaceSamples& samples, const glm::vec3& origin, const glm::mat3& orientation)
@@ -1248,21 +1266,84 @@ std::optional<SfcRegionFilter> DistSimulationMgr::MakeBuildRegionFilter(const in
 	return SfcRegionFilter(*sfcCells, rank, sfcCells->grid.storedHaloRadius + simParams_.kernelRadius);
 }
 
+std::vector<uint32_t> DistSimulationMgr::SelectMeshSamplingTriangles(
+	const std::vector<glm::vec3>& centroids,
+	const std::vector<float>& areas,
+	const bool isProbeBuild) const
+{
+	const int rank = mpiContext_.Rank();
+	std::vector<uint32_t> ownedTriangleIdxs;
+
+	// probe build, or a mesh the probe did not record: the triangles whose centroid this rank owns
+	if (isProbeBuild || meshSamplingIdx_ >= meshSamplingEstimates_.size())
+	{
+		for (size_t triangleIdx = 0; triangleIdx < centroids.size(); triangleIdx++)
+		{
+			if (domainDecomp_->OwnerRank(centroids[triangleIdx]) == rank)
+			{
+				ownedTriangleIdxs.push_back(static_cast<uint32_t>(triangleIdx));
+			}
+		}
+		return ownedTriangleIdxs;
+	}
+
+	// this rank's piece of the mesh on the sampling cost line of all meshes
+	std::vector<double> meshCosts;
+	meshCosts.reserve(meshSamplingEstimates_.size());
+	for (const MeshSamplingEstimate& estimate : meshSamplingEstimates_)
+	{
+		meshCosts.push_back(MESH_SAMPLING_COST_PER_SAMPLE * estimate.N_samples +
+			MESH_SAMPLING_COST_PER_TRIANGLE * static_cast<double>(estimate.N_triangles));
+	}
+	const std::vector<Scene::MeshSamplingPiece> pieces = Scene::PlanMeshSamplingPieces(
+		meshCosts, meshSamplingIdx_, mpiContext_.Size(), MESH_SAMPLING_MIN_PIECE_SHARE);
+	const auto ownPiece = std::find_if(pieces.begin(), pieces.end(),
+		[rank](const Scene::MeshSamplingPiece& piece) { return piece.rank == rank; });
+	if (ownPiece == pieces.end()) { return ownedTriangleIdxs; }
+
+	// triangle weights: the estimated sample cost spread by area plus the cost per triangle
+	double areaTotal = 0.0;
+	for (const float area : areas) { areaTotal += area; }
+	const double sampleCost = MESH_SAMPLING_COST_PER_SAMPLE * meshSamplingEstimates_[meshSamplingIdx_].N_samples;
+	std::vector<double> weights(areas.size(), MESH_SAMPLING_COST_PER_TRIANGLE);
+	if (areaTotal > 0.0)
+	{
+		for (size_t triangleIdx = 0; triangleIdx < areas.size(); triangleIdx++)
+		{
+			weights[triangleIdx] += sampleCost * areas[triangleIdx] / areaTotal;
+		}
+	}
+
+	std::vector<double> pieceCuts{ 0.0 };
+	for (const Scene::MeshSamplingPiece& piece : pieces) { pieceCuts.push_back(piece.costEnd); }
+	return Scene::SelectTrianglePiece(
+		centroids, weights, pieceCuts, static_cast<size_t>(ownPiece - pieces.begin()));
+}
+
 uint64_t DistSimulationMgr::AssignMeshSampleIdxs(
 	const uint64_t N_local,
+	const uint64_t N_ownedTriangles,
+	const uint64_t N_triangles,
 	const bool isLocalOk,
 	uint64_t& N_global) const
 {
-	// one sample count per rank, then the count of failed ranks
+	// one sample count per rank, then the count of failed ranks and the triangles owned by all ranks
 	const int N_ranks = mpiContext_.Size();
-	std::vector<uint64_t> counts(static_cast<size_t>(N_ranks) + 1, 0);
+	std::vector<uint64_t> counts(static_cast<size_t>(N_ranks) + 2, 0);
 	counts[mpiContext_.Rank()] = N_local;
 	counts[N_ranks] = isLocalOk ? 0 : 1;
+	counts[N_ranks + 1] = N_ownedTriangles;
 	mpiContext_.AllReduceSumUint64s(counts);
 	if (counts[N_ranks] != 0)
 	{
 		throw std::runtime_error(
 			"Mesh surface sampling failed on " + std::to_string(counts[N_ranks]) + " rank(s).");
+	}
+	if (counts[N_ranks + 1] != N_triangles)
+	{
+		throw std::runtime_error(
+			"Mesh surface sampling covered " + std::to_string(counts[N_ranks + 1]) + " of " +
+			std::to_string(N_triangles) + " triangles.");
 	}
 
 	uint64_t N_lowerRanks = 0;

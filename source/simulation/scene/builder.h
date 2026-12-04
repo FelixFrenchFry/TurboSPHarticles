@@ -64,15 +64,17 @@ namespace Scene
 	};
 
 	// splits the surface sampling of each mesh among distributed ranks
-	// (every rank calls assignSampleIdxs and exchange once per mesh, in the same mesh order)
+	// (every rank calls selectOwnedTriangles, assignSampleIdxs and exchange once per mesh, in the same mesh order)
 	struct MeshSamplingRouting
 	{
-		// true if this rank samples the triangle with the given world-space centroid
-		std::function<bool(const glm::vec3&)> isOwnedCentroid;
+		// indices of the triangles this rank samples, from the world-space centroids and areas of all triangles
+		std::function<std::vector<uint32_t>(
+			const std::vector<glm::vec3>& centroids, const std::vector<float>& areas)> selectOwnedTriangles;
 
 		// first mesh-wide index of this rank's samples, N_global receives the count of all ranks
-		// (throws on every rank if any rank reports a failed sampling)
-		std::function<uint64_t(uint64_t N_local, bool isLocalOk, uint64_t& N_global)> assignSampleIdxs;
+		// (throws on every rank if any rank reports a failed sampling or the ranks do not own every triangle once)
+		std::function<uint64_t(uint64_t N_local, uint64_t N_ownedTriangles, uint64_t N_triangles,
+			bool isLocalOk, uint64_t& N_global)> assignSampleIdxs;
 
 		// replaces this rank's samples by the samples of all ranks inside its build region, ordered by index
 		// (world position = origin + orientation * mesh-frame position)
