@@ -18,7 +18,6 @@
 #include <thrust/set_operations.h>
 #include <thrust/sort.h>
 #include <thrust/transform_scan.h>
-#include <thrust/transform_reduce.h>
 #include <thrust/tuple.h>
 
 // internal
@@ -103,9 +102,25 @@ namespace
 		return offset;
 	}
 
+	// neighbor list totals collected on the device by the finalize step
+	struct NbrListTotals
+	{
+		// SELL32 list entries per chunk format, indexed by GPU::NbrChunkFormat
+		uint64_t N_formatEntriesFF[2];
+		uint64_t N_formatEntriesFB[2];
+		uint64_t N_formatEntriesFR[2];
+		uint64_t N_totalFF;
+		uint64_t N_totalFB;
+		uint64_t N_totalFR;
+		uint64_t N_totalRF;
+		uint64_t N_totalRB;
+		uint64_t N_totalRR;
+	};
+
 	struct NeighborSearch_FinalizeScratchLayout
 	{
 		uint64_t chunkOffsetsScratch = 0;
+		uint64_t finalizeTotals = 0;
 		uint64_t N_totalBytes = 0;
 	};
 
@@ -195,6 +210,7 @@ namespace
 
 		layout.chunkOffsetsScratch = ReserveScratchElems<uint64_t>(
 			cursor, static_cast<uint64_t>(N_chunks) + 1ull);
+		layout.finalizeTotals = ReserveScratchElems<NbrListTotals>(cursor, 1ull);
 		layout.N_totalBytes = cursor;
 
 		return layout;
@@ -336,6 +352,41 @@ namespace
 		}
 	}
 
+	__global__ void K_SumSELLNeighborCounts3(
+		const uint16_t* __restrict__ nbrCountFF,
+		const uint16_t* __restrict__ nbrCountFB,
+		const uint16_t* __restrict__ nbrCountFR,
+		const uint32_t N_F,
+		// destinations
+		NbrListTotals* __restrict__ totals)
+	{
+		uint64_t sumFF = 0u;
+		uint64_t sumFB = 0u;
+		uint64_t sumFR = 0u;
+
+		const uint32_t stride = gridDim.x * blockDim.x;
+		for (uint32_t i = blockIdx.x * blockDim.x + threadIdx.x; i < N_F; i += stride)
+		{
+			sumFF += static_cast<uint64_t>(nbrCountFF[i]);
+			sumFB += static_cast<uint64_t>(nbrCountFB[i]);
+			sumFR += static_cast<uint64_t>(nbrCountFR[i]);
+		}
+
+		for (uint32_t offset = 16u; offset > 0u; offset >>= 1u)
+		{
+			sumFF += __shfl_down_sync(0xffffffffu, sumFF, offset);
+			sumFB += __shfl_down_sync(0xffffffffu, sumFB, offset);
+			sumFR += __shfl_down_sync(0xffffffffu, sumFR, offset);
+		}
+
+		if ((threadIdx.x & 31u) == 0u)
+		{
+			atomicAdd(reinterpret_cast<unsigned long long*>(&totals->N_totalFF), static_cast<unsigned long long>(sumFF));
+			atomicAdd(reinterpret_cast<unsigned long long*>(&totals->N_totalFB), static_cast<unsigned long long>(sumFB));
+			atomicAdd(reinterpret_cast<unsigned long long*>(&totals->N_totalFR), static_cast<unsigned long long>(sumFR));
+		}
+	}
+
 	template <typename T>
 	inline Mem::MemUsage MemUsageOf_DeviceBuffer(
 		const DeviceBuffer<T>& src) noexcept
@@ -402,40 +453,37 @@ void SimBackend_GPU::FinalizeNeighborLists_Count()
 	const NeighborSearch_FinalizeScratchLayout scratchLayout = BuildFinalizeScratchLayout(N_F_);
 	EnsureNsSharedScratchCapacity(scratchLayout.N_totalBytes);
 	uint64_t* const d_nbrChunkOffsetsScratch = ScratchPtr<uint64_t>(d_nsSharedScratch_, scratchLayout.chunkOffsetsScratch);
+	NbrListTotals* const d_finalizeTotals =
+		ScratchPtr<NbrListTotals>(d_nsSharedScratch_, scratchLayout.finalizeTotals);
 
-	const uint64_t zero = 0;
+	// the SELL32 and CSR totals are collected on the device and read back together
+	GPU::MemsetZero(d_finalizeTotals, 1, stream_);
+
 	if (N_F_ == 0)
 	{
 		N_totalFF_ = N_totalFB_ = N_totalFR_ = 0;
 		N_packedFF_ = N_packedFB_ = N_packedFR_ = 0;
 		N_delta16FF_ = N_delta16FB_ = N_delta16FR_ = 0;
 		N_abs32FF_ = N_abs32FB_ = N_abs32FR_ = 0;
-		GPU::Copy_HostToDevice(d_nbrChunkOffsetsFF_.Data(), &zero, 1, stream_);
-		GPU::Copy_HostToDevice(d_nbrChunkOffsetsFB_.Data(), &zero, 1, stream_);
-		GPU::Copy_HostToDevice(d_nbrChunkOffsetsFR_.Data(), &zero, 1, stream_);
+		GPU::MemsetZero(d_nbrChunkOffsetsFF_.Data(), 1, stream_);
+		GPU::MemsetZero(d_nbrChunkOffsetsFB_.Data(), 1, stream_);
+		GPU::MemsetZero(d_nbrChunkOffsetsFR_.Data(), 1, stream_);
 	}
 	else
 	{
 		const uint32_t N_BLOCK_SIZE = GPU::N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_chunks + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
-		auto finalizeSell = [&](
+		const auto scanSELL = [&](
 			const char* label,
-			const auto& d_nbrCount,
-			auto& d_nbrChunkMaxCount,
-			auto& d_nbrChunkFormat,
+			const auto& d_nbrChunkMaxCount,
+			const auto& d_nbrChunkFormat,
 			auto& d_nbrChunkOffsets,
-			auto& d_nbrListDelta16,
-			auto& d_nbrListAbs32,
-			uint64_t& N_total,
-			uint64_t& N_packed,
-			uint64_t& N_delta16,
-			uint64_t& N_abs32)
+			uint64_t* const d_formatTotalsOut)
 		{
-			uint64_t totals[2]{};
 			for (uint8_t format = 0; format < 2; format++)
 			{
-				GPU::Copy_HostToDevice(d_nbrChunkOffsetsScratch, &zero, 1, stream_);
+				GPU::MemsetZero(d_nbrChunkOffsetsScratch, 1, stream_);
 				thrust::transform_inclusive_scan(
 					thrust::cuda::par.on(stream_),
 					thrust::make_zip_iterator(thrust::make_tuple(
@@ -450,86 +498,118 @@ void SimBackend_GPU::FinalizeNeighborLists_Count()
 					d_nbrChunkOffsetsScratch, d_nbrChunkFormat.Data(), format,
 					N_chunks, d_nbrChunkOffsets.Data());
 				GPU::CheckLastKernel(label);
-				GPU::Copy_DeviceToHost(&totals[format],
-					d_nbrChunkOffsetsScratch + N_chunks, 1, stream_);
+				GPU::Check(
+					cudaMemcpyAsync(
+						&d_formatTotalsOut[format], d_nbrChunkOffsetsScratch + N_chunks,
+						sizeof(uint64_t), cudaMemcpyDeviceToDevice, stream_),
+					"cudaMemcpyAsync() SELL32 total");
 			}
+		};
 
-			N_total = thrust::transform_reduce(
-				thrust::cuda::par.on(stream_),
-				thrust::device_pointer_cast(d_nbrCount.Data()),
-				thrust::device_pointer_cast(d_nbrCount.Data() + N_F_),
-				ToU64{}, uint64_t{ 0 }, thrust::plus<uint64_t>{});
-			GPU::StreamSync(stream_);
+		scanSELL("Finalize SELL32 FF", d_nbrChunkMaxCountFF_, d_nbrChunkFormatFF_,
+			d_nbrChunkOffsetsFF_, d_finalizeTotals->N_formatEntriesFF);
+		scanSELL("Finalize SELL32 FB", d_nbrChunkMaxCountFB_, d_nbrChunkFormatFB_,
+			d_nbrChunkOffsetsFB_, d_finalizeTotals->N_formatEntriesFB);
+		scanSELL("Finalize SELL32 FR", d_nbrChunkMaxCountFR_, d_nbrChunkFormatFR_,
+			d_nbrChunkOffsetsFR_, d_finalizeTotals->N_formatEntriesFR);
 
-			N_delta16 = totals[static_cast<uint8_t>(GPU::NbrChunkFormat::Delta16x2)];
-			N_abs32 = totals[static_cast<uint8_t>(GPU::NbrChunkFormat::Abs32)];
+		const uint32_t N_sumGrid = std::min((N_F_ + N_BLOCK_SIZE - 1u) / N_BLOCK_SIZE, 1024u);
+		K_SumSELLNeighborCounts3<<<N_sumGrid, N_BLOCK_SIZE, 0, stream_>>>(
+			d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+			N_F_, d_finalizeTotals);
+		GPU::CheckLastKernel("K_SumSELLNeighborCounts3()");
+	}
+
+	// build CSR offsets for rigid source neighbors
+	const auto scanCSR = [&](auto& d_nbrCount, auto& d_nbrOffsets, uint64_t* const d_totalOut)
+	{
+		GPU::MemsetZero(d_nbrOffsets.Data(), 1, stream_);
+		if (N_R_ == 0) { return; }
+
+		thrust::transform_inclusive_scan(
+			thrust::cuda::par.on(stream_),
+			thrust::device_pointer_cast(d_nbrCount.Data()),
+			thrust::device_pointer_cast(d_nbrCount.Data() + N_R_),
+			thrust::device_pointer_cast(d_nbrOffsets.Data() + 1),
+			ToU64{}, thrust::plus<uint64_t>{});
+		GPU::Check(
+			cudaMemcpyAsync(
+				d_totalOut, d_nbrOffsets.Data() + N_R_,
+				sizeof(uint64_t), cudaMemcpyDeviceToDevice, stream_),
+			"cudaMemcpyAsync() CSR total");
+	};
+
+	scanCSR(d_nbrCountRF_, d_nbrOffsetsRF_, &d_finalizeTotals->N_totalRF);
+	scanCSR(d_nbrCountRB_, d_nbrOffsetsRB_, &d_finalizeTotals->N_totalRB);
+	scanCSR(d_nbrCountRR_, d_nbrOffsetsRR_, &d_finalizeTotals->N_totalRR);
+
+	// single host readback for all SELL32 and CSR totals
+	NbrListTotals h_totals{};
+	if (N_F_ > 0 || N_R_ > 0)
+	{
+		GPU::Copy_DeviceToHost(&h_totals, d_finalizeTotals, 1, stream_);
+		GPU::StreamSync(stream_);
+	}
+
+	if (N_F_ > 0)
+	{
+		const auto growSELL = [&](auto& buffer, const uint64_t required)
+		{
+			if (required <= buffer.Size()) { return; }
+			buffer.Resize(Sim::CheckedCapacityWithSlack(
+				required,
+				Base::ExtraPercent(required, extraAllocCapacityPct_),
+				std::numeric_limits<uint64_t>::max(),
+				"GPU SELL reserve"));
+		};
+
+		const auto applySELLTotals = [&](
+			const uint64_t delta16Total, const uint64_t abs32Total, const uint64_t countTotal,
+			auto& d_nbrListDelta16, auto& d_nbrListAbs32,
+			uint64_t& N_total, uint64_t& N_packed, uint64_t& N_delta16, uint64_t& N_abs32)
+		{
+			N_total = countTotal;
+			N_delta16 = delta16Total;
+			N_abs32 = abs32Total;
 			N_packed = Sim::CheckedParticleAdd(
 				Sim::CheckedParticleMultiply(
 					N_delta16, sizeof(uint16_t), "GPU SELL packed bytes"),
 				Sim::CheckedParticleMultiply(
 					N_abs32, sizeof(uint32_t), "GPU SELL packed bytes"),
 				"GPU SELL packed bytes");
-
-			auto grow = [&](auto& buffer, const uint64_t required)
-			{
-				if (required <= buffer.Size()) { return; }
-				buffer.Resize(Sim::CheckedCapacityWithSlack(
-					required,
-					Base::ExtraPercent(required, extraAllocCapacityPct_),
-					std::numeric_limits<uint64_t>::max(),
-					"GPU SELL reserve"));
-			};
-			grow(d_nbrListDelta16, N_delta16);
-			grow(d_nbrListAbs32, N_abs32);
+			growSELL(d_nbrListDelta16, N_delta16);
+			growSELL(d_nbrListAbs32, N_abs32);
 		};
 
-		finalizeSell("Finalize SELL32 FF", d_nbrCountFF_, d_nbrChunkMaxCountFF_,
-			d_nbrChunkFormatFF_, d_nbrChunkOffsetsFF_,
-			d_nbrListDelta16FF_, d_nbrListAbs32FF_,
-			N_totalFF_, N_packedFF_, N_delta16FF_, N_abs32FF_);
-		finalizeSell("Finalize SELL32 FB", d_nbrCountFB_, d_nbrChunkMaxCountFB_,
-			d_nbrChunkFormatFB_, d_nbrChunkOffsetsFB_,
-			d_nbrListDelta16FB_, d_nbrListAbs32FB_,
-			N_totalFB_, N_packedFB_, N_delta16FB_, N_abs32FB_);
-		finalizeSell("Finalize SELL32 FR", d_nbrCountFR_, d_nbrChunkMaxCountFR_,
-			d_nbrChunkFormatFR_, d_nbrChunkOffsetsFR_,
-			d_nbrListDelta16FR_, d_nbrListAbs32FR_,
-			N_totalFR_, N_packedFR_, N_delta16FR_, N_abs32FR_);
+		const uint8_t idxDelta16 = static_cast<uint8_t>(GPU::NbrChunkFormat::Delta16x2);
+		const uint8_t idxAbs32 = static_cast<uint8_t>(GPU::NbrChunkFormat::Abs32);
+		applySELLTotals(
+			h_totals.N_formatEntriesFF[idxDelta16], h_totals.N_formatEntriesFF[idxAbs32], h_totals.N_totalFF,
+			d_nbrListDelta16FF_, d_nbrListAbs32FF_, N_totalFF_, N_packedFF_, N_delta16FF_, N_abs32FF_);
+		applySELLTotals(
+			h_totals.N_formatEntriesFB[idxDelta16], h_totals.N_formatEntriesFB[idxAbs32], h_totals.N_totalFB,
+			d_nbrListDelta16FB_, d_nbrListAbs32FB_, N_totalFB_, N_packedFB_, N_delta16FB_, N_abs32FB_);
+		applySELLTotals(
+			h_totals.N_formatEntriesFR[idxDelta16], h_totals.N_formatEntriesFR[idxAbs32], h_totals.N_totalFR,
+			d_nbrListDelta16FR_, d_nbrListAbs32FR_, N_totalFR_, N_packedFR_, N_delta16FR_, N_abs32FR_);
 	}
 
-	// build CSR offsets and storage for rigid source neighbors
-	const auto finalizeCSR = [&](auto& d_nbrCount, auto& d_nbrOffsets,
-		auto& d_nbrList, uint64_t& N_total)
+	const auto applyCSRTotals = [&](const uint64_t countTotal, auto& d_nbrList, uint64_t& N_total)
+	{
+		N_total = countTotal;
+		if (N_total > d_nbrList.Size())
 		{
-			GPU::Copy_HostToDevice(d_nbrOffsets.Data(), &zero, 1, stream_);
-			if (N_R_ == 0)
-			{
-				N_total = 0;
-				return;
-			}
+			d_nbrList.Resize(Sim::CheckedCapacityWithSlack(
+				N_total,
+				Base::ExtraPercent(N_total, extraAllocCapacityPct_),
+				std::numeric_limits<uint64_t>::max(),
+				"GPU CSR reserve"));
+		}
+	};
 
-			thrust::transform_inclusive_scan(
-				thrust::cuda::par.on(stream_),
-				thrust::device_pointer_cast(d_nbrCount.Data()),
-				thrust::device_pointer_cast(d_nbrCount.Data() + N_R_),
-				thrust::device_pointer_cast(d_nbrOffsets.Data() + 1),
-				ToU64{}, thrust::plus<uint64_t>{});
-			GPU::Copy_DeviceToHost(&N_total, d_nbrOffsets.Data() + N_R_, 1, stream_);
-			GPU::StreamSync(stream_);
-			if (N_total > d_nbrList.Size())
-			{
-				d_nbrList.Resize(Sim::CheckedCapacityWithSlack(
-					N_total,
-					Base::ExtraPercent(N_total, extraAllocCapacityPct_),
-					std::numeric_limits<uint64_t>::max(),
-					"GPU CSR reserve"));
-			}
-		};
-
-	finalizeCSR(d_nbrCountRF_, d_nbrOffsetsRF_, d_nbrListRF_, N_totalRF_);
-	finalizeCSR(d_nbrCountRB_, d_nbrOffsetsRB_, d_nbrListRB_, N_totalRB_);
-	finalizeCSR(d_nbrCountRR_, d_nbrOffsetsRR_, d_nbrListRR_, N_totalRR_);
-	GPU::StreamSync(stream_);
+	applyCSRTotals(h_totals.N_totalRF, d_nbrListRF_, N_totalRF_);
+	applyCSRTotals(h_totals.N_totalRB, d_nbrListRB_, N_totalRB_);
+	applyCSRTotals(h_totals.N_totalRR, d_nbrListRR_, N_totalRR_);
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -837,8 +917,6 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Count(const SimParams& par
 		N_nonEmptyCellsAny_,
 		be_.N_F_, be_.N_B_, be_.N_R_, N_ownedR, be_.stream_,
 		be_.d_nbrCountRF_.Data(), be_.d_nbrCountRB_.Data(), be_.d_nbrCountRR_.Data());
-
-	GPU::StreamSync(be_.stream_);
 }
 
 void NeighborSearch_CellLinkedList_Compact_GPU::Query_Fill(const SimParams& params)
@@ -907,8 +985,6 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Fill(const SimParams& para
 	#if defined(_DEBUG)
 	CheckNbrListErrorFlag(be_.d_nbrOverflowFlag_, be_.stream_,
 		"GPU compact CLL SELL32 fill-query");
-	#else
-	GPU::StreamSync(be_.stream_);
 	#endif
 }
 
@@ -1084,7 +1160,11 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 	particlesMatchCurrentCellOrder_ = true;
 	cellIdsAvailableForReuse_ = true;
 
-	GPU::StreamSync(be_.stream_);
+	// sync before destroying local d_solverFieldScratch when permuting all solver fields
+	if (permuteSolverFields && N_F > 0)
+	{
+		GPU::StreamSync(be_.stream_);
+	}
 }
 
 Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_GPU::GetMemUsage() const

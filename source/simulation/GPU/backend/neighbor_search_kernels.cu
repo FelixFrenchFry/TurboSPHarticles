@@ -1,6 +1,7 @@
 // neighbor_search_kernels.cu
 
 // external
+#include <cstring>
 #include <cuda_runtime.h>
 #include <cmath>
 
@@ -13,32 +14,36 @@
 
 namespace GPU
 {
-	__constant__ uint32_t c_ns_N_F;
-	__constant__ uint32_t c_ns_N_B;
-	__constant__ uint32_t c_ns_N_R;
-	__constant__ float c_ns_kernelRadius;
-	__constant__ float c_ns_kernelRadiusSqu;
-	__constant__ float c_ns_cellSize;
-	__constant__ float c_ns_cellSizeInv;
-	__constant__ uint32_t c_ns_cellQueryReach;
-	__constant__ float c_ns_xBoxOrig;
-	__constant__ float c_ns_yBoxOrig;
-	__constant__ float c_ns_zBoxOrig;
-	__constant__ int32_t c_ns_cellOrigX;
-	__constant__ int32_t c_ns_cellOrigY;
-	__constant__ int32_t c_ns_cellOrigZ;
-	__constant__ uint32_t c_ns_N_dimX;
-	__constant__ uint32_t c_ns_N_dimY;
-	__constant__ uint32_t c_ns_N_dimZ;
-	__constant__ uint32_t c_ns_N_cells;
-	__constant__ uint32_t c_ns_EMPTY;
-
 	struct CellIdKeyFormat
 	{
 		uint32_t N_spatialBits;
 		uint32_t N_partitions;
 	};
-	__constant__ CellIdKeyFormat c_ns_cellIdKeyFormat;
+
+	struct NSConstants
+	{
+		uint32_t N_F;
+		uint32_t N_B;
+		uint32_t N_R;
+		float kernelRadius;
+		float kernelRadiusSqu;
+		float cellSize;
+		float cellSizeInv;
+		uint32_t cellQueryReach;
+		float xBoxOrig;
+		float yBoxOrig;
+		float zBoxOrig;
+		int32_t cellOrigX;
+		int32_t cellOrigY;
+		int32_t cellOrigZ;
+		uint32_t N_dimX;
+		uint32_t N_dimY;
+		uint32_t N_dimZ;
+		uint32_t N_cells;
+		uint32_t EMPTY;
+		CellIdKeyFormat cellIdKeyFormat;
+	};
+	__constant__ NSConstants c_ns;
 
 	void NeighborSearch_ReloadConstants(
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
@@ -49,33 +54,54 @@ namespace GPU
 		const uint32_t N_spatialCellIdBits, const uint32_t N_cellIdPartitions,
 		cudaStream_t stream)
 	{
-		float kernelRadiusSqu = kernelRadius * kernelRadius;
-		float cellSizeInv = (cellSize == 0.0f) ? 0.0f : (1.0f / cellSize);
-		const CellIdKeyFormat cellIdKeyFormat{ N_spatialCellIdBits, N_cellIdPartitions };
+		NSConstants next{};
+		next.N_F = N_F;
+		next.N_B = N_B;
+		next.N_R = N_R;
+		next.kernelRadius = kernelRadius;
+		next.kernelRadiusSqu = kernelRadius * kernelRadius;
+		next.cellSize = cellSize;
+		next.cellSizeInv = (cellSize == 0.0f) ? 0.0f : (1.0f / cellSize);
+		next.cellQueryReach = cellQueryReach;
+		next.xBoxOrig = xBoxOrig;
+		next.yBoxOrig = yBoxOrig;
+		next.zBoxOrig = zBoxOrig;
+		next.cellOrigX = cellFrame.cellOrigX;
+		next.cellOrigY = cellFrame.cellOrigY;
+		next.cellOrigZ = cellFrame.cellOrigZ;
+		next.N_dimX = cellFrame.N_dimX;
+		next.N_dimY = cellFrame.N_dimY;
+		next.N_dimZ = cellFrame.N_dimZ;
+		next.N_cells = N_cells;
+		next.EMPTY = EMPTY;
+		next.cellIdKeyFormat = CellIdKeyFormat{ N_spatialCellIdBits, N_cellIdPartitions };
 
-		// store values in constant memory on the GPU
-		GPU::Check(cudaMemcpyToSymbol(c_ns_N_F, &N_F, sizeof(uint32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_N_B, &N_B, sizeof(uint32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_N_R, &N_R, sizeof(uint32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_kernelRadius, &kernelRadius, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_kernelRadiusSqu, &kernelRadiusSqu, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_cellSize, &cellSize, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_cellSizeInv, &cellSizeInv, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_cellQueryReach, &cellQueryReach, sizeof(uint32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_xBoxOrig, &xBoxOrig, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_yBoxOrig, &yBoxOrig, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_zBoxOrig, &zBoxOrig, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_cellOrigX, &cellFrame.cellOrigX, sizeof(int32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_cellOrigY, &cellFrame.cellOrigY, sizeof(int32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_cellOrigZ, &cellFrame.cellOrigZ, sizeof(int32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_N_dimX, &cellFrame.N_dimX, sizeof(uint32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_N_dimY, &cellFrame.N_dimY, sizeof(uint32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_N_dimZ, &cellFrame.N_dimZ, sizeof(uint32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_N_cells, &N_cells, sizeof(uint32_t)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_cellIdKeyFormat, &cellIdKeyFormat, sizeof(CellIdKeyFormat)));
-		GPU::Check(cudaMemcpyToSymbol(c_ns_EMPTY, &EMPTY, sizeof(uint32_t)));
+		// skip upload when the last upload on this device and stream already holds these values
+		static int s_cachedDevice = -1;
+		static cudaStream_t s_cachedStream = nullptr;
+		static bool s_cachedValid = false;
+		static NSConstants s_cached{};
 
-		GPU::StreamSync(stream);
+		int curDevice = 0;
+		GPU::Check(cudaGetDevice(&curDevice), "cudaGetDevice()");
+		if (s_cachedValid && s_cachedDevice == curDevice && s_cachedStream == stream &&
+			std::memcmp(&s_cached, &next, sizeof(NSConstants)) == 0)
+		{
+			return;
+		}
+
+		s_cachedValid = false;
+		s_cached = next;
+		s_cachedDevice = curDevice;
+		s_cachedStream = stream;
+
+		// upload as a single asynchronous constant-memory copy ordered on the active stream
+		GPU::Check(
+			cudaMemcpyToSymbolAsync(
+				c_ns, &s_cached, sizeof(NSConstants), 0,
+				cudaMemcpyHostToDevice, stream),
+			"cudaMemcpyToSymbolAsync(c_ns)");
+		s_cachedValid = true;
 	}
 
 	// ------------------------------------------------------------------------------------------------
@@ -339,14 +365,14 @@ namespace GPU
 	uint64_t MapToCellId(
 		const int cx, const int cy, const int cz)
 	{
-		const int lx = cx - c_ns_cellOrigX;
-		const int ly = cy - c_ns_cellOrigY;
-		const int lz = cz - c_ns_cellOrigZ;
+		const int lx = cx - c_ns.cellOrigX;
+		const int ly = cy - c_ns.cellOrigY;
+		const int lz = cz - c_ns.cellOrigZ;
 
 		// particles outside the frame left the domain and stay out of the grid
-		if (lx < 0 || static_cast<uint32_t>(lx) >= c_ns_N_dimX ||
-			ly < 0 || static_cast<uint32_t>(ly) >= c_ns_N_dimY ||
-			lz < 0 || static_cast<uint32_t>(lz) >= c_ns_N_dimZ)
+		if (lx < 0 || static_cast<uint32_t>(lx) >= c_ns.N_dimX ||
+			ly < 0 || static_cast<uint32_t>(ly) >= c_ns.N_dimY ||
+			lz < 0 || static_cast<uint32_t>(lz) >= c_ns.N_dimZ)
 		{
 			return Sim::CELL_ID_OUT_OF_FRAME;
 		}
@@ -361,7 +387,7 @@ namespace GPU
 	__device__ __forceinline__
 	uint64_t CellIdFromSortKey(const uint64_t sortKey)
 	{
-		const uint32_t N_spatialBits = c_ns_cellIdKeyFormat.N_spatialBits;
+		const uint32_t N_spatialBits = c_ns.cellIdKeyFormat.N_spatialBits;
 		const uint64_t spatialMask = (1ull << N_spatialBits) - 1ull;
 		return (sortKey & spatialMask) | ((sortKey >> N_spatialBits) << Sim::N_MORTON_CELL_ID_BITS);
 	}
@@ -577,9 +603,9 @@ namespace GPU
 		const float y0 = yPosF[srcBegin];
 		const float z0 = zPosF[srcBegin];
 
-		const int cx = FloorToInt(x0 * c_ns_cellSizeInv);
-		const int cy = FloorToInt(y0 * c_ns_cellSizeInv);
-		const int cz = FloorToInt(z0 * c_ns_cellSizeInv);
+		const int cx = FloorToInt(x0 * c_ns.cellSizeInv);
+		const int cy = FloorToInt(y0 * c_ns.cellSizeInv);
+		const int cz = FloorToInt(z0 * c_ns.cellSizeInv);
 
 		uint64_t litMaxCellId = 0xffffffffffffffffull;
 		uint64_t bigMinCellId = 0;
@@ -658,9 +684,9 @@ namespace GPU
 		const float y0 = yPosF[srcBegin];
 		const float z0 = zPosF[srcBegin];
 
-		const int cx = FloorToInt(x0 * c_ns_cellSizeInv);
-		const int cy = FloorToInt(y0 * c_ns_cellSizeInv);
-		const int cz = FloorToInt(z0 * c_ns_cellSizeInv);
+		const int cx = FloorToInt(x0 * c_ns.cellSizeInv);
+		const int cy = FloorToInt(y0 * c_ns.cellSizeInv);
+		const int cz = FloorToInt(z0 * c_ns.cellSizeInv);
 
 		// particles that left the domain query no cells, the frame cannot address them
 		if (MapToCellId(cx, cy, cz) == Sim::CELL_ID_OUT_OF_FRAME)
@@ -674,7 +700,7 @@ namespace GPU
 
 		const uint32_t loAny = queryLoAnyByCellF[cF];
 		const uint32_t hiAny = queryHiAnyByCellF[cF];
-		const int cellQueryReach = static_cast<int>(c_ns_cellQueryReach);
+		const int cellQueryReach = static_cast<int>(c_ns.cellQueryReach);
 
 		uint32_t s = 0;
 		for (int rz = -cellQueryReach; rz <= cellQueryReach; rz++)
@@ -709,7 +735,7 @@ namespace GPU
 		}
 
 		// halo particles of the same stencil cells follow in their own cells, marked by the halo bit
-		if (c_ns_cellIdKeyFormat.N_partitions > 1u)
+		if (c_ns.cellIdKeyFormat.N_partitions > 1u)
 		{
 			for (int rz = -cellQueryReach; rz <= cellQueryReach; rz++)
 			{
@@ -759,15 +785,15 @@ namespace GPU
 		const float z = zPos[i];
 
 		// compute cell coordinates
-		const int cx = FloorToInt(x * c_ns_cellSizeInv);
-		const int cy = FloorToInt(y * c_ns_cellSizeInv);
-		const int cz = FloorToInt(z * c_ns_cellSizeInv);
+		const int cx = FloorToInt(x * c_ns.cellSizeInv);
+		const int cy = FloorToInt(y * c_ns.cellSizeInv);
+		const int cz = FloorToInt(z * c_ns.cellSizeInv);
 
 		// shift the flags down to the bits reached by this frame for radix sorting
 		// (the halo bit keeps every halo particle behind the owned ones)
 		const uint64_t cid = MapToCellId(cx, cy, cz);
 		const uint64_t flags = (cid & Sim::CELL_ID_OUT_OF_FRAME) | ((i >= N_owned) ? Sim::CELL_ID_HALO : 0u);
-		const uint32_t flagShift = Sim::N_MORTON_CELL_ID_BITS - c_ns_cellIdKeyFormat.N_spatialBits;
+		const uint32_t flagShift = Sim::N_MORTON_CELL_ID_BITS - c_ns.cellIdKeyFormat.N_spatialBits;
 		cellId[i] = (cid & (Sim::CELL_ID_OUT_OF_FRAME - 1u)) | (flags >> flagShift);
 		sortedParticleIdx[i] = i;
 	}
@@ -865,7 +891,7 @@ namespace GPU
 					const float dz = z - zPosF[j];
 					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-					if (distSqu <= c_ns_kernelRadiusSqu) // neighbor found
+					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
 					{
 						cntFF++;
 						minRefFF = (j < minRefFF) ? j : minRefFF;
@@ -894,7 +920,7 @@ namespace GPU
 					const float dz = z - zPosB[j];
 					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-					if (distSqu <= c_ns_kernelRadiusSqu) // neighbor found
+					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
 					{
 						cntFB++;
 						minRefFB = (j < minRefFB) ? j : minRefFB;
@@ -904,11 +930,11 @@ namespace GPU
 			}
 
 			// FR count neighbors
-			if (c_ns_N_R > 0u)
+			if (c_ns.N_R > 0u)
 			{
 				// rigid particles are never halo particles, only the owned slots can hold them
 				const uint32_t N_ownedQueryCellSlots =
-					N_queryCellSlots / c_ns_cellIdKeyFormat.N_partitions;
+					N_queryCellSlots / c_ns.cellIdKeyFormat.N_partitions;
 
 				for (uint32_t s = 0; s < N_ownedQueryCellSlots; s++)
 				{
@@ -925,7 +951,7 @@ namespace GPU
 						const float dz = z - zPosR[j];
 						const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-						if (distSqu <= c_ns_kernelRadiusSqu) // neighbor found
+						if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
 						{
 							cntFR++;
 							minRefFR = (j < minRefFR) ? j : minRefFR;
@@ -1058,7 +1084,7 @@ namespace GPU
 				const float dz = z - zPosF[j];
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-				if (distSqu <= c_ns_kernelRadiusSqu) // neighbor found
+				if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
 				{
 					// add fluid neighbor to the list
 					StoreNeighbor_CompressedSell32(
@@ -1077,7 +1103,7 @@ namespace GPU
 				const float dz = z - zPosB[j];
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-				if (distSqu <= c_ns_kernelRadiusSqu) // neighbor found
+				if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
 				{
 					// add boundary neighbor to the list
 					StoreNeighbor_CompressedSell32(
@@ -1096,11 +1122,11 @@ namespace GPU
 			baseFB, lane, wrFB, rowGroupFB, formatFB, nbrListDelta16FB, nbrListAbs32FB);
 
 		// FR fill neighbor list
-		if (c_ns_N_R > 0u)
+		if (c_ns.N_R > 0u)
 		{
 			// rigid particles are never halo particles, only the owned slots can hold them
 			const uint32_t N_ownedQueryCellSlots =
-				N_queryCellSlots / c_ns_cellIdKeyFormat.N_partitions;
+				N_queryCellSlots / c_ns.cellIdKeyFormat.N_partitions;
 
 			for (uint32_t s = 0; s < N_ownedQueryCellSlots; s++)
 			{
@@ -1117,7 +1143,7 @@ namespace GPU
 					const float dz = z - zPosR[j];
 					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-					if (distSqu <= c_ns_kernelRadiusSqu) // neighbor found
+					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
 					{
 						// add rigid neighbor to the list
 						StoreNeighbor_CompressedSell32(
@@ -1163,7 +1189,7 @@ namespace GPU
 		uint16_t* __restrict__ nbrCountRR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= c_ns_N_R) { return; }
+		if (i >= c_ns.N_R) { return; }
 
 		// halo rigid particles keep empty lists
 		if (i >= N_ownedR)
@@ -1177,10 +1203,10 @@ namespace GPU
 		const float x = xPosR[i];
 		const float y = yPosR[i];
 		const float z = zPosR[i];
-		const int cx = FloorToInt(x * c_ns_cellSizeInv);
-		const int cy = FloorToInt(y * c_ns_cellSizeInv);
-		const int cz = FloorToInt(z * c_ns_cellSizeInv);
-		const int cellQueryReach = static_cast<int>(c_ns_cellQueryReach);
+		const int cx = FloorToInt(x * c_ns.cellSizeInv);
+		const int cy = FloorToInt(y * c_ns.cellSizeInv);
+		const int cz = FloorToInt(z * c_ns.cellSizeInv);
+		const int cellQueryReach = static_cast<int>(c_ns.cellQueryReach);
 		uint32_t cntRF = 0;
 		uint32_t cntRB = 0;
 		uint32_t cntRR = 0;
@@ -1197,7 +1223,7 @@ namespace GPU
 					if (cellId == Sim::CELL_ID_OUT_OF_FRAME) { continue; }
 
 					// owned and halo particles of a cell sit in separate cells, the halo ones marked by the halo bit
-					for (uint32_t part = 0; part < c_ns_cellIdKeyFormat.N_partitions; part++)
+					for (uint32_t part = 0; part < c_ns.cellIdKeyFormat.N_partitions; part++)
 					{
 						const uint64_t cellIdPart = (part == 0u) ? cellId : (cellId | Sim::CELL_ID_HALO);
 						const uint32_t cellAny = BinarySearchUniqueCellId(
@@ -1214,7 +1240,7 @@ namespace GPU
 							const float dy = y - yPosF[j];
 							const float dz = z - zPosF[j];
 							const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-							if (distSqu <= c_ns_kernelRadiusSqu)
+							if (distSqu <= c_ns.kernelRadiusSqu)
 							{
 								cntRF++;
 							}
@@ -1227,7 +1253,7 @@ namespace GPU
 							const float dy = y - yPosB[j];
 							const float dz = z - zPosB[j];
 							const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-							if (distSqu <= c_ns_kernelRadiusSqu)
+							if (distSqu <= c_ns.kernelRadiusSqu)
 							{
 								cntRB++;
 							}
@@ -1246,7 +1272,7 @@ namespace GPU
 								const float dy = y - yPosR[j];
 								const float dz = z - zPosR[j];
 								const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-								if (distSqu <= c_ns_kernelRadiusSqu)
+								if (distSqu <= c_ns.kernelRadiusSqu)
 								{
 									cntRR++;
 								}
@@ -1288,15 +1314,15 @@ namespace GPU
 		uint32_t* __restrict__ nbrListRR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= c_ns_N_R || i >= N_ownedR) { return; }
+		if (i >= c_ns.N_R || i >= N_ownedR) { return; }
 
 		const float x = xPosR[i];
 		const float y = yPosR[i];
 		const float z = zPosR[i];
-		const int cx = FloorToInt(x * c_ns_cellSizeInv);
-		const int cy = FloorToInt(y * c_ns_cellSizeInv);
-		const int cz = FloorToInt(z * c_ns_cellSizeInv);
-		const int cellQueryReach = static_cast<int>(c_ns_cellQueryReach);
+		const int cx = FloorToInt(x * c_ns.cellSizeInv);
+		const int cy = FloorToInt(y * c_ns.cellSizeInv);
+		const int cz = FloorToInt(z * c_ns.cellSizeInv);
+		const int cellQueryReach = static_cast<int>(c_ns.cellQueryReach);
 		uint64_t wrRF = nbrOffsetsRF[i];
 		uint64_t wrRB = nbrOffsetsRB[i];
 		uint64_t wrRR = nbrOffsetsRR[i];
@@ -1313,7 +1339,7 @@ namespace GPU
 					if (cellId == Sim::CELL_ID_OUT_OF_FRAME) { continue; }
 
 					// owned and halo particles of a cell sit in separate cells, the halo ones marked by the halo bit
-					for (uint32_t part = 0; part < c_ns_cellIdKeyFormat.N_partitions; part++)
+					for (uint32_t part = 0; part < c_ns.cellIdKeyFormat.N_partitions; part++)
 					{
 						const uint64_t cellIdPart = (part == 0u) ? cellId : (cellId | Sim::CELL_ID_HALO);
 						const uint32_t cellAny = BinarySearchUniqueCellId(
@@ -1330,7 +1356,7 @@ namespace GPU
 							const float dy = y - yPosF[j];
 							const float dz = z - zPosF[j];
 							const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-							if (distSqu <= c_ns_kernelRadiusSqu)
+							if (distSqu <= c_ns.kernelRadiusSqu)
 							{
 								nbrListRF[wrRF++] = j;
 							}
@@ -1343,7 +1369,7 @@ namespace GPU
 							const float dy = y - yPosB[j];
 							const float dz = z - zPosB[j];
 							const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-							if (distSqu <= c_ns_kernelRadiusSqu)
+							if (distSqu <= c_ns.kernelRadiusSqu)
 							{
 								nbrListRB[wrRB++] = j;
 							}
@@ -1362,7 +1388,7 @@ namespace GPU
 								const float dy = y - yPosR[j];
 								const float dz = z - zPosR[j];
 								const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-								if (distSqu <= c_ns_kernelRadiusSqu)
+								if (distSqu <= c_ns.kernelRadiusSqu)
 								{
 									nbrListRR[wrRR++] = j;
 								}

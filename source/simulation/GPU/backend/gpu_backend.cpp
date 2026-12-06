@@ -118,6 +118,10 @@ SimBackend_GPU::SimBackend_GPU(
 	GPU::Check(cudaStreamCreate(&stream_), "cudaStreamCreate()");
 	GPU::Check(cudaEventCreate(&solverSyncInnerBegin_), "cudaEventCreate()");
 	GPU::Check(cudaEventCreate(&solverSyncInnerEnd_), "cudaEventCreate()");
+	for (cudaEvent_t& ev : stageBenchEvents_)
+	{
+		GPU::Check(cudaEventCreate(&ev), "cudaEventCreate()");
+	}
 
 	neighborSearch_ = std::make_unique<NeighborSearch_CellLinkedList_Compact_GPU>(*this);
 	neighborSearch_->Init();
@@ -134,6 +138,14 @@ void SimBackend_GPU::SetSimDomainBounds(
 
 SimBackend_GPU::~SimBackend_GPU()
 {
+	for (cudaEvent_t& ev : stageBenchEvents_)
+	{
+		if (ev)
+		{
+			GPU::Check(cudaEventDestroy(ev), "cudaEventDestroy()");
+			ev = nullptr;
+		}
+	}
 	if (solverSyncInnerBegin_) { GPU::Check(cudaEventDestroy(solverSyncInnerBegin_), "cudaEventDestroy()"); }
 	if (solverSyncInnerEnd_) { GPU::Check(cudaEventDestroy(solverSyncInnerEnd_), "cudaEventDestroy()"); }
 	if (stream_)
@@ -2407,6 +2419,7 @@ void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
 		params.distHaloMode == Base::DistHaloMode::DoubleHalo);
 	if (bench)
 	{
+		GPU::StreamSync(stream_);
 		benchmarksTracker_.StopBench(Bench::BenchOp::ParticleData_Reordering);
 	}
 
@@ -2417,6 +2430,7 @@ void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
 	neighborSearch_->Construct(params);
 	if (bench)
 	{
+		GPU::StreamSync(stream_);
 		benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Construction);
 	}
 
@@ -2427,6 +2441,7 @@ void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
 	neighborSearch_->Query_Count(params);
 	FinalizeNeighborLists_Count();
 	neighborSearch_->Query_Fill(params);
+	GPU::StreamSync(stream_);
 	if (bench)
 	{
 		benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
@@ -2461,37 +2476,38 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 	for (uint64_t step = 0; step < N_steps; step++)
 	{
+		N_stageBenchEvents_ = 0;
+
 		GPU::ReloadConstants(params, stream_);
 
 		if (N_RB_ > 0)
 		{
-			benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_StateUpdate);
+			BeginStageBench(Bench::BenchOp::Rigid_StateUpdate);
 			UpdateRigidParticles();
-			GPU::StreamSync(stream_);
-			benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_StateUpdate);
+			EndStageBench(Bench::BenchOp::Rigid_StateUpdate);
 		}
 
 		if (N_F_ > 0 || N_B_ > 0)
 		{
 			// --- [ particle data re-ordering ] -------------------------------------------------------
 
-			benchmarksTracker_.StartBench(Bench::BenchOp::ParticleData_Reordering);
+			BeginStageBench(Bench::BenchOp::ParticleData_Reordering);
 			neighborSearch_->DataReOrder_SolverStep(params);
 			// update the synchronization plan for the reordered storage
 			ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(computeFirstHaloLayerPressAcc);
-			benchmarksTracker_.StopBench(Bench::BenchOp::ParticleData_Reordering);
+			EndStageBench(Bench::BenchOp::ParticleData_Reordering);
 
 			// --- [ neighbor search ] ------------------------------------------------------------------
 
-			benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Construction);
+			BeginStageBench(Bench::BenchOp::Neighbors_Construction);
 			neighborSearch_->Construct(params);
-			benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Construction);
+			EndStageBench(Bench::BenchOp::Neighbors_Construction);
 
-			benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Query);
+			BeginStageBench(Bench::BenchOp::Neighbors_Query);
 			neighborSearch_->Query_Count(params);
 			FinalizeNeighborLists_Count();
 			neighborSearch_->Query_Fill(params);
-			benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
+			EndStageBench(Bench::BenchOp::Neighbors_Query);
 		}
 		else
 		{
@@ -2514,7 +2530,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 		// --- [ density computations ] -----------------------------------------------------------------
 
-		benchmarksTracker_.StartBench(Bench::BenchOp::Density_Computation);
+		BeginStageBench(Bench::BenchOp::Density_Computation);
 		const auto computeDensity = [&](const uint32_t* const chunkIdxs, const uint32_t N_chunkIdxs)
 		{
 			GPU::Launch_Density(
@@ -2534,9 +2550,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_densityF_.Data());
 		};
 		computeDensity(outerChunkIdxs, N_outerChunks);
-
-		GPU::StreamSync(stream_);
-		benchmarksTracker_.StopBench(Bench::BenchOp::Density_Computation);
+		EndStageBench(Bench::BenchOp::Density_Computation);
 
 		if (distributedStep)
 		{
@@ -2552,18 +2566,17 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 		if (N_RB_ > 0)
 		{
-			benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
+			BeginStageBench(Bench::BenchOp::Rigid_ForceAccumulation);
 			GPU::Launch_ClearRigidForcesAndAddGravity(
 				d_massRB_.Data(), d_massInvRB_.Data(),
 				gravityRB.x, gravityRB.y, gravityRB.z,
 				N_RB_, stream_,
 				d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
 				d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());
-			GPU::StreamSync(stream_);
-			benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_ForceAccumulation);
+			EndStageBench(Bench::BenchOp::Rigid_ForceAccumulation);
 		}
 
-		benchmarksTracker_.StartBench(Bench::BenchOp::NonPressure_Acceleration);
+		BeginStageBench(Bench::BenchOp::NonPressure_Acceleration);
 		const auto computeNonPressureAcceleration = [&](const uint32_t* const chunkIdxs, const uint32_t N_chunkIdxs)
 		{
 			GPU::Launch_NonPressureAcceleration(
@@ -2586,9 +2599,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data());
 		};
 		computeNonPressureAcceleration(outerChunkIdxs, N_outerChunks);
-
-		GPU::StreamSync(stream_);
-		benchmarksTracker_.StopBench(Bench::BenchOp::NonPressure_Acceleration);
+		EndStageBench(Bench::BenchOp::NonPressure_Acceleration);
 
 		if (distributedStep)
 		{
@@ -2602,7 +2613,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 		if (N_RB_ > 0)
 		{
-			benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
+			BeginStageBench(Bench::BenchOp::Rigid_ForceAccumulation);
 			GPU::Launch_AccumulateRigidParticleNonPressureForces(
 				d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
 				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
@@ -2614,13 +2625,12 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				params.kernelRadiusSqu, solverConstants.cubicSplineAlpha,
 				params.massF, params.viscosityB, N_workR, stream_,
 				d_xForceR_.Data(), d_yForceR_.Data(), d_zForceR_.Data());
-			GPU::StreamSync(stream_);
-			benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_ForceAccumulation);
+			EndStageBench(Bench::BenchOp::Rigid_ForceAccumulation);
 		}
 
 		// --- [ source-term (density invariance) and diagonal elements ] -------------------------------
 
-		benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
+		BeginStageBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
 		const auto computeSourceAndDiagonal = [&](const uint32_t* const chunkIdxs, const uint32_t N_chunkIdxs)
 		{
 			GPU::Launch_SourceTermAndDiagonalElementAndPressureJacobiInit(
@@ -2643,9 +2653,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_sourceTermF_.Data(), d_diagElemF_.Data(), d_pressureF_.Data());
 		};
 		computeSourceAndDiagonal(outerChunkIdxs, N_outerChunks);
-
-		GPU::StreamSync(stream_);
-		benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
+		EndStageBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
 
 		if (distributedStep)
 		{
@@ -2658,7 +2666,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 		// --- [ relaxed Jacobi solver for pressure ] ---------------------------------------------------
 
-		benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
+		BeginStageBench(Bench::BenchOp::Pressure_JacobiSolver);
 
 		// reset solver-related variables
 		// (distributed ranks iterate on the global fluid particle count, so they all run the same iterations)
@@ -2675,6 +2683,9 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 		}
 		// (outer and inner error sums of distributed steps)
 		d_pressureSolveErrorSums_.Resize(2);
+
+		const bool isFixedIters = (params.solverTerminationCond == Base::SolverTerminationCond::FixedIters);
+		bool deferredReadFinalError = false;
 
 		while (N_globalF > 0) // Jacobi iteration loop
 		{
@@ -2734,9 +2745,9 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 			// fixed iterations only read the error sums of the last one
 			// (and iterations below minSolverIters cannot terminate, so they skip them too)
+			const bool fixedWillEnd = isFixedIters && TerminationConditionSatisfied(params);
 			const bool computeErrors = N_solverIters_ >= params.minSolverIters &&
-				(params.solverTerminationCond != Base::SolverTerminationCond::FixedIters ||
-				 TerminationConditionSatisfied(params));
+				(!isFixedIters || fixedWillEnd);
 
 			// update system vector and pressure
 			const auto updatePressure = [&](
@@ -2781,6 +2792,13 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 			if (computeErrors)
 			{
+				// on serial fixed-iteration steps, defer error readback to the single end-of-step sync
+				if (!distributedStep && fixedWillEnd)
+				{
+					deferredReadFinalError = true;
+					break;
+				}
+
 				GPU::Copy_DeviceToHost(&errorSums, d_pressureSolveErrorSums_.Data(), 1, stream_);
 				PressureSolveErrorSums innerErrorSums{};
 				if (distributedStep)
@@ -2819,12 +2837,11 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 			if (TerminationConditionSatisfied(params)) { break; }
 		}
-		GPU::StreamSync(stream_);
-		benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
+		EndStageBench(Bench::BenchOp::Pressure_JacobiSolver);
 
 		// --- [ finalize pressure acceleration for integration ] ---------------------------------------
 
-		benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_Acceleration);
+		BeginStageBench(Bench::BenchOp::Pressure_Acceleration);
 		GPU::Launch_PressureAcceleration(
 			d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
 			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
@@ -2840,13 +2857,11 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
 			N_workF, N_B_, N_R_, nullptr, 0, nullptr, stream_,
 			d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data());
-
-		GPU::StreamSync(stream_);
-		benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_Acceleration);
+		EndStageBench(Bench::BenchOp::Pressure_Acceleration);
 
 		if (N_RB_ > 0)
 		{
-			benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
+			BeginStageBench(Bench::BenchOp::Rigid_ForceAccumulation);
 			GPU::Launch_AccumulateRigidParticlePressureForces(
 				d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
 				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
@@ -2873,32 +2888,47 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				N_RB_, N_workR, stream_,
 				d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
 				d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());
-			GPU::StreamSync(stream_);
-			benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_ForceAccumulation);
+			EndStageBench(Bench::BenchOp::Rigid_ForceAccumulation);
 		}
 
 		// --- [ velocity and position updates ] --------------------------------------------------------
 
 		// integrate owned fluid particles only in distributed steps
-		benchmarksTracker_.StartBench(Bench::BenchOp::Particle_Integration);
+		BeginStageBench(Bench::BenchOp::Particle_Integration);
 		GPU::Launch_Integration(
 			d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data(),
 			d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data(),
 			N_workF, N_B_, stream_,
 			d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
 			d_xVelF_.Data(), d_yVelF_.Data(), d_zVelF_.Data());
-
-		GPU::StreamSync(stream_);
-		benchmarksTracker_.StopBench(Bench::BenchOp::Particle_Integration);
+		EndStageBench(Bench::BenchOp::Particle_Integration);
 
 		// distributed rigid bodies are integrated after their forces are reduced across ranks
 		if (N_RB_ > 0 && !distributedStep)
 		{
-			benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_StateUpdate);
+			BeginStageBench(Bench::BenchOp::Rigid_StateUpdate);
 			IntegrateRigidBodies(params.timeStep);
 			UpdateRigidParticles();
+			EndStageBench(Bench::BenchOp::Rigid_StateUpdate);
+		}
+
+		if (!distributedStep)
+		{
+			PressureSolveErrorSums deferredErrorSums{};
+			if (deferredReadFinalError)
+			{
+				GPU::Copy_DeviceToHost(&deferredErrorSums, d_pressureSolveErrorSums_.Data(), 1, stream_);
+			}
 			GPU::StreamSync(stream_);
-			benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_StateUpdate);
+
+			if (deferredReadFinalError)
+			{
+				avgRelDensityErrorF_raw_ = static_cast<float>(deferredErrorSums.raw) / static_cast<float>(N_F_);
+				avgRelDensityErrorF_pos_ = static_cast<float>(deferredErrorSums.pos) / static_cast<float>(N_F_);
+				avgRelDensityErrorF_abs_ = static_cast<float>(deferredErrorSums.abs) / static_cast<float>(N_F_);
+			}
+
+			FlushStageBench();
 		}
 	}
 
@@ -3372,6 +3402,48 @@ void SimBackend_GPU::EndFluidFieldSync(const Bench::BenchOp innerOp)
 	const uint64_t innerNs = std::min(wallNs, static_cast<uint64_t>(std::max(0.0, static_cast<double>(innerMs) * 1e6)));
 	benchmarksTracker_.AddTimingSample(innerOp, innerNs);
 	benchmarksTracker_.AddTimingSample(Bench::BenchOp::Dist_HaloFieldExchange, wallNs - innerNs);
+}
+
+void SimBackend_GPU::BeginStageBench(const Bench::BenchOp op)
+{
+	if (distributedFluidSolverSync_ != nullptr)
+	{
+		benchmarksTracker_.StartBench(op);
+		return;
+	}
+
+	// the first stage of a serial step stamps its begin, every later stage begins at the end of the previous one
+	if (N_stageBenchEvents_ == 0)
+	{
+		GPU::Check(cudaEventRecord(stageBenchEvents_[0], stream_), "cudaEventRecord()");
+		N_stageBenchEvents_ = 1;
+	}
+}
+
+void SimBackend_GPU::EndStageBench(const Bench::BenchOp op)
+{
+	if (distributedFluidSolverSync_ != nullptr)
+	{
+		GPU::StreamSync(stream_);
+		benchmarksTracker_.StopBench(op);
+		return;
+	}
+
+	stageBenchOps_[N_stageBenchEvents_] = op;
+	GPU::Check(cudaEventRecord(stageBenchEvents_[N_stageBenchEvents_], stream_), "cudaEventRecord()");
+	N_stageBenchEvents_++;
+}
+
+void SimBackend_GPU::FlushStageBench()
+{
+	for (uint32_t i = 1; i < N_stageBenchEvents_; i++)
+	{
+		float stageMs = 0.0f;
+		GPU::Check(cudaEventElapsedTime(&stageMs, stageBenchEvents_[i - 1], stageBenchEvents_[i]), "cudaEventElapsedTime()");
+		const uint64_t stageNs = static_cast<uint64_t>(std::max(0.0, static_cast<double>(stageMs) * 1e6));
+		benchmarksTracker_.AddTimingSample(stageBenchOps_[i], stageNs);
+	}
+	N_stageBenchEvents_ = 0;
 }
 
 void SimBackend_GPU::SynchronizeFluidParticleFlagsToHalos(

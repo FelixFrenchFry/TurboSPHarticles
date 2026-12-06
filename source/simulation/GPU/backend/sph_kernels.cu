@@ -2,6 +2,7 @@
 
 // external
 #include <cfloat>
+#include <cstring>
 #include <cuda_runtime.h>
 
 // internal
@@ -14,22 +15,6 @@
 
 namespace GPU
 {
-	__constant__ float c_timeStep;
-	__constant__ float c_sizeB;
-	__constant__ float c_restDensity;
-	__constant__ float c_restDensitySquInv;
-	__constant__ float c_massF;
-	__constant__ float c_pressGamma;
-	__constant__ float c_jacobiOmega;
-	__constant__ float c_jacobiWarmStart;
-	__constant__ float c_viscosityF;
-	__constant__ float c_viscosityB;
-	__constant__ float c_xGravity;
-	__constant__ float c_yGravity;
-	__constant__ float c_zGravity;
-	__constant__ float c_sizeSquEps;
-	__constant__ float c_weightScale;
-
 	// cubic-spline gradient coefficients per unit distance
 	struct KernelConstants_CubicSpline
 	{
@@ -39,7 +24,27 @@ namespace GPU
 		float innerOffset;
 		float outerScale;
 	};
-	__constant__ KernelConstants_CubicSpline c_kernelConstants;
+
+	struct SPHConstants
+	{
+		float timeStep;
+		float sizeB;
+		float restDensity;
+		float restDensitySquInv;
+		float massF;
+		float pressGamma;
+		float jacobiOmega;
+		float jacobiWarmStart;
+		float viscosityF;
+		float viscosityB;
+		float xGravity;
+		float yGravity;
+		float zGravity;
+		float sizeSquEps;
+		float weightScale;
+		KernelConstants_CubicSpline kernelConstants;
+	};
+	__constant__ SPHConstants c_sph;
 
 	void ReloadConstants(const Sim::SimParams& params, cudaStream_t stream)
 	{
@@ -49,30 +54,56 @@ namespace GPU
 		const float restDensitySquInv = solverConstants.restDensitySquInv;
 		const float sizeSquEps = 0.01f * solverConstants.sizeSquF;
 		const float weightScale = cubicSplineAlpha * sizeInvF * sizeInvF * sizeInvF;
-		const KernelConstants_CubicSpline kernelConstants{
+
+		SPHConstants next{};
+		next.timeStep = params.timeStep;
+		next.sizeB = params.particleSizeB;
+		next.restDensity = params.restDensity;
+		next.restDensitySquInv = restDensitySquInv;
+		next.massF = params.massF;
+		next.pressGamma = params.pressGamma;
+		next.jacobiOmega = params.jacobiOmega;
+		next.jacobiWarmStart = params.jacobiWarmStart;
+		next.viscosityF = params.viscosityF;
+		next.viscosityB = params.viscosityB;
+		next.xGravity = params.gravity.x;
+		next.yGravity = params.gravity.y;
+		next.zGravity = params.gravity.z;
+		next.sizeSquEps = sizeSquEps;
+		next.weightScale = weightScale;
+		next.kernelConstants = KernelConstants_CubicSpline{
 			1.0f / sizeInvF,
 			2.0f / sizeInvF,
 			9.0f * cubicSplineAlpha * sizeInvF * sizeInvF * sizeInvF,
 			-12.0f * cubicSplineAlpha * sizeInvF * sizeInvF,
 			-3.0f * cubicSplineAlpha * sizeInvF * sizeInvF * sizeInvF };
 
-		// store values in constant memory on the GPU
-		GPU::Check(cudaMemcpyToSymbol(c_timeStep, &params.timeStep, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_sizeB, &params.particleSizeB, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_restDensity, &params.restDensity, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_restDensitySquInv, &restDensitySquInv, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_massF, &params.massF, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_pressGamma, &params.pressGamma, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_jacobiOmega, &params.jacobiOmega, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_jacobiWarmStart, &params.jacobiWarmStart, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_viscosityF, &params.viscosityF, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_viscosityB, &params.viscosityB, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_xGravity, &params.gravity.x, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_yGravity, &params.gravity.y, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_zGravity, &params.gravity.z, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_sizeSquEps, &sizeSquEps, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_weightScale, &weightScale, sizeof(float)));
-		GPU::Check(cudaMemcpyToSymbol(c_kernelConstants, &kernelConstants, sizeof(KernelConstants_CubicSpline)));
+		// skip upload when the last upload on this device and stream already holds these values
+		static int s_cachedDevice = -1;
+		static cudaStream_t s_cachedStream = nullptr;
+		static bool s_cachedValid = false;
+		static SPHConstants s_cached{};
+
+		int curDevice = 0;
+		GPU::Check(cudaGetDevice(&curDevice), "cudaGetDevice()");
+		if (s_cachedValid && s_cachedDevice == curDevice && s_cachedStream == stream &&
+			std::memcmp(&s_cached, &next, sizeof(SPHConstants)) == 0)
+		{
+			return;
+		}
+
+		s_cachedValid = false;
+		s_cached = next;
+		s_cachedDevice = curDevice;
+		s_cachedStream = stream;
+
+		// upload as a single asynchronous constant-memory copy ordered on the active stream
+		GPU::Check(
+			cudaMemcpyToSymbolAsync(
+				c_sph, &s_cached, sizeof(SPHConstants), 0,
+				cudaMemcpyHostToDevice, stream),
+			"cudaMemcpyToSymbolAsync(c_sph)");
+		s_cachedValid = true;
 	}
 
 	// ------------------------------------------------------------------------------------------------
@@ -86,8 +117,8 @@ namespace GPU
 	{
 		// (clamped rsqrt, exact zero distance at the self pair)
 		const float dist = distSqu * rsqrtf(fmaxf(distSqu, FLT_MIN));
-		const float t1 = fmaxf(c_kernelConstants.size - dist, 0.0f);
-		const float t2 = fmaxf(c_kernelConstants.twoSize - dist, 0.0f);
+		const float t1 = fmaxf(c_sph.kernelConstants.size - dist, 0.0f);
+		const float t2 = fmaxf(c_sph.kernelConstants.twoSize - dist, 0.0f);
 
 		return fmaf(-4.0f, (t1 * t1) * t1, (t2 * t2) * t2);
 	}
@@ -102,11 +133,11 @@ namespace GPU
 		const float dist = distSqu * distInv;
 
 		// factor q * (9q - 12) and cancel q / dist to avoid cancellation near zero
-		const float innerFac = fmaf(c_kernelConstants.innerSlope, dist, c_kernelConstants.innerOffset);
-		const float t2 = fmaxf(c_kernelConstants.twoSize - dist, 0.0f);
-		const float outerFac = (t2 * t2) * (c_kernelConstants.outerScale * distInv);
+		const float innerFac = fmaf(c_sph.kernelConstants.innerSlope, dist, c_sph.kernelConstants.innerOffset);
+		const float t2 = fmaxf(c_sph.kernelConstants.twoSize - dist, 0.0f);
+		const float outerFac = (t2 * t2) * (c_sph.kernelConstants.outerScale * distInv);
 
-		return (dist < c_kernelConstants.size) ? innerFac : outerFac;
+		return (dist < c_sph.kernelConstants.size) ? innerFac : outerFac;
 	}
 
 	static_assert(N_SELL_ROW_GROUP_SIZE == 4u,
@@ -266,7 +297,7 @@ namespace GPU
 			});
 
 		// mass scales the whole FF sum
-		float tmp_density = weightSumFF * c_massF;
+		float tmp_density = weightSumFF * c_sph.massF;
 
 		// FB density contribution
 		ComputeForEachNeighbor_SELL32(
@@ -297,7 +328,7 @@ namespace GPU
 			});
 
 		// alpha and 1 / size^3 scale the whole sum
-		densityF[i] = tmp_density * c_weightScale;
+		densityF[i] = tmp_density * c_sph.weightScale;
 	}
 
 	__global__
@@ -402,7 +433,7 @@ namespace GPU
 
 				const float dot = fmaf(dvx, dx, fmaf(dvy, dy, dvz * dz));
 				const float accViscCoeff = dot
-										 / (fmaxf(densityF[j], 1e-7f) * (distSqu + c_sizeSquEps))
+										 / (fmaxf(densityF[j], 1e-7f) * (distSqu + c_sph.sizeSquEps))
 										 * kgFac;
 
 				tmp_xAccViscF = fmaf(accViscCoeff, dx, tmp_xAccViscF);
@@ -432,7 +463,7 @@ namespace GPU
 				const float kgFac = KernelGradientFactorNoMinDist_CubicSpline(distSqu);
 
 				const float dot = fmaf(dvx, dx, fmaf(dvy, dy, dvz * dz));
-				const float accViscCoeff = (volB[j] * dot) / (distSqu + c_sizeSquEps) * kgFac;
+				const float accViscCoeff = (volB[j] * dot) / (distSqu + c_sph.sizeSquEps) * kgFac;
 
 				tmp_xAccViscB = fmaf(accViscCoeff, dx, tmp_xAccViscB);
 				tmp_yAccViscB = fmaf(accViscCoeff, dy, tmp_yAccViscB);
@@ -456,7 +487,7 @@ namespace GPU
 				const float kgFac = KernelGradientFactorNoMinDist_CubicSpline(distSqu);
 
 				const float dot = fmaf(dvx, dx, fmaf(dvy, dy, dvz * dz));
-				const float accViscCoeff = (volR[j] * dot) / (distSqu + c_sizeSquEps) * kgFac;
+				const float accViscCoeff = (volR[j] * dot) / (distSqu + c_sph.sizeSquEps) * kgFac;
 
 				tmp_xAccViscB = fmaf(accViscCoeff, dx, tmp_xAccViscB);
 				tmp_yAccViscB = fmaf(accViscCoeff, dy, tmp_yAccViscB);
@@ -465,22 +496,22 @@ namespace GPU
 
 		// finalize accelerations, mass scales the whole FF sum
 		// (3D -> factor 2 * (dim + 2))
-		tmp_xAccViscF *= c_massF * (2.0f * (3 + 2) * c_viscosityF);
-		tmp_yAccViscF *= c_massF * (2.0f * (3 + 2) * c_viscosityF);
-		tmp_zAccViscF *= c_massF * (2.0f * (3 + 2) * c_viscosityF);
-		tmp_xAccViscB *= 2.0f * (3 + 2) * c_viscosityB;
-		tmp_yAccViscB *= 2.0f * (3 + 2) * c_viscosityB;
-		tmp_zAccViscB *= 2.0f * (3 + 2) * c_viscosityB;
+		tmp_xAccViscF *= c_sph.massF * (2.0f * (3 + 2) * c_sph.viscosityF);
+		tmp_yAccViscF *= c_sph.massF * (2.0f * (3 + 2) * c_sph.viscosityF);
+		tmp_zAccViscF *= c_sph.massF * (2.0f * (3 + 2) * c_sph.viscosityF);
+		tmp_xAccViscB *= 2.0f * (3 + 2) * c_sph.viscosityB;
+		tmp_yAccViscB *= 2.0f * (3 + 2) * c_sph.viscosityB;
+		tmp_zAccViscB *= 2.0f * (3 + 2) * c_sph.viscosityB;
 
 		// TODO: add surface tension acc contribution
-		const float xAccNonPressF = tmp_xAccViscF + tmp_xAccViscB + c_xGravity;
-		const float yAccNonPressF = tmp_yAccViscF + tmp_yAccViscB + c_yGravity;
-		const float zAccNonPressF = tmp_zAccViscF + tmp_zAccViscB + c_zGravity;
+		const float xAccNonPressF = tmp_xAccViscF + tmp_xAccViscB + c_sph.xGravity;
+		const float yAccNonPressF = tmp_yAccViscF + tmp_yAccViscB + c_sph.yGravity;
+		const float zAccNonPressF = tmp_zAccViscF + tmp_zAccViscB + c_sph.zGravity;
 
 		// compute predicted velocity from non-pressure accelerations
-		xVelPredF[i] = fmaf(c_timeStep, xAccNonPressF, xVelF[i]);
-		yVelPredF[i] = fmaf(c_timeStep, yAccNonPressF, yVelF[i]);
-		zVelPredF[i] = fmaf(c_timeStep, zAccNonPressF, zVelF[i]);
+		xVelPredF[i] = fmaf(c_sph.timeStep, xAccNonPressF, xVelF[i]);
+		yVelPredF[i] = fmaf(c_sph.timeStep, yAccNonPressF, yVelF[i]);
+		zVelPredF[i] = fmaf(c_sph.timeStep, zAccNonPressF, zVelF[i]);
 	}
 
 	__global__
@@ -594,7 +625,7 @@ namespace GPU
 				// (kgFac * distSqu first keeps the self pair exactly zero)
 				gradSquSumF = fmaf(kgFac, kgFac * distSqu, gradSquSumF);
 			});
-		tmp_sourceTermF *= c_massF;
+		tmp_sourceTermF *= c_sph.massF;
 
 		// temp accumulation variables for boundary
 		float tmp_sourceTermB = 0.0f;
@@ -651,29 +682,29 @@ namespace GPU
 			});
 
 		// finalize source term
-		const float fin_sourceTermF = c_restDensity - densityF[i] - c_timeStep
+		const float fin_sourceTermF = c_sph.restDensity - densityF[i] - c_sph.timeStep
 									* (tmp_sourceTermF + tmp_sourceTermB);
 
 		// finalize c-term
-		const float xCTerm = -1.0f * (xCTermF * c_restDensitySquInv * c_massF)
-			- 2.0f * c_pressGamma * (xCTermB * c_restDensitySquInv);
-		const float yCTerm = -1.0f * (yCTermF * c_restDensitySquInv * c_massF)
-			- 2.0f * c_pressGamma * (yCTermB * c_restDensitySquInv);
-		const float zCTerm = -1.0f * (zCTermF * c_restDensitySquInv * c_massF)
-			- 2.0f * c_pressGamma * (zCTermB * c_restDensitySquInv);
+		const float xCTerm = -1.0f * (xCTermF * c_sph.restDensitySquInv * c_sph.massF)
+			- 2.0f * c_sph.pressGamma * (xCTermB * c_sph.restDensitySquInv);
+		const float yCTerm = -1.0f * (yCTermF * c_sph.restDensitySquInv * c_sph.massF)
+			- 2.0f * c_sph.pressGamma * (yCTermB * c_sph.restDensitySquInv);
+		const float zCTerm = -1.0f * (zCTermF * c_sph.restDensitySquInv * c_sph.massF)
+			- 2.0f * c_sph.pressGamma * (zCTermB * c_sph.restDensitySquInv);
 
 		// part A of diagonal element
-		const float tmp_diagElemA = c_massF *
+		const float tmp_diagElemA = c_sph.massF *
 			fmaf(xCTerm, xCTermF, fmaf(yCTerm, yCTermF, zCTerm * zCTermF));
 		// part B of diagonal element
 		const float tmp_diagElemB =
-			-c_massF * c_massF * c_restDensitySquInv * gradSquSumF;
+			-c_sph.massF * c_sph.massF * c_sph.restDensitySquInv * gradSquSumF;
 		// part C of diagonal element
 		const float tmp_diagElemC =
 			fmaf(xCTerm, xCTermB, fmaf(yCTerm, yCTermB, zCTerm * zCTermB));
 
 		// finalize diagonal element
-		const float fin_diagElemF = c_timeStep * c_timeStep
+		const float fin_diagElemF = c_sph.timeStep * c_sph.timeStep
 								  * (tmp_diagElemA + tmp_diagElemB + tmp_diagElemC);
 
 		float tmp_pressureF = 0.0f;
@@ -682,10 +713,10 @@ namespace GPU
 		// (warm start from the scaled previous pressure if any, otherwise one Jacobi step from zero)
 		if (!(fabsf(fin_diagElemF) <= 1e-7f))
 		{
-			const float pressurePrev = (c_jacobiWarmStart > 0.0f) ? pressureF[i] : 0.0f;
+			const float pressurePrev = (c_sph.jacobiWarmStart > 0.0f) ? pressureF[i] : 0.0f;
 			tmp_pressureF = (pressurePrev > 0.0f)
-				? c_jacobiWarmStart * pressurePrev
-				: c_jacobiOmega * (fin_sourceTermF / fin_diagElemF);
+				? c_sph.jacobiWarmStart * pressurePrev
+				: c_sph.jacobiOmega * (fin_sourceTermF / fin_diagElemF);
 		}
 
 		// finalize pressure value by clamping to non-negative
@@ -745,7 +776,7 @@ namespace GPU
 		const float yi = yPosF[i];
 		const float zi = zPosF[i];
 		const float presi = pressureF[i];
-		const float accCoeffB_i = 2.0f * c_pressGamma * c_restDensitySquInv * presi;
+		const float accCoeffB_i = 2.0f * c_sph.pressGamma * c_sph.restDensitySquInv * presi;
 
 		// temp accumulation variables
 		float tmp_xAccPressF = 0.0f;
@@ -792,9 +823,9 @@ namespace GPU
 			});
 
 		// scale the FF sum by massF / restDensity^2, shared by all FF terms
-		tmp_xAccPressF *= c_massF * c_restDensitySquInv;
-		tmp_yAccPressF *= c_massF * c_restDensitySquInv;
-		tmp_zAccPressF *= c_massF * c_restDensitySquInv;
+		tmp_xAccPressF *= c_sph.massF * c_sph.restDensitySquInv;
+		tmp_yAccPressF *= c_sph.massF * c_sph.restDensitySquInv;
+		tmp_zAccPressF *= c_sph.massF * c_sph.restDensitySquInv;
 
 		// FB pressure acceleration
 		ComputeForEachNeighbor_SELL32(
@@ -948,7 +979,7 @@ namespace GPU
 			});
 
 		// mass scales the whole FF sum
-		tmp_sysVecElem *= c_massF;
+		tmp_sysVecElem *= c_sph.massF;
 
 		// FB pressure system vector element
 		ComputeForEachNeighbor_SELL32(
@@ -989,8 +1020,8 @@ namespace GPU
 		// only update pressure if particle has neighbors
 		if (!(fabsf(diagElemF[i]) <= 1e-7f))
 		{
-			tmp_pressureF = pressureF[i] + c_jacobiOmega
-						  * ((sourceTermF[i] - (c_timeStep * c_timeStep * tmp_sysVecElem))
+			tmp_pressureF = pressureF[i] + c_sph.jacobiOmega
+						  * ((sourceTermF[i] - (c_sph.timeStep * c_sph.timeStep * tmp_sysVecElem))
 						  / diagElemF[i]);
 		}
 
@@ -1004,8 +1035,8 @@ namespace GPU
 		float relErr = 0.0f;
 		if (active && !(fabsf(diagElemF[i]) <= 1e-7f))
 		{
-			const float predDensityError = c_timeStep * c_timeStep * tmp_sysVecElem - sourceTermF[i];
-			relErr = predDensityError / c_restDensity;
+			const float predDensityError = c_sph.timeStep * c_sph.timeStep * tmp_sysVecElem - sourceTermF[i];
+			relErr = predDensityError / c_sph.restDensity;
 		}
 
 		double sumRaw = static_cast<double>(relErr);
@@ -1121,15 +1152,15 @@ namespace GPU
 
 		// explicit Euler integration for velocity
 		// (now only refining predicted velocity with pressure acc)
-		xVelF[i] = fmaf(c_timeStep, xAccPressF[i], xVelPredF[i]);
-		yVelF[i] = fmaf(c_timeStep, yAccPressF[i], yVelPredF[i]);
-		zVelF[i] = fmaf(c_timeStep, zAccPressF[i], zVelPredF[i]);
+		xVelF[i] = fmaf(c_sph.timeStep, xAccPressF[i], xVelPredF[i]);
+		yVelF[i] = fmaf(c_sph.timeStep, yAccPressF[i], yVelPredF[i]);
+		zVelF[i] = fmaf(c_sph.timeStep, zAccPressF[i], zVelPredF[i]);
 
 		// semi-implicit Euler integration
 		// (using updated velocity for position update)
-		xPosF[i] = fmaf(c_timeStep, xVelF[i], xPosF[i]);
-		yPosF[i] = fmaf(c_timeStep, yVelF[i], yPosF[i]);
-		zPosF[i] = fmaf(c_timeStep, zVelF[i], zPosF[i]);
+		xPosF[i] = fmaf(c_sph.timeStep, xVelF[i], xPosF[i]);
+		yPosF[i] = fmaf(c_sph.timeStep, yVelF[i], yPosF[i]);
+		zPosF[i] = fmaf(c_sph.timeStep, zVelF[i], zPosF[i]);
 	}
 
 } // namespace GPU

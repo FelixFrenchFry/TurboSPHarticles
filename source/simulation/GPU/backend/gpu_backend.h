@@ -517,6 +517,13 @@ namespace Sim
 		// device time stamps around the inner kernels launched during the pending solver sync exchange
 		cudaEvent_t solverSyncInnerBegin_ = nullptr;
 		cudaEvent_t solverSyncInnerEnd_ = nullptr;
+
+		// device time stamps of the stages of a serial simulation step, the first one at the begin of the first stage
+		static constexpr uint32_t N_MAX_STAGE_BENCH_EVENTS = 16;
+		std::array<cudaEvent_t, N_MAX_STAGE_BENCH_EVENTS> stageBenchEvents_{};
+		std::array<Bench::BenchOp, N_MAX_STAGE_BENCH_EVENTS> stageBenchOps_{};
+		uint32_t N_stageBenchEvents_ = 0;
+
 		DeviceBuffer<uint32_t> d_outerFluidParticleLocalIdxs_;
 		uint32_t N_outerF_ = 0;
 		DeviceBuffer<uint32_t> d_outerFluidChunkIdxs_;
@@ -627,6 +634,12 @@ namespace Sim
 		// waits for the pending halo exchange and writes the received values into the halo slots
 		// (the device time of the inner kernels launched since the begin is added to innerOp instead of the exchange)
 		void EndFluidFieldSync(Bench::BenchOp innerOp);
+
+		// times one stage of a simulation step
+		// (serial steps stamp the stage ends on the device, distributed steps sync and use the host timers)
+		void BeginStageBench(Bench::BenchOp op);
+		void EndStageBench(Bench::BenchOp op);
+		void FlushStageBench();
 
 		// overwrites halo flags with the values held by their owning ranks
 		void SynchronizeFluidParticleFlagsToHalos(
