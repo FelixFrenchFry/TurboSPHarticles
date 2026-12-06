@@ -1,8 +1,11 @@
 // sph_kernels.cu
 
 // external
+#include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cstring>
+#include <utility>
 #include <cuda_runtime.h>
 
 // internal
@@ -200,13 +203,84 @@ namespace GPU
 	// --- [ kernels launched by host ] ---------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
 
+	// SM wave schedule of serial solver blocks, the blocks resident on one SM compute adjacent tiles
+	// (per wave, each SM takes as many adjacent tiles as blocks of the kernel fit on it)
+	// (all scheduled launches share the tile counters and have to run one after another on one stream)
+	enum class SMWaveKernel : uint32_t
+	{
+		None = 0,
+		NonPressureAcceleration,
+		SourceTermAndDiagonalElement,
+		PressureRelaxedJacobi,
+		Count
+	};
+	static constexpr uint32_t N_MAX_SM_IDS = 256u;
+	__device__ uint32_t d_smWaveTileCounters[N_MAX_SM_IDS];
+	__device__ uint8_t d_smWaveSlotBySMId[N_MAX_SM_IDS];
+	__constant__ uint32_t c_N_smWaveSlots;
+	__constant__ uint32_t c_smWaveTilesPerSM[static_cast<uint32_t>(SMWaveKernel::Count)];
+
+	__device__ __forceinline__
+	uint32_t SMId()
+	{
+		uint32_t smId;
+		asm volatile("mov.u32 %0, %%smid;" : "=r"(smId));
+		return smId;
+	}
+
+	__global__
+	void K_MarkSMIds(uint8_t* __restrict__ smIdUsed)
+	{
+		const uint32_t smId = SMId();
+		if (threadIdx.x == 0u && smId < N_MAX_SM_IDS) { smIdUsed[smId] = 1u; }
+	}
+
+	// tile (block of fluid particles) this block computes, the next one of its SM, or of another SM once those run out
+	// (as many tiles as blocks, each block takes exactly one)
+	__device__ __forceinline__
+	uint32_t SMWaveTileIdx(const uint32_t tilesPerSM)
+	{
+		__shared__ uint32_t s_tile;
+		if (threadIdx.x == 0u)
+		{
+			const uint32_t smId = SMId();
+			const uint32_t N_slots = c_N_smWaveSlots;
+			const uint32_t slot0 = (smId < N_MAX_SM_IDS) ? d_smWaveSlotBySMId[smId] : smId % N_slots;
+			const uint32_t N_waveTiles = N_slots * tilesPerSM;
+
+			const uint32_t noTile = 0xffffffffu;
+			uint32_t tile = noTile;
+			for (uint32_t k = 0; k < N_slots && tile == noTile; k++)
+			{
+				const uint32_t slot = (slot0 + k) % N_slots;
+				const uint32_t n = atomicAdd(&d_smWaveTileCounters[slot], 1u);
+				const uint64_t t = static_cast<uint64_t>(n / tilesPerSM) * N_waveTiles
+								 + slot * tilesPerSM + n % tilesPerSM;
+				if (t < gridDim.x) { tile = static_cast<uint32_t>(t); }
+			}
+			s_tile = tile;
+		}
+		__syncthreads();
+
+		return s_tile;
+	}
+
 	// local index of the fluid particle a solver thread computes, N_F or above for threads without one
 	// (null chunk indices cover the first N_F particles, otherwise only the listed SELL32 chunks, one warp each)
+	// (kernels on the SM wave schedule take their tile from it, SMWaveKernel::None keeps the block order)
 	__device__ __forceinline__
-	uint32_t SolverParticleIdx(const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs, const uint32_t N_F)
+	uint32_t SolverParticleIdx(
+		const uint32_t* chunkIdxs, const uint32_t N_chunkIdxs, const uint32_t N_F, const SMWaveKernel smWaveKernel)
 	{
+		if (chunkIdxs == nullptr)
+		{
+			const uint32_t tile = (smWaveKernel == SMWaveKernel::None)
+				? blockIdx.x
+				: SMWaveTileIdx(c_smWaveTilesPerSM[static_cast<uint32_t>(smWaveKernel)]);
+			return tile * blockDim.x + threadIdx.x;
+		}
+
 		const uint32_t thread = blockIdx.x * blockDim.x + threadIdx.x;
-		if (chunkIdxs == nullptr) { return thread; }
 
 		const uint32_t listIdx = thread / N_SELL_WIDTH;
 		if (listIdx >= N_chunkIdxs) { return N_F; }
@@ -252,7 +326,7 @@ namespace GPU
 		// destinations
 		float* __restrict__ densityF)
 	{
-		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
+		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F, SMWaveKernel::None);
 		if (i >= N_F) { return; }
 
 		// particle i data
@@ -378,7 +452,7 @@ namespace GPU
 		float* __restrict__ yVelPredF,
 		float* __restrict__ zVelPredF)
 	{
-		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
+		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F, SMWaveKernel::NonPressureAcceleration);
 		if (i >= N_F) { return; }
 
 		// particle i data
@@ -561,7 +635,7 @@ namespace GPU
 		float* __restrict__ diagElemF,
 		float* __restrict__ pressureF)
 	{
-		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
+		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F, SMWaveKernel::SourceTermAndDiagonalElement);
 		if (i >= N_F) { return; }
 
 		// particle i data
@@ -767,7 +841,7 @@ namespace GPU
 		float* __restrict__ yAccPressF,
 		float* __restrict__ zAccPressF)
 	{
-		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
+		const uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F, SMWaveKernel::None);
 		if (i >= N_F) { return; }
 		if (particleFlags != nullptr && particleFlags[i] == 0u) { return; }
 
@@ -922,7 +996,9 @@ namespace GPU
 		Sim::PressureSolveErrorSums* __restrict__ partialErrorSums,
 		const bool computeErrors)
 	{
-		uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F);
+		uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F, SMWaveKernel::PressureRelaxedJacobi);
+		// block partials are stored per tile
+		const uint32_t partialIdx = (chunkIdxs == nullptr) ? i / blockDim.x : blockIdx.x;
 		const bool active = i < N_F;
 		if (!active && !computeErrors) { return; }
 
@@ -1073,7 +1149,7 @@ namespace GPU
 				out.abs += sAbs[w];
 			}
 
-			partialErrorSums[blockIdx.x] = out;
+			if (partialIdx < gridDim.x) { partialErrorSums[partialIdx] = out; }
 		}
 	}
 
@@ -1171,6 +1247,76 @@ namespace GPU
 
 namespace GPU
 {
+	// SM wave schedule of serial solver launches, set up once per device, its tile counters cleared before each launch
+	static void PrepareSMWaveLaunch(const uint32_t* chunkIdxs, cudaStream_t stream)
+	{
+		if (chunkIdxs != nullptr) { return; }
+
+		static int s_device = -1;
+		static uint32_t* s_d_tileCounters = nullptr;
+		static uint32_t s_N_slots = 0;
+
+		int device = 0;
+		GPU::Check(cudaGetDevice(&device), "cudaGetDevice()");
+		if (device != s_device)
+		{
+			// one slot per SM id that runs blocks, in id order
+			uint8_t* d_smIdUsed = nullptr;
+			GPU::Check(cudaMalloc(&d_smIdUsed, N_MAX_SM_IDS), "cudaMalloc(smIdUsed)");
+			GPU::Check(cudaMemsetAsync(d_smIdUsed, 0, N_MAX_SM_IDS, stream), "cudaMemsetAsync(smIdUsed)");
+			K_MarkSMIds<<<16384, 32, 0, stream>>>(d_smIdUsed);
+			GPU::CheckLastKernel("K_MarkSMIds()");
+
+			std::array<uint8_t, N_MAX_SM_IDS> smIdUsed{};
+			GPU::Check(cudaMemcpyAsync(smIdUsed.data(), d_smIdUsed, N_MAX_SM_IDS, cudaMemcpyDeviceToHost, stream),
+				"cudaMemcpyAsync(smIdUsed)");
+			GPU::StreamSync(stream);
+			GPU::Check(cudaFree(d_smIdUsed), "cudaFree(smIdUsed)");
+
+			std::array<uint8_t, N_MAX_SM_IDS> slotBySMId{};
+			uint32_t N_slots = 0;
+			for (uint32_t smId = 0; smId < N_MAX_SM_IDS; smId++)
+			{
+				if (smIdUsed[smId] != 0u) { slotBySMId[smId] = static_cast<uint8_t>(N_slots++); }
+			}
+			N_slots = std::max(N_slots, 1u);
+
+			GPU::Check(cudaMemcpyToSymbol(d_smWaveSlotBySMId, slotBySMId.data(), N_MAX_SM_IDS),
+				"cudaMemcpyToSymbol(d_smWaveSlotBySMId)");
+			GPU::Check(cudaMemcpyToSymbol(c_N_smWaveSlots, &N_slots, sizeof(uint32_t)),
+				"cudaMemcpyToSymbol(c_N_smWaveSlots)");
+			GPU::Check(cudaGetSymbolAddress(reinterpret_cast<void**>(&s_d_tileCounters), d_smWaveTileCounters),
+				"cudaGetSymbolAddress(d_smWaveTileCounters)");
+
+			// largest L1 for the scheduled kernels, and as many tiles per SM and wave as their blocks fit on one SM
+			const std::array<std::pair<SMWaveKernel, const void*>, 3> scheduledKernels{ {
+				{ SMWaveKernel::NonPressureAcceleration, reinterpret_cast<const void*>(K_NonPressureAcceleration) },
+				{ SMWaveKernel::SourceTermAndDiagonalElement, reinterpret_cast<const void*>(K_SourceTermAndDiagonalElementAndPressureJacobiInit) },
+				{ SMWaveKernel::PressureRelaxedJacobi, reinterpret_cast<const void*>(K_PressureRelaxedJacobiSolver) } } };
+			std::array<uint32_t, static_cast<uint32_t>(SMWaveKernel::Count)> tilesPerSM{};
+			tilesPerSM.fill(1u);
+			for (const auto& [smWaveKernel, kernel] : scheduledKernels)
+			{
+				GPU::Check(cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout,
+					cudaSharedmemCarveoutMaxL1), "cudaFuncSetAttribute(carveout)");
+
+				int N_blocksPerSM = 0;
+				GPU::Check(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+					&N_blocksPerSM, kernel, static_cast<int>(N_DEFAULT_BLOCK_SIZE), 0),
+					"cudaOccupancyMaxActiveBlocksPerMultiprocessor()");
+				tilesPerSM[static_cast<uint32_t>(smWaveKernel)] = static_cast<uint32_t>(std::max(N_blocksPerSM, 1));
+			}
+			GPU::Check(cudaMemcpyToSymbol(c_smWaveTilesPerSM, tilesPerSM.data(), sizeof(tilesPerSM)),
+				"cudaMemcpyToSymbol(c_smWaveTilesPerSM)");
+
+			s_N_slots = N_slots;
+			s_device = device;
+		}
+
+		GPU::Check(cudaMemsetAsync(s_d_tileCounters, 0, s_N_slots * sizeof(uint32_t), stream),
+			"cudaMemsetAsync(smWaveTileCounters)");
+	}
+
 	void Launch_Density(
 		const float* xPosF, const float* yPosF, const float* zPosF,
 		const float* xPosB, const float* yPosB, const float* zPosB,
@@ -1258,6 +1404,7 @@ namespace GPU
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_threads + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
+		PrepareSMWaveLaunch(chunkIdxs, stream);
 		K_NonPressureAcceleration<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
 			xVelF, yVelF, zVelF, xVelR, yVelR, zVelR, densityF, volB, volR,
@@ -1313,6 +1460,7 @@ namespace GPU
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_threads + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
+		PrepareSMWaveLaunch(chunkIdxs, stream);
 		K_SourceTermAndDiagonalElementAndPressureJacobiInit<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
 			xVelPredF, yVelPredF, zVelPredF, xVelR, yVelR, zVelR, densityF, psiB, psiR,
@@ -1427,6 +1575,7 @@ namespace GPU
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = PressureSolveErrorPartialCount(N_threads);
 
+		PrepareSMWaveLaunch(chunkIdxs, stream);
 		K_PressureRelaxedJacobiSolver<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
 			xAccPressF, yAccPressF, zAccPressF, sourceTermF, diagElemF, psiB, psiR,
