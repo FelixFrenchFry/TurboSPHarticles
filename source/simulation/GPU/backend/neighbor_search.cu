@@ -136,8 +136,6 @@ namespace
 
 	struct NeighborSearch_CompactQueryScratchLayout
 	{
-		uint64_t queryLoAnyByCellF = 0;
-		uint64_t queryHiAnyByCellF = 0;
 		uint64_t queryCellRefAnyByCellF = 0;
 		uint64_t N_totalBytes = 0;
 	};
@@ -241,8 +239,6 @@ namespace
 		NeighborSearch_CompactQueryScratchLayout layout{};
 		uint64_t cursor = BuildFinalizeScratchLayout(N_F).N_totalBytes;
 
-		layout.queryLoAnyByCellF = ReserveScratchElems<uint32_t>(cursor, N_nonEmptyCellsF);
-		layout.queryHiAnyByCellF = ReserveScratchElems<uint32_t>(cursor, N_nonEmptyCellsF);
 		layout.queryCellRefAnyByCellF = ReserveScratchElems<uint32_t>(cursor,
 			static_cast<uint64_t>(N_nonEmptyCellsF) * N_queryCellSlots);
 		layout.N_totalBytes = cursor;
@@ -627,6 +623,8 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Init()
 	N_nonEmptyCellsR_ = 0;
 	N_nonEmptyCellsAny_ = 0;
 	N_queryCellSlots_ = 0;
+	cellPrefixShift_ = 0;
+	N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS;
 	particlesMatchCurrentCellOrder_ = false;
 	cellIdsAvailableForReuse_ = false;
 
@@ -639,6 +637,8 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Init()
 	d_cellStartIdxR_.Release();
 	d_sortedParticleIdxR_.Release();
 	d_uniqueCellIdAny_.Release();
+	d_cellPrefixStartIdxAny_.Release();
+	d_cellPrefixStartIdxHaloAny_.Release();
 	d_cellRangeByAny_.Release();
 	d_cellRangeRByAny_.Release();
 }
@@ -708,6 +708,8 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 		N_nonEmptyCellsR_ = 0;
 		N_nonEmptyCellsAny_ = 0;
 		N_queryCellSlots_ = 0;
+		cellPrefixShift_ = 0;
+		N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS;
 		particlesMatchCurrentCellOrder_ = false;
 		cellIdsAvailableForReuse_ = false;
 
@@ -720,6 +722,8 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 		d_cellStartIdxR_.Release();
 		d_sortedParticleIdxR_.Release();
 		d_uniqueCellIdAny_.Release();
+		d_cellPrefixStartIdxAny_.Release();
+		d_cellPrefixStartIdxHaloAny_.Release();
 		d_cellRangeByAny_.Release();
 		d_cellRangeRByAny_.Release();
 
@@ -829,7 +833,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 			be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
 			N_R, N_R, be_.stream_, d_cellId, d_sortedParticleIdxR_.Data());
 
-		// d_sortedParticleIdxF_ is free until BuildQueryLookupBounds() overwrites it
+		// d_sortedParticleIdxF_ is free until BuildQueryCellRefCache() overwrites it
 		NeighborSearch_SortScratch sortScratchR = sortScratch;
 		sortScratchR.d_altValues = d_sortedParticleIdxF_.Data();
 
@@ -852,7 +856,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 	be_.EnsureNsSharedScratchCapacity(BuildCompactQueryScratchLayout(
 		N_F, N_nonEmptyCellsF_, N_queryCellSlots_).N_totalBytes);
 
-	BuildQueryLookupBounds();
+	BuildCellPrefixStartIdx();
 	BuildQueryCellRefCache();
 
 	// the compact cell IDs live in shared scratch and are no longer considered reusable
@@ -912,9 +916,9 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Count(const SimParams& par
 		be_.d_xPosB_.Data(), be_.d_yPosB_.Data(), be_.d_zPosB_.Data(),
 		be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
 		be_.d_bodyIdR_.Data(),
-		d_uniqueCellIdAny_.Data(), d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data(),
+		d_uniqueCellIdAny_.Data(), d_cellPrefixStartIdxAny_.Data(), d_cellPrefixStartIdxHaloAny_.Data(), cellPrefixShift_,
+		d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data(),
 		d_sortedParticleIdxR_.Data(),
-		N_nonEmptyCellsAny_,
 		be_.N_F_, be_.N_B_, be_.N_R_, N_ownedR, be_.stream_,
 		be_.d_nbrCountRF_.Data(), be_.d_nbrCountRB_.Data(), be_.d_nbrCountRR_.Data());
 }
@@ -975,9 +979,9 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Fill(const SimParams& para
 		be_.d_xPosB_.Data(), be_.d_yPosB_.Data(), be_.d_zPosB_.Data(),
 		be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
 		be_.d_bodyIdR_.Data(),
-		d_uniqueCellIdAny_.Data(), d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data(),
+		d_uniqueCellIdAny_.Data(), d_cellPrefixStartIdxAny_.Data(), d_cellPrefixStartIdxHaloAny_.Data(), cellPrefixShift_,
+		d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data(),
 		d_sortedParticleIdxR_.Data(),
-		N_nonEmptyCellsAny_,
 		be_.N_F_, be_.N_B_, be_.N_R_, N_ownedR, be_.stream_,
 		be_.d_nbrOffsetsRF_.Data(), be_.d_nbrOffsetsRB_.Data(), be_.d_nbrOffsetsRR_.Data(),
 		be_.d_nbrListRF_.Data(), be_.d_nbrListRB_.Data(), be_.d_nbrListRR_.Data());
@@ -1189,6 +1193,8 @@ Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_GPU::GetMemUsag
 
 	// shared merged lookup metadata is accounted in the fluid bucket to avoid double-counting
 	Mem::Add(usageF, MemUsageOf_DeviceBuffer(d_uniqueCellIdAny_));
+	Mem::Add(usageF, MemUsageOf_DeviceBuffer(d_cellPrefixStartIdxAny_));
+	Mem::Add(usageF, MemUsageOf_DeviceBuffer(d_cellPrefixStartIdxHaloAny_));
 	Mem::Add(usageF, MemUsageOf_DeviceBuffer(d_cellRangeByAny_));
 	Mem::Add(usageF, MemUsageOf_DeviceBuffer(d_cellRangeRByAny_));
 	Mem::Add(usageF, MemUsageOf_DeviceBuffer(be_.d_nsSharedScratch_));
@@ -1375,26 +1381,33 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildMergedCompactCellRanges()
 		d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data());
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::BuildQueryLookupBounds()
+void NeighborSearch_CellLinkedList_Compact_GPU::BuildCellPrefixStartIdx()
 {
-	if (N_nonEmptyCellsF_ == 0 || N_nonEmptyCellsAny_ == 0)
+	// the merged cell IDs reach every cell of the cube around the frame
+	const uint32_t N_cellIdBits = MortonCellIdBits(cellFrame_);
+	cellPrefixShift_ = N_cellIdBits > N_CELL_PREFIX_BITS ? N_cellIdBits - N_CELL_PREFIX_BITS : 0u;
+	N_cellPrefixBuckets_ = 1u << (N_cellIdBits - cellPrefixShift_);
+
+	const auto buildTable = [&](DeviceBuffer<uint32_t>& d_cellPrefixStartIdx, const uint64_t cellIdFlags)
 	{
-		return;
+		if (d_cellPrefixStartIdx.Size() < N_cellPrefixBuckets_ + 1u)
+		{
+			d_cellPrefixStartIdx.Resize(N_cellPrefixBuckets_ + 1u);
+		}
+
+		GPU::Launch_FillCellPrefixStartIdx(
+			d_uniqueCellIdAny_.Data(), N_nonEmptyCellsAny_,
+			cellPrefixShift_, N_cellPrefixBuckets_, cellIdFlags, be_.stream_,
+			d_cellPrefixStartIdx.Data());
+	};
+
+	buildTable(d_cellPrefixStartIdxAny_, 0u);
+
+	// halo cells sort behind all owned cells and have a table of their own
+	if (be_.useDistributedParticleLayout_)
+	{
+		buildTable(d_cellPrefixStartIdxHaloAny_, Sim::CELL_ID_HALO);
 	}
-
-	const NeighborSearch_CompactQueryScratchLayout scratchLayout =
-		BuildCompactQueryScratchLayout(be_.N_F_, N_nonEmptyCellsF_, N_queryCellSlots_);
-	uint32_t* const d_queryLoAnyByCellF = ScratchPtr<uint32_t>(
-		be_.d_nsSharedScratch_, scratchLayout.queryLoAnyByCellF);
-	uint32_t* const d_queryHiAnyByCellF = ScratchPtr<uint32_t>(
-		be_.d_nsSharedScratch_, scratchLayout.queryHiAnyByCellF);
-
-	GPU::Launch_FillQueryLookupBoundsF(
-		be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
-		d_cellStartIdxF_.Data(), d_uniqueCellIdAny_.Data(),
-		N_nonEmptyCellsF_, N_nonEmptyCellsAny_, cellQueryReach_, be_.stream_,
-		d_sortedParticleIdxF_.Data(),
-		d_queryLoAnyByCellF, d_queryHiAnyByCellF);
 }
 
 void NeighborSearch_CellLinkedList_Compact_GPU::BuildQueryCellRefCache()
@@ -1406,15 +1419,12 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildQueryCellRefCache()
 
 	const NeighborSearch_CompactQueryScratchLayout scratchLayout =
 		BuildCompactQueryScratchLayout(be_.N_F_, N_nonEmptyCellsF_, N_queryCellSlots_);
-	const uint32_t* const d_queryLoAnyByCellF = ScratchPtr<uint32_t>(
-		be_.d_nsSharedScratch_, scratchLayout.queryLoAnyByCellF);
-	const uint32_t* const d_queryHiAnyByCellF = ScratchPtr<uint32_t>(
-		be_.d_nsSharedScratch_, scratchLayout.queryHiAnyByCellF);
 
 	GPU::Launch_FillQueryCellRefsByCellF(
 		be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
 		d_cellStartIdxF_.Data(), d_uniqueCellIdAny_.Data(),
-		d_queryLoAnyByCellF, d_queryHiAnyByCellF,
-		N_nonEmptyCellsF_, N_nonEmptyCellsAny_, N_queryCellSlots_, be_.stream_,
+		d_cellPrefixStartIdxAny_.Data(), d_cellPrefixStartIdxHaloAny_.Data(), cellPrefixShift_,
+		N_nonEmptyCellsF_, N_queryCellSlots_, be_.stream_,
+		d_sortedParticleIdxF_.Data(),
 		ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellF));
 }

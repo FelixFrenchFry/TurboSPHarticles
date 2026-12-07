@@ -56,30 +56,28 @@ namespace GPU
 		CellRangeByAny* cellRangeByAny,
 		CellRange* cellRangeRByAny);
 
-	void Launch_FillQueryLookupBoundsF(
-		const float* xPosF, const float* yPosF, const float* zPosF,
-		const uint32_t* cellStartIdxF,
+	void Launch_FillCellPrefixStartIdx(
 		const uint64_t* uniqueCellIdAny,
-		const uint32_t N_nonEmptyCellsF,
 		const uint32_t N_nonEmptyCellsAny,
-		const uint32_t cellQueryReach,
+		const uint32_t cellPrefixShift,
+		const uint32_t N_cellPrefixBuckets,
+		const uint64_t cellIdFlags,
 		cudaStream_t stream,
 		// destinations
-		uint32_t* compactCellIdxByParticleF,
-		uint32_t* queryLoAnyByCellF,
-		uint32_t* queryHiAnyByCellF);
+		uint32_t* cellPrefixStartIdx);
 
 	void Launch_FillQueryCellRefsByCellF(
 		const float* xPosF, const float* yPosF, const float* zPosF,
 		const uint32_t* cellStartIdxF,
 		const uint64_t* uniqueCellIdAny,
-		const uint32_t* queryLoAnyByCellF,
-		const uint32_t* queryHiAnyByCellF,
+		const uint32_t* cellPrefixStartIdxAny,
+		const uint32_t* cellPrefixStartIdxHaloAny,
+		const uint32_t cellPrefixShift,
 		const uint32_t N_nonEmptyCellsF,
-		const uint32_t N_nonEmptyCellsAny,
 		const uint32_t N_queryCellSlots,
 		cudaStream_t stream,
 		// destinations
+		uint32_t* compactCellIdxByParticleF,
 		uint32_t* queryCellRefAnyByCellF);
 
 	void Launch_FillCellIdAndInitParticleIdx(
@@ -159,10 +157,12 @@ namespace GPU
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const uint32_t* bodyIdR,
 		const uint64_t* uniqueCellIdAny,
+		const uint32_t* cellPrefixStartIdxAny,
+		const uint32_t* cellPrefixStartIdxHaloAny,
+		const uint32_t cellPrefixShift,
 		const CellRangeByAny* cellRangeByAny,
 		const CellRange* cellRangeRByAny,
 		const uint32_t* sortedParticleIdxR,
-		const uint32_t N_nonEmptyCellsAny,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		const uint32_t N_ownedR,
 		cudaStream_t stream,
@@ -177,10 +177,12 @@ namespace GPU
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const uint32_t* bodyIdR,
 		const uint64_t* uniqueCellIdAny,
+		const uint32_t* cellPrefixStartIdxAny,
+		const uint32_t* cellPrefixStartIdxHaloAny,
+		const uint32_t cellPrefixShift,
 		const CellRangeByAny* cellRangeByAny,
 		const CellRange* cellRangeRByAny,
 		const uint32_t* sortedParticleIdxR,
-		const uint32_t N_nonEmptyCellsAny,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		const uint32_t N_ownedR,
 		cudaStream_t stream,

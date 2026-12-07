@@ -47,6 +47,10 @@ namespace Sim
 
 	private:
 
+		// leading cell ID bits that bucket the merged cell IDs for the stencil cell lookups
+		static constexpr uint32_t N_CELL_PREFIX_BITS = 20;
+		static constexpr uint32_t N_CELL_PREFIX_BUCKETS = 1u << N_CELL_PREFIX_BITS;
+
 		SimBackend_GPU& be_;
 
 		// grid metadata
@@ -59,6 +63,8 @@ namespace Sim
 		uint32_t N_nonEmptyCellsR_ = 0;
 		uint32_t N_nonEmptyCellsAny_ = 0;
 		uint32_t N_queryCellSlots_ = 0;
+		uint32_t cellPrefixShift_ = 0; // cell ID right shift to the prefix bucket
+		uint32_t N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS; // prefix buckets the in-frame cell IDs reach
 		bool particlesMatchCurrentCellOrder_ = false;
 		bool cellIdsAvailableForReuse_ = false;
 
@@ -75,6 +81,8 @@ namespace Sim
 		DeviceBuffer<uint32_t> d_sortedParticleIdxR_;
 
 		DeviceBuffer<uint64_t> d_uniqueCellIdAny_; // unique cell IDs of all non-empty fluid/boundary/rigid cells
+		DeviceBuffer<uint32_t> d_cellPrefixStartIdxAny_; // per-bucket start index into the merged cells, bucketed by the top cell ID bits
+		DeviceBuffer<uint32_t> d_cellPrefixStartIdxHaloAny_; // the same for the halo cells of the distributed layout
 		DeviceBuffer<GPU::CellRangeByAny> d_cellRangeByAny_; // merged-cell to fluid/boundary particle ranges
 		DeviceBuffer<GPU::CellRange> d_cellRangeRByAny_; // merged-cell to rigid particle ranges
 
@@ -90,7 +98,7 @@ namespace Sim
 			uint32_t N, uint32_t& N_nonEmptyCells);
 
 		void BuildMergedCompactCellRanges();
-		void BuildQueryLookupBounds();
+		void BuildCellPrefixStartIdx();
 		void BuildQueryCellRefCache();
 	};
 
