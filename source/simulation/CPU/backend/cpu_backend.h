@@ -375,9 +375,6 @@ namespace Sim
 		// time until a kinematic body stops, 0 keeps its motion
 		std::vector<float> stopTimeLeftRB_;
 
-		// linear velocity axes a dynamic body keeps unchanged (bit 0 x, bit 1 y, bit 2 z), 0 none
-		std::vector<uint32_t> lockedAxesRB_;
-
 		// inverse inertia in body frame, stored row-major
 		std::vector<float> iBodyInv00RB_, iBodyInv01RB_, iBodyInv02RB_;
 		std::vector<float> iBodyInv10RB_, iBodyInv11RB_, iBodyInv12RB_;

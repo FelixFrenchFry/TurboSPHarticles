@@ -96,7 +96,6 @@ namespace Export
 	{
 		visit(states.id...);
 		visit(states.rigidParticleCount...);
-		visit(states.lockedAxes...);
 		visit(states.xCM...);
 		visit(states.yCM...);
 		visit(states.zCM...);

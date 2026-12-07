@@ -83,7 +83,6 @@ namespace
 		for (uint32_t i = 0; i < N_F; i++) { state.particlesF.id[i] = 5'000'000'000ull + 17 * i; }
 		for (uint32_t i = 0; i < N_B; i++) { state.particlesB.id[i] = 6'000'000'000ull + 19 * i; }
 		for (uint32_t i = 0; i < N_RB; i++) { state.rigidBodies.id[i] = 100 + 7 * i; }
-		for (uint32_t i = 0; i < N_RB; i++) { state.rigidBodies.lockedAxes[i] = (i + 1) % 8; }
 		for (uint32_t i = 0; i < N_R; i++)
 		{
 			state.particlesR.id[i] = 7'000'000'000ull + 23 * i;
@@ -132,7 +131,6 @@ namespace
 		EXPECT_EQ(actual.particlesR.bodyId, expected.particlesR.bodyId);
 		EXPECT_EQ(actual.rigidBodies.id, expected.rigidBodies.id);
 		EXPECT_EQ(actual.rigidBodies.rigidParticleCount, expected.rigidBodies.rigidParticleCount);
-		EXPECT_EQ(actual.rigidBodies.lockedAxes, expected.rigidBodies.lockedAxes);
 		{ SCOPED_TRACE("fluid"); ExpectFieldsEqual(actual.particlesF, expected.particlesF, fluidFields); }
 		{ SCOPED_TRACE("boundary"); ExpectFieldsEqual(actual.particlesB, expected.particlesB, boundaryFields); }
 		{ SCOPED_TRACE("rigid"); ExpectFieldsEqual(actual.particlesR, expected.particlesR, rigidFields); }
@@ -158,7 +156,7 @@ namespace
 	{
 		// fixed mixed-state header, independent of the native header struct and production offset helpers
 		std::vector<uint8_t> bytes{
-			'T', 'S', 'P', 'S', 'I', 'M', '4', 0,
+			'T', 'S', 'P', 'S', 'I', 'M', '5', 0,
 			4, 3, 2, 1, 64, 0, 0, 0,
 			8, 7, 6, 5, 4, 3, 2, 1,
 			0, 0, 0, 0, 0, 0, 0x29, 0x40,
@@ -175,7 +173,6 @@ namespace
 		for (const auto field : rigidFields) { AppendField(bytes, state.particlesR.*field); }
 		AppendField(bytes, state.rigidBodies.id);
 		AppendField(bytes, state.rigidBodies.rigidParticleCount);
-		AppendField(bytes, state.rigidBodies.lockedAxes);
 		for (const auto field : bodyFields) { AppendField(bytes, state.rigidBodies.*field); }
 		return bytes;
 	}
@@ -255,10 +252,10 @@ namespace
 	{
 		const auto state = MakeState();
 		const auto expected = ExpectedMixedStateBytes(state);
-		ASSERT_EQ(expected.size(), 620u);
+		ASSERT_EQ(expected.size(), 612u);
 		serializer_->SaveUniversalSimState(state, "state.bin");
 
-		EXPECT_EQ(std::filesystem::file_size(directory_ / "state.bin"), 620u);
+		EXPECT_EQ(std::filesystem::file_size(directory_ / "state.bin"), 612u);
 		EXPECT_EQ(ReadBytes(), expected);
 	}
 
@@ -291,7 +288,7 @@ namespace
 
 			ExpectStateEqual(actual, expected);
 			EXPECT_EQ(std::filesystem::file_size(directory_ / "state.bin"),
-				64ull + 72ull * counts[0] + 28ull * counts[1] + 32ull * counts[2] + 144ull * counts[3]);
+				64ull + 72ull * counts[0] + 28ull * counts[1] + 32ull * counts[2] + 140ull * counts[3]);
 		}
 	}
 
@@ -507,7 +504,7 @@ namespace
 		EXPECT_EQ(actual.boundary, 208u);
 		EXPECT_EQ(actual.rigid, 236u);
 		EXPECT_EQ(actual.rigidBodies, 332u);
-		EXPECT_EQ(actual.totalBytes, 620u);
+		EXPECT_EQ(actual.totalBytes, 612u);
 	}
 
 	// absent populations leave every offset at the end of the header

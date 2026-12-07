@@ -288,7 +288,6 @@ void SimBackend_GPU::PullFromUniversalSimState(
 		GPU::Copy_HostToDevice(d_massRB_.Data(), RB.mass.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_massInvRB_.Data(), RB.massInv.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_stopTimeLeftRB_.Data(), RB.stopTimeLeft.data(), N_RB_, stream_);
-		GPU::Copy_HostToDevice(d_lockedAxesRB_.Data(), RB.lockedAxes.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_iBodyInv00RB_.Data(), RB.iBodyInv00.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_iBodyInv01RB_.Data(), RB.iBodyInv01.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_iBodyInv02RB_.Data(), RB.iBodyInv02.data(), N_RB_, stream_);
@@ -367,7 +366,6 @@ void SimBackend_GPU::PushToUniversalSimState(
 		GPU::Copy_DeviceToHost(RB.mass.data(), d_massRB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.massInv.data(), d_massInvRB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.stopTimeLeft.data(), d_stopTimeLeftRB_.Data(), N_RB_, stream_);
-		GPU::Copy_DeviceToHost(RB.lockedAxes.data(), d_lockedAxesRB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.iBodyInv00.data(), d_iBodyInv00RB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.iBodyInv01.data(), d_iBodyInv01RB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.iBodyInv02.data(), d_iBodyInv02RB_.Data(), N_RB_, stream_);
@@ -2193,7 +2191,6 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_massRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_massInvRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_stopTimeLeftRB_));
-		Add(usage, MemUsageOf_DeviceBuffer(d_lockedAxesRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_iBodyInv00RB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_iBodyInv01RB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_iBodyInv02RB_));
@@ -2390,7 +2387,7 @@ void SimBackend_GPU::IntegrateRigidBodies(const float timeStep)
 		d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
 		d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
 		d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
-		d_massInvRB_.Data(), d_stopTimeLeftRB_.Data(), d_lockedAxesRB_.Data(),
+		d_massInvRB_.Data(), d_stopTimeLeftRB_.Data(),
 		d_iBodyInv00RB_.Data(), d_iBodyInv01RB_.Data(), d_iBodyInv02RB_.Data(),
 		d_iBodyInv10RB_.Data(), d_iBodyInv11RB_.Data(), d_iBodyInv12RB_.Data(),
 		d_iBodyInv20RB_.Data(), d_iBodyInv21RB_.Data(), d_iBodyInv22RB_.Data());
