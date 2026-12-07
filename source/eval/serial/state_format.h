@@ -96,6 +96,7 @@ namespace Export
 	{
 		visit(states.id...);
 		visit(states.rigidParticleCount...);
+		visit(states.thrustAxis...);
 		visit(states.xCM...);
 		visit(states.yCM...);
 		visit(states.zCM...);
@@ -120,6 +121,8 @@ namespace Export
 		visit(states.mass...);
 		visit(states.massInv...);
 		visit(states.stopTimeLeft...);
+		visit(states.targetVel...);
+		visit(states.maxThrustAccel...);
 		visit(states.iBodyInv00...);
 		visit(states.iBodyInv01...);
 		visit(states.iBodyInv02...);

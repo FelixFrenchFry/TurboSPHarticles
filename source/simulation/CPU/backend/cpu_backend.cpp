@@ -329,6 +329,9 @@ void SimBackend_CPU::PullFromUniversalSimState(
 	massRB_ = std::move(RB.mass);
 	massInvRB_ = std::move(RB.massInv);
 	stopTimeLeftRB_ = std::move(RB.stopTimeLeft);
+	thrustAxisRB_ = std::move(RB.thrustAxis);
+	targetVelRB_ = std::move(RB.targetVel);
+	maxThrustAccelRB_ = std::move(RB.maxThrustAccel);
 	iBodyInv00RB_ = std::move(RB.iBodyInv00);
 	iBodyInv01RB_ = std::move(RB.iBodyInv01);
 	iBodyInv02RB_ = std::move(RB.iBodyInv02);
@@ -441,6 +444,9 @@ void SimBackend_CPU::PushToUniversalSimState(
 	transferField(RB.mass, massRB_);
 	transferField(RB.massInv, massInvRB_);
 	transferField(RB.stopTimeLeft, stopTimeLeftRB_);
+	transferField(RB.thrustAxis, thrustAxisRB_);
+	transferField(RB.targetVel, targetVelRB_);
+	transferField(RB.maxThrustAccel, maxThrustAccelRB_);
 	transferField(RB.iBodyInv00, iBodyInv00RB_);
 	transferField(RB.iBodyInv01, iBodyInv01RB_);
 	transferField(RB.iBodyInv02, iBodyInv02RB_);
@@ -1791,6 +1797,9 @@ void SimBackend_CPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_Vector(massRB_));
 		Add(usage, MemUsageOf_Vector(massInvRB_));
 		Add(usage, MemUsageOf_Vector(stopTimeLeftRB_));
+		Add(usage, MemUsageOf_Vector(thrustAxisRB_));
+		Add(usage, MemUsageOf_Vector(targetVelRB_));
+		Add(usage, MemUsageOf_Vector(maxThrustAccelRB_));
 		Add(usage, MemUsageOf_Vector(iBodyInv00RB_));
 		Add(usage, MemUsageOf_Vector(iBodyInv01RB_));
 		Add(usage, MemUsageOf_Vector(iBodyInv02RB_));
@@ -2516,6 +2525,16 @@ void SimBackend_CPU::ClearRigidForcesAndAddGravity(const SimParams& params)
 		xForceRB_[bodyIdx] += mass * params.gravity.x;
 		yForceRB_[bodyIdx] += mass * params.gravity.y;
 		zForceRB_[bodyIdx] += mass * params.gravity.z;
+
+		// thrust drives the step-start velocity toward the target along the thrust axis, capped by the max acceleration if set
+		const uint32_t thrustAxis = thrustAxisRB_[bodyIdx];
+		if (thrustAxis == 0) { continue; }
+		const float vel = thrustAxis == 1 ? xVelRB_[bodyIdx] : thrustAxis == 2 ? yVelRB_[bodyIdx] : zVelRB_[bodyIdx];
+		const float maxThrustAccel = maxThrustAccelRB_[bodyIdx];
+		float thrustAccel = (targetVelRB_[bodyIdx] - vel) / params.timeStep;
+		if (maxThrustAccel > 0.0f) { thrustAccel = std::clamp(thrustAccel, -maxThrustAccel, maxThrustAccel); }
+		float* const forceRB = thrustAxis == 1 ? xForceRB_.data() : thrustAxis == 2 ? yForceRB_.data() : zForceRB_.data();
+		forceRB[bodyIdx] += mass * thrustAccel;
 	}
 }
 

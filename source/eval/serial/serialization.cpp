@@ -39,7 +39,7 @@ namespace Export
 	// binary format helpers
 	static constexpr uint32_t kEndianLE = 0x01020304u;
 	static constexpr char kSimStateMagic[8] =
-		{ 'T', 'S', 'P', 'S', 'I', 'M', '5', '\0' };
+		{ 'T', 'S', 'P', 'S', 'I', 'M', '6', '\0' };
 	static constexpr char kExportSnapshotMagic[8] =
 		{ 'T', 'S', 'P', 'S', 'N', 'P', '5', '\0' };
 
@@ -205,7 +205,7 @@ namespace Export
 		off.fluid = AppendPopulation(header.N_F, sizeof(uint64_t) + 16ull * sizeof(float));
 		off.boundary = AppendPopulation(header.N_B, sizeof(uint64_t) + 5ull * sizeof(float));
 		off.rigid = AppendPopulation(header.N_R, sizeof(uint64_t) + sizeof(uint32_t) + 5ull * sizeof(float));
-		off.rigidBodies = AppendPopulation(header.N_RB, 2ull * sizeof(uint32_t) + 33ull * sizeof(float));
+		off.rigidBodies = AppendPopulation(header.N_RB, 3ull * sizeof(uint32_t) + 35ull * sizeof(float));
 		off.totalBytes = offset;
 
 		return off;
@@ -876,6 +876,7 @@ namespace Export
 		assert(RB.a20.size() == N && RB.a21.size() == N && RB.a22.size() == N);
 		assert(RB.mass.size() == N && RB.massInv.size() == N);
 		assert(RB.stopTimeLeft.size() == N);
+		assert(RB.thrustAxis.size() == N && RB.targetVel.size() == N && RB.maxThrustAccel.size() == N);
 		assert(RB.iBodyInv00.size() == N && RB.iBodyInv01.size() == N && RB.iBodyInv02.size() == N);
 		assert(RB.iBodyInv10.size() == N && RB.iBodyInv11.size() == N && RB.iBodyInv12.size() == N);
 		assert(RB.iBodyInv20.size() == N && RB.iBodyInv21.size() == N && RB.iBodyInv22.size() == N);

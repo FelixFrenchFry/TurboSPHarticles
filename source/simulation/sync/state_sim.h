@@ -519,6 +519,13 @@ namespace Sync
 		// time until a kinematic body stops, 0 keeps its motion
 		std::vector<float> stopTimeLeft;
 
+		// world velocity axis thrust drives toward the target velocity (1 x, 2 y, 3 z), 0 none
+		std::vector<uint32_t> thrustAxis;
+		std::vector<float> targetVel;
+
+		// largest thrust acceleration, 0 unlimited
+		std::vector<float> maxThrustAccel;
+
 		// inverse inertia in body frame, stored row-major
 		std::vector<float> iBodyInv00, iBodyInv01, iBodyInv02;
 		std::vector<float> iBodyInv10, iBodyInv11, iBodyInv12;
@@ -540,6 +547,8 @@ namespace Sync
 
 			mass.reserve(N); massInv.reserve(N);
 			stopTimeLeft.reserve(N);
+			thrustAxis.reserve(N); targetVel.reserve(N);
+			maxThrustAccel.reserve(N);
 
 			iBodyInv00.reserve(N); iBodyInv01.reserve(N); iBodyInv02.reserve(N);
 			iBodyInv10.reserve(N); iBodyInv11.reserve(N); iBodyInv12.reserve(N);
@@ -565,6 +574,8 @@ namespace Sync
 			mass.resize(N_);
 			massInv.resize(N_);
 			stopTimeLeft.resize(N_);
+			thrustAxis.resize(N_); targetVel.resize(N_);
+			maxThrustAccel.resize(N_);
 
 			iBodyInv00.resize(N_); iBodyInv01.resize(N_); iBodyInv02.resize(N_);
 			iBodyInv10.resize(N_); iBodyInv11.resize(N_); iBodyInv12.resize(N_);
@@ -587,6 +598,8 @@ namespace Sync
 
 			mass.shrink_to_fit(); massInv.shrink_to_fit();
 			stopTimeLeft.shrink_to_fit();
+			thrustAxis.shrink_to_fit(); targetVel.shrink_to_fit();
+			maxThrustAccel.shrink_to_fit();
 
 			iBodyInv00.shrink_to_fit(); iBodyInv01.shrink_to_fit(); iBodyInv02.shrink_to_fit();
 			iBodyInv10.shrink_to_fit(); iBodyInv11.shrink_to_fit(); iBodyInv12.shrink_to_fit();

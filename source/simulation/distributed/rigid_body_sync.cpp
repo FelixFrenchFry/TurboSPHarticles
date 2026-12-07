@@ -149,7 +149,8 @@ void Dist::SumRigidBodyForceTorqueAcrossRanks(
 void Dist::AddRigidBodyGravity(
 	Sim::RigidBodyForceTorque& forceTorque,
 	const Sync::RigidBodies& rigidBodies,
-	const glm::vec3& gravity)
+	const glm::vec3& gravity,
+	const float timeStep)
 {
 	const uint32_t N_RB = rigidBodies.N_;
 
@@ -163,6 +164,16 @@ void Dist::AddRigidBodyGravity(
 		forceTorque.xForce[bodyIdx] += mass * gravity.x;
 		forceTorque.yForce[bodyIdx] += mass * gravity.y;
 		forceTorque.zForce[bodyIdx] += mass * gravity.z;
+
+		// thrust drives the step-start velocity toward the target along the thrust axis, capped by the max acceleration if set
+		const uint32_t thrustAxis = rigidBodies.thrustAxis[bodyIdx];
+		if (thrustAxis == 0) { continue; }
+		const float vel = thrustAxis == 1 ? rigidBodies.xVel[bodyIdx] : thrustAxis == 2 ? rigidBodies.yVel[bodyIdx] : rigidBodies.zVel[bodyIdx];
+		const float maxThrustAccel = rigidBodies.maxThrustAccel[bodyIdx];
+		float thrustAccel = (rigidBodies.targetVel[bodyIdx] - vel) / timeStep;
+		if (maxThrustAccel > 0.0f) { thrustAccel = std::clamp(thrustAccel, -maxThrustAccel, maxThrustAccel); }
+		std::vector<float>& force = thrustAxis == 1 ? forceTorque.xForce : thrustAxis == 2 ? forceTorque.yForce : forceTorque.zForce;
+		force[bodyIdx] += mass * thrustAccel;
 	}
 }
 

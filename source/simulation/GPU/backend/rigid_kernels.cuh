@@ -27,6 +27,9 @@ namespace GPU
 		const float* massRB,
 		const float* massInvRB,
 		float xGravity, float yGravity, float zGravity,
+		const float* xVelRB, const float* yVelRB, const float* zVelRB,
+		const uint32_t* thrustAxisRB, const float* targetVelRB, const float* maxThrustAccelRB,
+		bool addThrust, float timeStep,
 		uint32_t N_RB,
 		cudaStream_t stream,
 		// destinations

@@ -2518,7 +2518,8 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 		AddRigidBodyGravity(
 			rigidBodyForceTorque_,
 			localSimState_.rigidBodies,
-			params.gravity);
+			params.gravity,
+			params.timeStep);
 	}
 
 	try

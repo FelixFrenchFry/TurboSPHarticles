@@ -122,7 +122,8 @@
           },
           "rigidDensity": 500.0,
           "rigidInitVel": [ 6.32455532, 0.0, 0.0 ],
-          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ],
+          "rigidTargetVel": [ 6.32455532, null, null ]
         },
         {
           "model": "AirbusA350900",

@@ -223,6 +223,9 @@ namespace GPU
 		const float* __restrict__ massRB,
 		const float* __restrict__ massInvRB,
 		const float xGravity, const float yGravity, const float zGravity,
+		const float* __restrict__ xVelRB, const float* __restrict__ yVelRB, const float* __restrict__ zVelRB,
+		const uint32_t* __restrict__ thrustAxisRB, const float* __restrict__ targetVelRB, const float* __restrict__ maxThrustAccelRB,
+		const bool addThrust, const float timeStep,
 		const uint32_t N_RB,
 		// destinations
 		float* __restrict__ xForceRB, float* __restrict__ yForceRB, float* __restrict__ zForceRB,
@@ -244,6 +247,16 @@ namespace GPU
 		xForceRB[bodyIdx] = mass * xGravity;
 		yForceRB[bodyIdx] = mass * yGravity;
 		zForceRB[bodyIdx] = mass * zGravity;
+
+		// thrust drives the step-start velocity toward the target along the thrust axis, capped by the max acceleration if set
+		const uint32_t thrustAxis = thrustAxisRB[bodyIdx];
+		if (!addThrust || thrustAxis == 0) { return; }
+		const float vel = thrustAxis == 1 ? xVelRB[bodyIdx] : thrustAxis == 2 ? yVelRB[bodyIdx] : zVelRB[bodyIdx];
+		const float maxThrustAccel = maxThrustAccelRB[bodyIdx];
+		float thrustAccel = (targetVelRB[bodyIdx] - vel) / timeStep;
+		if (maxThrustAccel > 0.0f) { thrustAccel = fminf(fmaxf(thrustAccel, -maxThrustAccel), maxThrustAccel); }
+		float* const forceRB = thrustAxis == 1 ? xForceRB : thrustAxis == 2 ? yForceRB : zForceRB;
+		forceRB[bodyIdx] += mass * thrustAccel;
 	}
 
 	__global__
@@ -599,6 +612,9 @@ namespace GPU
 		const float* massRB,
 		const float* massInvRB,
 		const float xGravity, const float yGravity, const float zGravity,
+		const float* xVelRB, const float* yVelRB, const float* zVelRB,
+		const uint32_t* thrustAxisRB, const float* targetVelRB, const float* maxThrustAccelRB,
+		const bool addThrust, const float timeStep,
 		const uint32_t N_RB,
 		cudaStream_t stream,
 		// destinations
@@ -613,6 +629,9 @@ namespace GPU
 		K_ClearRigidForcesAndAddGravity<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			massRB, massInvRB,
 			xGravity, yGravity, zGravity,
+			xVelRB, yVelRB, zVelRB,
+			thrustAxisRB, targetVelRB, maxThrustAccelRB,
+			addThrust, timeStep,
 			N_RB,
 			xForceRB, yForceRB, zForceRB,
 			xTorqueRB, yTorqueRB, zTorqueRB);

@@ -288,6 +288,9 @@ void SimBackend_GPU::PullFromUniversalSimState(
 		GPU::Copy_HostToDevice(d_massRB_.Data(), RB.mass.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_massInvRB_.Data(), RB.massInv.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_stopTimeLeftRB_.Data(), RB.stopTimeLeft.data(), N_RB_, stream_);
+		GPU::Copy_HostToDevice(d_thrustAxisRB_.Data(), RB.thrustAxis.data(), N_RB_, stream_);
+		GPU::Copy_HostToDevice(d_targetVelRB_.Data(), RB.targetVel.data(), N_RB_, stream_);
+		GPU::Copy_HostToDevice(d_maxThrustAccelRB_.Data(), RB.maxThrustAccel.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_iBodyInv00RB_.Data(), RB.iBodyInv00.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_iBodyInv01RB_.Data(), RB.iBodyInv01.data(), N_RB_, stream_);
 		GPU::Copy_HostToDevice(d_iBodyInv02RB_.Data(), RB.iBodyInv02.data(), N_RB_, stream_);
@@ -366,6 +369,9 @@ void SimBackend_GPU::PushToUniversalSimState(
 		GPU::Copy_DeviceToHost(RB.mass.data(), d_massRB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.massInv.data(), d_massInvRB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.stopTimeLeft.data(), d_stopTimeLeftRB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(RB.thrustAxis.data(), d_thrustAxisRB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(RB.targetVel.data(), d_targetVelRB_.Data(), N_RB_, stream_);
+		GPU::Copy_DeviceToHost(RB.maxThrustAccel.data(), d_maxThrustAccelRB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.iBodyInv00.data(), d_iBodyInv00RB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.iBodyInv01.data(), d_iBodyInv01RB_.Data(), N_RB_, stream_);
 		GPU::Copy_DeviceToHost(RB.iBodyInv02.data(), d_iBodyInv02RB_.Data(), N_RB_, stream_);
@@ -2191,6 +2197,9 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_massRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_massInvRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_stopTimeLeftRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_thrustAxisRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_targetVelRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_maxThrustAccelRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_iBodyInv00RB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_iBodyInv01RB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_iBodyInv02RB_));
@@ -2468,8 +2477,9 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 		distributedStep && params.distHaloMode == Base::DistHaloMode::DoubleHalo;
 	const uint32_t N_workF = distributedStep ? N_ownedF_ : N_F_;
 	const uint32_t N_workR = distributedStep ? N_ownedR_ : N_R_;
-	// distributed body gravity is added once, where the reduced body forces are integrated
+	// distributed body gravity is added once, where the reduced body forces are integrated, thrust included
 	const glm::vec3 gravityRB = distributedStep ? glm::vec3{ 0.0f } : params.gravity;
+	const bool addThrustRB = !distributedStep;
 
 	for (uint64_t step = 0; step < N_steps; step++)
 	{
@@ -2567,6 +2577,9 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			GPU::Launch_ClearRigidForcesAndAddGravity(
 				d_massRB_.Data(), d_massInvRB_.Data(),
 				gravityRB.x, gravityRB.y, gravityRB.z,
+				d_xVelRB_.Data(), d_yVelRB_.Data(), d_zVelRB_.Data(),
+				d_thrustAxisRB_.Data(), d_targetVelRB_.Data(), d_maxThrustAccelRB_.Data(),
+				addThrustRB, params.timeStep,
 				N_RB_, stream_,
 				d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
 				d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());

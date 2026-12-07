@@ -375,6 +375,11 @@ namespace Sim
 		// time until a kinematic body stops, 0 keeps its motion
 		std::vector<float> stopTimeLeftRB_;
 
+		// world velocity axis thrust drives toward the target velocity (1 x, 2 y, 3 z), 0 none
+		std::vector<uint32_t> thrustAxisRB_;
+		std::vector<float> targetVelRB_;
+		std::vector<float> maxThrustAccelRB_;
+
 		// inverse inertia in body frame, stored row-major
 		std::vector<float> iBodyInv00RB_, iBodyInv01RB_, iBodyInv02RB_;
 		std::vector<float> iBodyInv10RB_, iBodyInv11RB_, iBodyInv12RB_;

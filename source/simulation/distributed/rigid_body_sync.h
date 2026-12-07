@@ -38,11 +38,12 @@ namespace Dist
 		RigidBodySyncBuffers& buffers,
 		const MpiContext& mpiContext);
 
-	// adds gravity once after body-level force and torque have been summed
+	// adds gravity once after body-level force and torque have been summed, thrust included
 	void AddRigidBodyGravity(
 		Sim::RigidBodyForceTorque& forceTorque,
 		const Sync::RigidBodies& rigidBodies,
-		const glm::vec3& gravity);
+		const glm::vec3& gravity,
+		const float timeStep);
 
 	// broadcasts the root-integrated dynamic rigid body state to every rank
 	void BroadcastRigidBodyState(
