@@ -28,7 +28,7 @@ namespace Sim
 	inline constexpr uint64_t EMPTY_64 = std::numeric_limits<uint64_t>::max();
 
 	// cell ID layout (zero-based bit indices)
-	// bits 0-59  = Morton cell ID (20 bits per axis)
+	// bits 0-59  = Morton cell ID (Hilbert index for CPU fluid cells), 20 bits per axis
 	// bit 60     = out-of-frame marker
 	// bit 61     = halo bit
 	// bit 62     = currently unused

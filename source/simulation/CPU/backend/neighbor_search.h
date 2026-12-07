@@ -67,7 +67,8 @@ namespace Sim
 		static constexpr uint32_t N_CELL_PREFIX_BITS = 20;
 		static constexpr uint32_t N_CELL_PREFIX_BUCKETS = 1u << N_CELL_PREFIX_BITS;
 		static constexpr uint32_t N_QUERY_CELL_INLINE = 96;
-		static constexpr uint32_t N_QUERY_LOOKUP_CACHE = 4096;
+		static constexpr uint32_t N_QUERY_LOOKUP_CACHE = 16384;
+		static constexpr uint32_t N_CELL_RUN_ORDER_INTERVAL = 16; // fluid re-orders per ordering of the cell runs along the curve
 		static_assert(std::has_single_bit(N_QUERY_LOOKUP_CACHE),
 			"Query lookup cache size must be a power of two.");
 
@@ -153,7 +154,7 @@ namespace Sim
 		using CellPrefixStartIdx = std::array<uint32_t, N_CELL_PREFIX_BUCKETS + 1>;
 
 		// data structures
-		std::vector<uint64_t> cellIdF_; // per-particle cell ID
+		std::vector<uint64_t> cellIdF_; // per-particle cell ID (Hilbert index, B and R use Morton codes)
 		std::vector<uint32_t> cellStartIdxF_; // per-cell start index into the re-ordered particle SoAs
 		std::vector<uint32_t> particleOrderF_; // re-order scratch permutation for fluid particles
 		std::vector<uint64_t> uniqueCellIdF_; // per-cell IDs of sorted non-empty cells
@@ -179,6 +180,9 @@ namespace Sim
 
 		uint32_t cellPrefixShift_ = 0; // cell ID right shift to the prefix bucket
 		uint32_t N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS; // prefix buckets the in-frame cell IDs reach
+		uint32_t cellPrefixShiftF_ = 0; // the same for the Hilbert cell IDs of F particles
+		uint32_t N_cellPrefixBucketsF_ = N_CELL_PREFIX_BUCKETS;
+		uint32_t N_solverReOrdersF_ = 0; // fluid solver-step re-orders since Init()
 
 		CompactCellBuildScratch compactCellBuildScratch_;
 
@@ -186,7 +190,11 @@ namespace Sim
 		void UpdateCellFrame();
 		void ReOrderParticleData(const SimParams& params, bool permuteSolverFields);
 		const CellRangeCache::Entry& ResolveCellQueryRanges(
-			uint64_t cellId, CellRangeCache& cellRangeCache) const noexcept;
+			uint64_t cellId, uint32_t lx, uint32_t ly, uint32_t lz,
+			CellRangeCache& cellRangeCache) const noexcept;
+		void OrderFluidCellRunsAlongCurve(
+			std::span<const uint64_t> cellIdsF, std::span<const uint32_t> particleOrderF,
+			std::span<uint32_t> orderedParticleOrderF) const;
 
 		// appends the non-empty cell ranges of an inclusive cell-coordinate box,
 		// using cached binary searches over the sorted occupied-cell IDs
@@ -217,6 +225,8 @@ namespace Sim
 		inline bool IsInsideSimDomain(float x, float y, float z) const noexcept;
 		inline bool IsInsideCellFrame(int cx, int cy, int cz) const noexcept;
 		inline uint64_t MapToCellId_Morton(int cx, int cy, int cz) const noexcept;
+		inline uint64_t MapToCellId_Hilbert(int cx, int cy, int cz) const noexcept;
+		inline uint64_t MapLocalToCellId_Hilbert(uint32_t lx, uint32_t ly, uint32_t lz) const noexcept;
 		static inline uint64_t SpreadBitsWithGaps_20to60(uint32_t v) noexcept;
 	};
 

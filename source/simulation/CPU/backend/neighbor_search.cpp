@@ -17,6 +17,7 @@
 #include <tbb/parallel_reduce.h>
 #include <tbb/parallel_scan.h>
 #include <tbb/partitioner.h>
+#include <utility>
 #include <vector>
 
 // internal
@@ -557,6 +558,90 @@ namespace
 		}
 	}
 
+	// state machine of the 3D Hilbert curve of Skilling's transpose algorithm, one or two grid levels per step
+	// (state is one of 6 axis permutations * 8 reflections, step yields the transposed index bits of its levels)
+	struct HilbertCurveTables
+	{
+		std::array<uint8_t, 48 * 8> bits1{};
+		std::array<uint8_t, 48 * 8> next1{};
+		std::array<uint8_t, 48 * 64> bits2{};
+		std::array<uint8_t, 48 * 64> next2{};
+
+		HilbertCurveTables()
+		{
+			constexpr uint8_t perms[6][3] = { {0,1,2}, {0,2,1}, {1,0,2}, {1,2,0}, {2,0,1}, {2,1,0} };
+			const auto PermIdx = [&](const uint8_t* perm)
+			{
+				uint32_t k = 0;
+				while (perms[k][0] != perm[0] || perms[k][1] != perm[1] || perms[k][2] != perm[2]) { k++; }
+				return k;
+			};
+
+			for (uint32_t state = 0; state < 48; state++)
+			{
+				for (uint32_t octant = 0; octant < 8; octant++)
+				{
+					uint8_t perm[3] = { perms[state / 8][0], perms[state / 8][1], perms[state / 8][2] };
+					uint32_t flip = state % 8;
+					uint32_t bits = 0;
+					for (uint32_t axis = 0; axis < 3; axis++)
+					{
+						bits |= (((octant >> perm[axis]) & 1u) ^ ((flip >> axis) & 1u)) << axis;
+					}
+
+					// invert and exchange steps acting on the lower levels
+					for (uint32_t axis = 0; axis < 3; axis++)
+					{
+						if ((bits >> axis) & 1u)
+						{
+							flip ^= 1u;
+						}
+						else if (axis != 0)
+						{
+							std::swap(perm[0], perm[axis]);
+							const uint32_t flip0 = flip & 1u;
+							const uint32_t flipAxis = (flip >> axis) & 1u;
+							flip = (flip & ~(1u | (1u << axis))) | flipAxis | (flip0 << axis);
+						}
+					}
+
+					bits1[state * 8 + octant] = static_cast<uint8_t>(bits);
+					next1[state * 8 + octant] = static_cast<uint8_t>(PermIdx(perm) * 8 + flip);
+				}
+			}
+
+			for (uint32_t state = 0; state < 48; state++)
+			{
+				for (uint32_t octants = 0; octants < 64; octants++)
+				{
+					const uint32_t idxHi = state * 8 + (octants >> 3);
+					const uint32_t idxLo = next1[idxHi] * 8u + (octants & 7u);
+					bits2[state * 64 + octants] = static_cast<uint8_t>((bits1[idxHi] << 3) | bits1[idxLo]);
+					next2[state * 64 + octants] = next1[idxLo];
+				}
+			}
+		}
+	};
+
+	const HilbertCurveTables hilbertCurveTables;
+
+	// adds the three bits of one grid level to the transposed index words
+	inline void AddHilbertLevelBits(
+		const uint32_t bits, const uint32_t level, uint32_t& word0, uint32_t& word1, uint32_t& word2) noexcept
+	{
+		word0 |= (bits & 1u) << level;
+		word1 |= ((bits >> 1) & 1u) << level;
+		word2 |= ((bits >> 2) & 1u) << level;
+	}
+
+	// fluid particles sort into the cells of a cell run by their position along this direction
+	inline float CellRunProjection(
+		const float x, const float y, const float z,
+		const float xDir, const float yDir, const float zDir) noexcept
+	{
+		return x * xDir + y * yDir + z * zDir;
+	}
+
 } // namespace anonymous
 
 // -------------------------------------------------------------------------------------------------
@@ -598,6 +683,9 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Init()
 
 	cellPrefixShift_ = 0;
 	N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS;
+	cellPrefixShiftF_ = 0;
+	N_cellPrefixBucketsF_ = N_CELL_PREFIX_BUCKETS;
+	N_solverReOrdersF_ = 0;
 
 	compactCellBuildScratch_.cellIds.clear();
 	compactCellBuildScratch_.particleOrder.clear();
@@ -646,6 +734,8 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 
 		cellPrefixShift_ = 0;
 		N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS;
+		cellPrefixShiftF_ = 0;
+		N_cellPrefixBucketsF_ = N_CELL_PREFIX_BUCKETS;
 
 		compactCellBuildScratch_.cellIds.clear();
 		compactCellBuildScratch_.particleOrder.clear();
@@ -705,7 +795,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 
 						// particles outside the frame left the domain and stay out of the grid
 						cellIdF_[i] = IsInsideCellFrame(cx, cy, cz)
-							? MapToCellId_Morton(cx, cy, cz)
+							? MapToCellId_Hilbert(cx, cy, cz)
 							: CELL_ID_OUT_OF_FRAME;
 					}
 				},
@@ -801,8 +891,13 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 	cellPrefixShift_ = N_cellIdBits > N_CELL_PREFIX_BITS ? N_cellIdBits - N_CELL_PREFIX_BITS : 0u;
 	N_cellPrefixBuckets_ = 1u << (N_cellIdBits - cellPrefixShift_);
 
-	BuildCellPrefixStartIdx(uniqueCellIdF_, cellPrefixShift_, N_cellPrefixBuckets_, cellPrefixStartIdxF_);
-	BuildCellPrefixStartIdx(uniqueCellIdHaloF_, cellPrefixShift_, N_cellPrefixBuckets_, cellPrefixStartIdxHaloF_);
+	// the Hilbert cell IDs of F particles reach every cell of the cube around the frame
+	const uint32_t N_cellIdBitsF = MortonCellIdBits(cellFrame_);
+	cellPrefixShiftF_ = N_cellIdBitsF > N_CELL_PREFIX_BITS ? N_cellIdBitsF - N_CELL_PREFIX_BITS : 0u;
+	N_cellPrefixBucketsF_ = 1u << (N_cellIdBitsF - cellPrefixShiftF_);
+
+	BuildCellPrefixStartIdx(uniqueCellIdF_, cellPrefixShiftF_, N_cellPrefixBucketsF_, cellPrefixStartIdxF_);
+	BuildCellPrefixStartIdx(uniqueCellIdHaloF_, cellPrefixShiftF_, N_cellPrefixBucketsF_, cellPrefixStartIdxHaloF_);
 	BuildCellPrefixStartIdx(uniqueCellIdB_, cellPrefixShift_, N_cellPrefixBuckets_, cellPrefixStartIdxB_);
 	BuildCellPrefixStartIdx(uniqueCellIdHaloB_, cellPrefixShift_, N_cellPrefixBuckets_, cellPrefixStartIdxHaloB_);
 	BuildCellPrefixStartIdx(uniqueCellIdR_, cellPrefixShift_, N_cellPrefixBuckets_, cellPrefixStartIdxR_);
@@ -810,7 +905,8 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 
 const NeighborSearch_CellLinkedList_Compact_CPU::CellRangeCache::Entry&
 NeighborSearch_CellLinkedList_Compact_CPU::ResolveCellQueryRanges(
-	const uint64_t cellId, CellRangeCache& cellRangeCache) const noexcept
+	const uint64_t cellId, const uint32_t lx, const uint32_t ly, const uint32_t lz,
+	CellRangeCache& cellRangeCache) const noexcept
 {
 	assert((cellId >> cellPrefixShift_) < N_cellPrefixBuckets_ && "Cell ID lies outside the built prefix buckets");
 
@@ -820,7 +916,9 @@ NeighborSearch_CellLinkedList_Compact_CPU::ResolveCellQueryRanges(
 	}
 
 	CellRangeCache::Entry& entry = cellRangeCache.Insert(cellId, cellDirectoryGeneration_);
-	const auto FindCellRange = [cellId, cellPrefixShift = cellPrefixShift_](
+	const auto FindCellRange = [](
+		const uint64_t cellId,
+		const uint32_t cellPrefixShift,
 		const std::vector<uint64_t>& uniqueCellIds,
 		const std::vector<uint32_t>& cellStartIdx,
 		const CellPrefixStartIdx& cellPrefixStartIdx) noexcept
@@ -833,11 +931,18 @@ NeighborSearch_CellLinkedList_Compact_CPU::ResolveCellQueryRanges(
 			cellStartIdx[compactCellIdx], cellStartIdx[compactCellIdx + 1]};
 	};
 
-	entry.rangeF = FindCellRange(uniqueCellIdF_, cellStartIdxF_, cellPrefixStartIdxF_);
-	entry.haloRangeF = FindCellRange(uniqueCellIdHaloF_, cellStartIdxHaloF_, cellPrefixStartIdxHaloF_);
-	entry.rangeB = FindCellRange(uniqueCellIdB_, cellStartIdxB_, cellPrefixStartIdxB_);
-	entry.haloRangeB = FindCellRange(uniqueCellIdHaloB_, cellStartIdxHaloB_, cellPrefixStartIdxHaloB_);
-	entry.rangeR = FindCellRange(uniqueCellIdR_, cellStartIdxR_, cellPrefixStartIdxR_);
+	// F cells are keyed by Hilbert index, B and R cells by Morton code
+	const uint64_t cellIdF = MapLocalToCellId_Hilbert(lx, ly, lz);
+	entry.rangeF = FindCellRange(
+		cellIdF, cellPrefixShiftF_, uniqueCellIdF_, cellStartIdxF_, cellPrefixStartIdxF_);
+	entry.haloRangeF = FindCellRange(
+		cellIdF, cellPrefixShiftF_, uniqueCellIdHaloF_, cellStartIdxHaloF_, cellPrefixStartIdxHaloF_);
+	entry.rangeB = FindCellRange(
+		cellId, cellPrefixShift_, uniqueCellIdB_, cellStartIdxB_, cellPrefixStartIdxB_);
+	entry.haloRangeB = FindCellRange(
+		cellId, cellPrefixShift_, uniqueCellIdHaloB_, cellStartIdxHaloB_, cellPrefixStartIdxHaloB_);
+	entry.rangeR = FindCellRange(
+		cellId, cellPrefixShift_, uniqueCellIdR_, cellStartIdxR_, cellPrefixStartIdxR_);
 
 	return entry;
 }
@@ -897,7 +1002,11 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
 					static_cast<uint32_t>(ox - frameOrigX));
 
 				const CellRangeCache::Entry& cachedRanges = ResolveCellQueryRanges(
-					cellId, queryMetaScratch.cellRangeCache);
+					cellId,
+					static_cast<uint32_t>(ox - frameOrigX),
+					static_cast<uint32_t>(oy - frameOrigY),
+					static_cast<uint32_t>(oz - frameOrigZ),
+					queryMetaScratch.cellRangeCache);
 				appendCellRange(rangesF, cachedRanges.rangeF);
 				appendCellRange(rangesF, cachedRanges.haloRangeF);
 				appendCellRange(rangesB, cachedRanges.rangeB);
@@ -1663,15 +1772,27 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 		tbb::parallel_for(tbb::blocked_range<uint32_t>(0, N_F),
 			[&](const tbb::blocked_range<uint32_t>& r)
 			{
+				// particles are still sorted by cell, so most reuse the previous cell ID
+				int cxPrev = 0;
+				int cyPrev = 0;
+				int czPrev = 0;
+				uint64_t cellIdPrev = CELL_ID_OUT_OF_FRAME;
 				for (uint32_t i = r.begin(); i != r.end(); i++)
 				{
 					const int cx = FloorToInt(be_.xPosF_[i] * cellSizeInv_);
 					const int cy = FloorToInt(be_.yPosF_[i] * cellSizeInv_);
 					const int cz = FloorToInt(be_.zPosF_[i] * cellSizeInv_);
 
-					cellIdF_[i] = IsInsideCellFrame(cx, cy, cz)
-						? MapToCellId_Morton(cx, cy, cz)
-						: CELL_ID_OUT_OF_FRAME;
+					if (i == r.begin() || cx != cxPrev || cy != cyPrev || cz != czPrev)
+					{
+						cxPrev = cx;
+						cyPrev = cy;
+						czPrev = cz;
+						cellIdPrev = IsInsideCellFrame(cx, cy, cz)
+							? MapToCellId_Hilbert(cx, cy, cz)
+							: CELL_ID_OUT_OF_FRAME;
+					}
+					cellIdF_[i] = cellIdPrev;
 
 					particleOrderF_[i] = i;
 				}
@@ -1690,6 +1811,29 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 			cellIdsF.subspan(N_ownedF), particleOrderF.subspan(N_ownedF),
 			compactCellBuildScratch_.cellIds, compactCellBuildScratch_.particleOrder,
 			compactCellBuildScratch_.chunkData, N_keyBits);
+
+		// the stable sort keeps the order inside cell runs, which drifts only slowly between orderings
+		// (only solver-step re-orders count, so extra neighbor searches leave the cadence unchanged)
+		if (!permuteSolverFields && N_solverReOrdersF_++ % N_CELL_RUN_ORDER_INTERVAL == 0u)
+		{
+			// the ordered runs go to the free sort scratch, so no thread reads a run another one writes
+			Base::ResizeGrowScratchVector(compactCellBuildScratch_.particleOrder, N_F);
+			const std::span<uint32_t> orderedParticleOrderF =
+				std::span<uint32_t>(compactCellBuildScratch_.particleOrder).first(N_F);
+			OrderFluidCellRunsAlongCurve(
+				cellIdsF.first(N_ownedF), particleOrderF.first(N_ownedF), orderedParticleOrderF.first(N_ownedF));
+			OrderFluidCellRunsAlongCurve(
+				cellIdsF.subspan(N_ownedF), particleOrderF.subspan(N_ownedF), orderedParticleOrderF.subspan(N_ownedF));
+
+			tbb::parallel_for(tbb::blocked_range<uint32_t>(0, N_F),
+				[&](const tbb::blocked_range<uint32_t>& r)
+				{
+					std::copy(orderedParticleOrderF.begin() + r.begin(), orderedParticleOrderF.begin() + r.end(),
+						particleOrderF.begin() + r.begin());
+				},
+				tbb::auto_partitioner{}
+			);
+		}
 
 		// particle IDs swap with the cell ID scratch of the finished sort
 		ApplyPermutation(particleOrderF_, be_.idF_, compactCellBuildScratch_.cellIds);
@@ -1850,6 +1994,115 @@ bool NeighborSearch_CellLinkedList_Compact_CPU::TryGetLastParticleReOrder(
 	oldFluidLocalIdx_FromNewLocalIdx = particleOrderF_;
 	oldBoundaryLocalIdx_FromNewLocalIdx = particleOrderB_;
 	return true;
+}
+
+void NeighborSearch_CellLinkedList_Compact_CPU::OrderFluidCellRunsAlongCurve(
+	const std::span<const uint64_t> cellIdsF,
+	const std::span<const uint32_t> particleOrderF,
+	const std::span<uint32_t> orderedParticleOrderF) const
+{
+	const uint32_t N = static_cast<uint32_t>(cellIdsF.size());
+	if (N == 0) { return; }
+
+	const float* xPosF = be_.xPosF_.data();
+	const float* yPosF = be_.yPosF_.data();
+	const float* zPosF = be_.zPosF_.data();
+	const auto CellOfSortedIdx = [&](const uint32_t sortedIdx, int& cx, int& cy, int& cz)
+	{
+		const uint32_t i = particleOrderF[sortedIdx];
+		cx = FloorToInt(xPosF[i] * cellSizeInv_);
+		cy = FloorToInt(yPosF[i] * cellSizeInv_);
+		cz = FloorToInt(zPosF[i] * cellSizeInv_);
+	};
+
+	// each cell run, from the side of the previous run's cell toward the next run's cell
+	// (a run belongs to the block its first particle is in)
+	constexpr uint32_t N_RUN_BLOCK = 16384;
+	constexpr uint32_t N_RUN_INLINE = 64;
+	tbb::parallel_for(
+		tbb::blocked_range<uint32_t>(0, (N + N_RUN_BLOCK - 1) / N_RUN_BLOCK),
+		[&](const tbb::blocked_range<uint32_t>& r)
+		{
+			struct RunKey
+			{
+				float projection;
+				uint32_t i;
+			};
+			const auto IsBefore = [](const RunKey& a, const RunKey& b)
+			{
+				return a.projection < b.projection || (a.projection == b.projection && a.i < b.i);
+			};
+			RunKey keysInline[N_RUN_INLINE];
+			std::vector<RunKey> keysLong;
+
+			for (uint32_t block = r.begin(); block != r.end(); block++)
+			{
+				const uint32_t blockBegin = block * N_RUN_BLOCK;
+				const uint32_t blockEnd = std::min(blockBegin + N_RUN_BLOCK, N);
+
+				uint32_t runBegin = blockBegin;
+				while (runBegin < blockEnd && runBegin > 0 && cellIdsF[runBegin] == cellIdsF[runBegin - 1]) { runBegin++; }
+
+				while (runBegin < blockEnd)
+				{
+					uint32_t runEnd = runBegin + 1;
+					while (runEnd < N && cellIdsF[runEnd] == cellIdsF[runBegin]) { runEnd++; }
+					const uint32_t N_run = runEnd - runBegin;
+
+					bool isRunOrdered = false;
+					if (N_run >= 2 && cellIdsF[runBegin] != CELL_ID_OUT_OF_FRAME)
+					{
+						// out-of-frame neighbor runs count as missing, their particles have no valid cell
+						const bool hasPrevRun = runBegin > 0 && cellIdsF[runBegin - 1] != CELL_ID_OUT_OF_FRAME;
+						const bool hasNextRun = runEnd < N && cellIdsF[runEnd] != CELL_ID_OUT_OF_FRAME;
+						int cxPrev = 0, cyPrev = 0, czPrev = 0;
+						int cxNext = 0, cyNext = 0, czNext = 0;
+						CellOfSortedIdx(hasPrevRun ? runBegin - 1 : runBegin, cxPrev, cyPrev, czPrev);
+						CellOfSortedIdx(hasNextRun ? runEnd : runBegin, cxNext, cyNext, czNext);
+						const float xDir = static_cast<float>(cxNext - cxPrev);
+						const float yDir = static_cast<float>(cyNext - cyPrev);
+						const float zDir = static_cast<float>(czNext - czPrev);
+						isRunOrdered = xDir != 0.0f || yDir != 0.0f || zDir != 0.0f;
+
+						if (isRunOrdered)
+						{
+							if (N_run > N_RUN_INLINE) { keysLong.resize(N_run); }
+							RunKey* keys = (N_run > N_RUN_INLINE) ? keysLong.data() : keysInline;
+							for (uint32_t k = 0; k < N_run; k++)
+							{
+								const uint32_t i = particleOrderF[runBegin + k];
+								keys[k] = { CellRunProjection(xPosF[i], yPosF[i], zPosF[i], xDir, yDir, zDir), i };
+							}
+
+							// (short runs are insertion sorted)
+							if (N_run > N_RUN_INLINE) { std::sort(keys, keys + N_run, IsBefore); }
+							else
+							{
+								for (uint32_t k = 1; k < N_run; k++)
+								{
+									const RunKey key = keys[k];
+									uint32_t m = k;
+									while (m > 0 && IsBefore(key, keys[m - 1])) { keys[m] = keys[m - 1]; m--; }
+									keys[m] = key;
+								}
+							}
+
+							for (uint32_t k = 0; k < N_run; k++) { orderedParticleOrderF[runBegin + k] = keys[k].i; }
+						}
+					}
+
+					if (!isRunOrdered)
+					{
+						std::copy(particleOrderF.begin() + runBegin, particleOrderF.begin() + runEnd,
+							orderedParticleOrderF.begin() + runBegin);
+					}
+
+					runBegin = runEnd;
+				}
+			}
+		},
+		tbb::auto_partitioner{}
+	);
 }
 
 Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_CPU::GetMemUsage() const
@@ -2045,6 +2298,74 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapToCellId_Morton(
 	const uint64_t zz = SpreadBitsWithGaps_20to60(uz) << 2; // bits at pos 2,5,8,...
 
 	return xx | yy | zz; // interleaving for 3D Morton code
+}
+
+inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapToCellId_Hilbert(
+	int cx, int cy, int cz) const noexcept
+{
+	// shift to local cell frame
+	const int lx = cx - static_cast<int>(cellFrame_.cellOrigX);
+	const int ly = cy - static_cast<int>(cellFrame_.cellOrigY);
+	const int lz = cz - static_cast<int>(cellFrame_.cellOrigZ);
+	assert(lx >= 0 && lx < static_cast<int>(cellFrame_.N_dimX));
+	assert(ly >= 0 && ly < static_cast<int>(cellFrame_.N_dimY));
+	assert(lz >= 0 && lz < static_cast<int>(cellFrame_.N_dimZ));
+
+	return MapLocalToCellId_Hilbert(
+		static_cast<uint32_t>(lx), static_cast<uint32_t>(ly), static_cast<uint32_t>(lz));
+}
+
+// cell index along the 3D Hilbert curve over the cube around the frame (as many bits as the Morton IDs)
+inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapLocalToCellId_Hilbert(
+	const uint32_t lx, const uint32_t ly, const uint32_t lz) const noexcept
+{
+	const auto Octant = [lx, ly, lz](const uint32_t level)
+	{
+		return ((lx >> level) & 1u) | (((ly >> level) & 1u) << 1) | (((lz >> level) & 1u) << 2);
+	};
+
+	// transposed index words, one bit per grid level each
+	uint32_t word0 = 0;
+	uint32_t word1 = 0;
+	uint32_t word2 = 0;
+	uint32_t state = 0;
+	int level = static_cast<int>(MortonCellIdBits(cellFrame_) / 3u) - 1;
+
+	// odd level counts start with a single-level step
+	if ((level & 1) == 0)
+	{
+		const uint32_t idx = state * 8u + Octant(static_cast<uint32_t>(level));
+		AddHilbertLevelBits(hilbertCurveTables.bits1[idx], static_cast<uint32_t>(level), word0, word1, word2);
+		state = hilbertCurveTables.next1[idx];
+		level--;
+	}
+	for (; level > 0; level -= 2)
+	{
+		const uint32_t idx = state * 64u
+			+ (Octant(static_cast<uint32_t>(level)) << 3) + Octant(static_cast<uint32_t>(level - 1));
+		const uint32_t bits = hilbertCurveTables.bits2[idx];
+		AddHilbertLevelBits(bits >> 3, static_cast<uint32_t>(level), word0, word1, word2);
+		AddHilbertLevelBits(bits & 7u, static_cast<uint32_t>(level - 1), word0, word1, word2);
+		state = hilbertCurveTables.next2[idx];
+	}
+
+	// decode of the transposed index
+	word1 ^= word0;
+	word2 ^= word1;
+	uint32_t grayMask = word2 >> 1;
+	grayMask ^= grayMask >> 1;
+	grayMask ^= grayMask >> 2;
+	grayMask ^= grayMask >> 4;
+	grayMask ^= grayMask >> 8;
+	grayMask ^= grayMask >> 16;
+	word0 ^= grayMask;
+	word1 ^= grayMask;
+	word2 ^= grayMask;
+
+	// interleave the words, word0 holds the top bit of each level
+	return (SpreadBitsWithGaps_20to60(word0) << 2)
+		| (SpreadBitsWithGaps_20to60(word1) << 1)
+		| SpreadBitsWithGaps_20to60(word2);
 }
 
 inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::SpreadBitsWithGaps_20to60(uint32_t v) noexcept
