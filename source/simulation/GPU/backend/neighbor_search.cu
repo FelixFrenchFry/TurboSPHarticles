@@ -1383,7 +1383,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildMergedCompactCellRanges()
 
 void NeighborSearch_CellLinkedList_Compact_GPU::BuildCellPrefixStartIdx()
 {
-	// the merged cell IDs reach every cell of the cube around the frame
+	// the Hilbert cell IDs reach every cell of the cube around the frame
 	const uint32_t N_cellIdBits = MortonCellIdBits(cellFrame_);
 	cellPrefixShift_ = N_cellIdBits > N_CELL_PREFIX_BITS ? N_cellIdBits - N_CELL_PREFIX_BITS : 0u;
 	N_cellPrefixBuckets_ = 1u << (N_cellIdBits - cellPrefixShift_);

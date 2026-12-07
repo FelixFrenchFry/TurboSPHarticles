@@ -350,21 +350,63 @@ namespace GPU
 		return x;
 	}
 
+	// cell index along the 3D Hilbert curve over the cube around the frame (as many bits as the Morton IDs)
 	__device__ __forceinline__
-	uint64_t MapToCellId_Morton(
+	uint64_t MapLocalToCellId_Hilbert(
 		const uint32_t lx, const uint32_t ly, const uint32_t lz)
 	{
-		const uint64_t xx = SpreadBitsWithGaps_20to60(lx); // bits at pos 0,3,6,...
-		const uint64_t yy = SpreadBitsWithGaps_20to60(ly) << 1; // bits at pos 1,4,7,...
-		const uint64_t zz = SpreadBitsWithGaps_20to60(lz) << 2; // bits at pos 2,5,8,...
+		// transposed index words, one bit per grid level each
+		uint32_t word0 = lx;
+		uint32_t word1 = ly;
+		uint32_t word2 = lz;
+		const int N_levels = static_cast<int>(c_ns.cellIdKeyFormat.N_spatialBits / 3u);
 
-		return xx | yy | zz; // interleaved 3D Morton/Z-order code
+		// invert and exchange steps acting on the lower levels
+		for (int level = N_levels - 1; level > 0; level--)
+		{
+			const uint32_t levelBit = 1u << level;
+			const uint32_t lowerBits = levelBit - 1u;
+			if (word0 & levelBit) { word0 ^= lowerBits; }
+			if (word1 & levelBit) { word0 ^= lowerBits; }
+			else
+			{
+				const uint32_t exchangeBits = (word0 ^ word1) & lowerBits;
+				word0 ^= exchangeBits;
+				word1 ^= exchangeBits;
+			}
+			if (word2 & levelBit) { word0 ^= lowerBits; }
+			else
+			{
+				const uint32_t exchangeBits = (word0 ^ word2) & lowerBits;
+				word0 ^= exchangeBits;
+				word2 ^= exchangeBits;
+			}
+		}
+
+		// decode of the transposed index
+		word1 ^= word0;
+		word2 ^= word1;
+		uint32_t grayMask = word2 >> 1;
+		grayMask ^= grayMask >> 1;
+		grayMask ^= grayMask >> 2;
+		grayMask ^= grayMask >> 4;
+		grayMask ^= grayMask >> 8;
+		grayMask ^= grayMask >> 16;
+		word0 ^= grayMask;
+		word1 ^= grayMask;
+		word2 ^= grayMask;
+
+		// interleave the words, word0 holds the top bit of each level
+		return (SpreadBitsWithGaps_20to60(word0) << 2)
+			| (SpreadBitsWithGaps_20to60(word1) << 1)
+			| SpreadBitsWithGaps_20to60(word2);
 	}
 
 	__device__ __forceinline__
 	uint64_t MapToCellId(
 		const int cx, const int cy, const int cz)
 	{
+		// shift to local cell frame
 		const int lx = cx - c_ns.cellOrigX;
 		const int ly = cy - c_ns.cellOrigY;
 		const int lz = cz - c_ns.cellOrigZ;
@@ -377,7 +419,8 @@ namespace GPU
 			return Sim::CELL_ID_OUT_OF_FRAME;
 		}
 
-		return MapToCellId_Morton(
+		// F, B and R cells are keyed by Hilbert index
+		return MapLocalToCellId_Hilbert(
 			static_cast<uint32_t>(lx),
 			static_cast<uint32_t>(ly),
 			static_cast<uint32_t>(lz));
@@ -443,7 +486,7 @@ namespace GPU
 		return Sim::EMPTY_32;
 	}
 
-	// finds the merged cell index of an in-frame cell ID within its prefix bucket
+	// finds the compact cell index of an in-frame cell ID within its prefix bucket
 	// (halo cell IDs keep their halo bit and are searched in the halo table)
 	__device__ __forceinline__
 	uint32_t FindCompactCellIdx(

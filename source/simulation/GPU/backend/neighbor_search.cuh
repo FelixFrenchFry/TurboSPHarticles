@@ -81,7 +81,7 @@ namespace Sim
 		DeviceBuffer<uint32_t> d_sortedParticleIdxR_;
 
 		DeviceBuffer<uint64_t> d_uniqueCellIdAny_; // unique cell IDs of all non-empty fluid/boundary/rigid cells
-		DeviceBuffer<uint32_t> d_cellPrefixStartIdxAny_; // per-bucket start index into the merged cells, bucketed by the top cell ID bits
+		DeviceBuffer<uint32_t> d_cellPrefixStartIdxAny_; // per-bucket start index into one sorted occupied-cell table, bucketed by the top cell ID bits
 		DeviceBuffer<uint32_t> d_cellPrefixStartIdxHaloAny_; // the same for the halo cells of the distributed layout
 		DeviceBuffer<GPU::CellRangeByAny> d_cellRangeByAny_; // merged-cell to fluid/boundary particle ranges
 		DeviceBuffer<GPU::CellRange> d_cellRangeRByAny_; // merged-cell to rigid particle ranges
