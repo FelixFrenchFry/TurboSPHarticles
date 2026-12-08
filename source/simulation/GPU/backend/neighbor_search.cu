@@ -3,21 +3,22 @@
 // external
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <cub/device/device_radix_sort.cuh>
+#include <cub/device/device_scan.cuh>
 #include <thrust/copy.h>
 #include <thrust/device_ptr.h>
 #include <thrust/execution_policy.h>
 #include <thrust/gather.h>
+#include <thrust/iterator/transform_iterator.h>
 #include <thrust/iterator/zip_iterator.h>
-#include <thrust/scan.h>
 #include <thrust/sequence.h>
 #include <thrust/set_operations.h>
 #include <thrust/sort.h>
-#include <thrust/transform_scan.h>
 #include <thrust/tuple.h>
 
 // internal
@@ -200,6 +201,26 @@ namespace
 		}
 	}
 
+	// inclusive prefix sum on the stream, with CUB temp storage that persists between calls
+	template <typename InputIt, typename OutputIt>
+	inline void InclusiveSum_Device(
+		InputIt d_in, OutputIt d_out, const uint32_t N,
+		DeviceBuffer<uint8_t>& d_tempStorage,
+		cudaStream_t stream)
+	{
+		size_t tempBytes = 0;
+		GPU::Check(cub::DeviceScan::InclusiveSum(
+			nullptr, tempBytes, d_in, d_out, static_cast<int>(N), stream));
+		if (d_tempStorage.Size() < tempBytes)
+		{
+			GPU::StreamSync(stream);
+			d_tempStorage.Resize(tempBytes);
+		}
+
+		GPU::Check(cub::DeviceScan::InclusiveSum(
+			d_tempStorage.Data(), tempBytes, d_in, d_out, static_cast<int>(N), stream));
+	}
+
 	inline NeighborSearch_FinalizeScratchLayout BuildFinalizeScratchLayout(const uint32_t N_F)
 	{
 		NeighborSearch_FinalizeScratchLayout layout{};
@@ -277,14 +298,14 @@ namespace
 		if (N_cellsFirst == 0)
 		{
 			endOut = thrust::copy(
-				thrust::cuda::par.on(stream),
+				thrust::cuda::par_nosync.on(stream),
 				beginSecond, beginSecond + N_cellsSecond,
 				beginOut);
 		}
 		else if (N_cellsSecond == 0)
 		{
 			endOut = thrust::copy(
-				thrust::cuda::par.on(stream),
+				thrust::cuda::par_nosync.on(stream),
 				beginFirst, beginFirst + N_cellsFirst,
 				beginOut);
 		}
@@ -402,14 +423,14 @@ namespace
 		if (N == 0) { return; }
 
 		thrust::gather(
-			thrust::cuda::par.on(stream),
+			thrust::cuda::par_nosync.on(stream),
 			thrust::device_pointer_cast(d_perm),
 			thrust::device_pointer_cast(d_perm + N),
 			thrust::device_pointer_cast(d_src.Data()),
 			thrust::device_pointer_cast(d_tmp));
 
 		thrust::copy(
-			thrust::cuda::par.on(stream),
+			thrust::cuda::par_nosync.on(stream),
 			thrust::device_pointer_cast(d_tmp),
 			thrust::device_pointer_cast(d_tmp + N),
 			thrust::device_pointer_cast(d_src.Data()));
@@ -431,7 +452,7 @@ namespace
 		}
 
 		thrust::gather(
-			thrust::cuda::par.on(stream),
+			thrust::cuda::par_nosync.on(stream),
 			thrust::device_pointer_cast(d_perm),
 			thrust::device_pointer_cast(d_perm + N),
 			thrust::device_pointer_cast(d_src.Data()),
@@ -480,16 +501,13 @@ void SimBackend_GPU::FinalizeNeighborLists_Count()
 			for (uint8_t format = 0; format < 2; format++)
 			{
 				GPU::MemsetZero(d_nbrChunkOffsetsScratch, 1, stream_);
-				thrust::transform_inclusive_scan(
-					thrust::cuda::par.on(stream_),
-					thrust::make_zip_iterator(thrust::make_tuple(
-						thrust::device_pointer_cast(d_nbrChunkMaxCount.Data()),
-						thrust::device_pointer_cast(d_nbrChunkFormat.Data()))),
-					thrust::make_zip_iterator(thrust::make_tuple(
-						thrust::device_pointer_cast(d_nbrChunkMaxCount.Data() + N_chunks),
-						thrust::device_pointer_cast(d_nbrChunkFormat.Data() + N_chunks))),
-					thrust::device_pointer_cast(d_nbrChunkOffsetsScratch + 1),
-					SellChunkPitchIfFormat(format), thrust::plus<uint64_t>{});
+				InclusiveSum_Device(
+					thrust::make_transform_iterator(
+						thrust::make_zip_iterator(thrust::make_tuple(
+							d_nbrChunkMaxCount.Data(), d_nbrChunkFormat.Data())),
+						SellChunkPitchIfFormat(format)),
+					d_nbrChunkOffsetsScratch + 1, N_chunks,
+					d_scanTempStorage_, stream_);
 				K_SelectChunkOffsetsByFormat<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream_>>>(
 					d_nbrChunkOffsetsScratch, d_nbrChunkFormat.Data(), format,
 					N_chunks, d_nbrChunkOffsets.Data());
@@ -522,12 +540,10 @@ void SimBackend_GPU::FinalizeNeighborLists_Count()
 		GPU::MemsetZero(d_nbrOffsets.Data(), 1, stream_);
 		if (N_R_ == 0) { return; }
 
-		thrust::transform_inclusive_scan(
-			thrust::cuda::par.on(stream_),
-			thrust::device_pointer_cast(d_nbrCount.Data()),
-			thrust::device_pointer_cast(d_nbrCount.Data() + N_R_),
-			thrust::device_pointer_cast(d_nbrOffsets.Data() + 1),
-			ToU64{}, thrust::plus<uint64_t>{});
+		InclusiveSum_Device(
+			thrust::make_transform_iterator(d_nbrCount.Data(), ToU64{}),
+			d_nbrOffsets.Data() + 1, N_R_,
+			d_scanTempStorage_, stream_);
 		GPU::Check(
 			cudaMemcpyAsync(
 				d_totalOut, d_nbrOffsets.Data() + N_R_,
@@ -623,6 +639,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Init()
 	N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS;
 	particlesMatchCurrentCellOrder_ = false;
 	cellIdsAvailableForReuse_ = false;
+	InvalidateStaticBoundary();
 
 	d_uniqueCellIdF_.Release();
 	d_cellStartIdxF_.Release();
@@ -637,6 +654,18 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Init()
 	d_cellPrefixStartIdxHaloAny_.Release();
 	d_cellRangeByAny_.Release();
 	d_cellRangeRByAny_.Release();
+}
+
+void NeighborSearch_CellLinkedList_Compact_GPU::UpdateStaticBoundaryState()
+{
+	const bool sameBoundary = !be_.useDistributedParticleLayout_ &&
+		staticBoundaryCellSize_ == cellSize_ &&
+		std::memcmp(&staticBoundaryCellFrame_, &cellFrame_, sizeof(CellCoordFrame)) == 0;
+	if (sameBoundary) { return; }
+
+	InvalidateStaticBoundary();
+	staticBoundaryCellSize_ = cellSize_;
+	staticBoundaryCellFrame_ = cellFrame_;
 }
 
 void NeighborSearch_CellLinkedList_Compact_GPU::UpdateCellFrame()
@@ -708,6 +737,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 		N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS;
 		particlesMatchCurrentCellOrder_ = false;
 		cellIdsAvailableForReuse_ = false;
+		InvalidateStaticBoundary();
 
 		d_uniqueCellIdF_.Release();
 		d_cellStartIdxF_.Release();
@@ -734,6 +764,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 		? 1u : std::max<uint32_t>(1u,
 			static_cast<uint32_t>(std::ceil(std::max(0.0f, querySpanCells - 1e-6f))));
 	UpdateCellFrame();
+	UpdateStaticBoundaryState();
 
 	const uint32_t N_spatialCellIdBits = MortonCellIdBits(cellFrame_);
 	// sort keys carry the out-of-frame flag, plus the halo flag with the distributed layout
@@ -794,7 +825,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 	}
 
 	// reuse d_cellId and d_sortedParticleIdxF_ sequentially for B and R cell lists
-	if (N_B > 0) // B
+	if (N_B > 0 && !staticBoundaryCellListBuilt_) // B
 	{
 		uint32_t* const d_permB = d_sortedParticleIdxF_.Data();
 		GPU::Launch_FillCellIdAndInitParticleIdx(
@@ -816,8 +847,9 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 
 		BuildCompactCellList(d_uniqueCellIdB_, d_cellStartIdxB_, d_permB,
 			d_cellId, N_B, N_nonEmptyCellsB_);
+		staticBoundaryCellListBuilt_ = staticBoundarySorted_;
 	}
-	else
+	else if (N_B == 0)
 	{
 		N_nonEmptyCellsB_ = 0;
 	}
@@ -1026,6 +1058,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 		? 1u : std::max<uint32_t>(1u,
 		static_cast<uint32_t>(std::ceil(std::max(0.0f, querySpanCells - 1e-6f))));
 	UpdateCellFrame();
+	UpdateStaticBoundaryState();
 
 	const uint32_t N_spatialCellIdBits = MortonCellIdBits(cellFrame_);
 	// sort keys carry the out-of-frame flag, plus the halo flag with the distributed layout
@@ -1051,7 +1084,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 		be_.stream_);
 
 	// re-order B particles sequentially before F re-ordering uses the shared build scratch
-	if (N_B > 0)
+	if (N_B > 0 && !staticBoundarySorted_)
 	{
 		uint32_t* const d_permB = d_sortedParticleIdxF_.Data();
 		GPU::Launch_FillCellIdAndInitParticleIdx(
@@ -1078,6 +1111,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 			ApplyPermutation_DeviceBuffer(d_permB, N_B, be_.d_volB_, d_floatScratchB, be_.stream_);
 			ApplyPermutation_DeviceBuffer(d_permB, N_B, be_.d_psiB_, d_floatScratchB, be_.stream_);
 		}
+		staticBoundarySorted_ = true;
 	}
 
 	// build the exact compact-CLL cell IDs and particle permutation for F particles
@@ -1149,7 +1183,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 
 		// F arrays are now in sorted order, so sorted particle index becomes identity
 		thrust::sequence(
-			thrust::cuda::par.on(be_.stream_),
+			thrust::cuda::par_nosync.on(be_.stream_),
 			thrust::device_pointer_cast(d_sortedParticleIdxF_.Data()),
 			thrust::device_pointer_cast(d_sortedParticleIdxF_.Data() + N_F),
 			0u);
@@ -1194,6 +1228,7 @@ Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_GPU::GetMemUsag
 	Mem::Add(usageF, MemUsageOf_DeviceBuffer(d_cellRangeByAny_));
 	Mem::Add(usageF, MemUsageOf_DeviceBuffer(d_cellRangeRByAny_));
 	Mem::Add(usageF, MemUsageOf_DeviceBuffer(be_.d_nsSharedScratch_));
+	Mem::Add(usageF, MemUsageOf_DeviceBuffer(be_.d_scanTempStorage_));
 
 	return { usageF, usageB, usageR };
 }
@@ -1240,13 +1275,8 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildCompactCellList(
 		d_cellIdSorted, N, be_.stream_, d_markerScanScratch);
 
 	// inclusive scan in-place to get cell indices for each particle
-	{
-		thrust::device_ptr<uint32_t> scanBegin(d_markerScanScratch);
-		thrust::device_ptr<uint32_t> scanEnd(d_markerScanScratch + N);
-
-		thrust::inclusive_scan(thrust::cuda::par.on(be_.stream_),
-			scanBegin, scanEnd, scanBegin);
-	}
+	InclusiveSum_Device(d_markerScanScratch, d_markerScanScratch, N,
+		be_.d_scanTempStorage_, be_.stream_);
 
 	// get last scan value to determine number of unique cells
 	uint32_t lastScan = 0;

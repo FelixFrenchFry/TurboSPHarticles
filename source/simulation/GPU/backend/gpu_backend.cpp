@@ -238,6 +238,7 @@ void SimBackend_GPU::PullFromUniversalSimState(
 		GPU::Copy_HostToDevice(d_volB_.Data(), B.volB.data(), N_B_, stream_);
 		GPU::Copy_HostToDevice(d_psiB_.Data(), B.psiB.data(), N_B_, stream_);
 	}
+	neighborSearch_->InvalidateStaticBoundary();
 
 	// copy rigid particle data to device
 	if (N_R_ > 0)

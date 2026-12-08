@@ -19,6 +19,7 @@
 #include "source/eval/bench/benchmarks.h"
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/parameters_sim.h"
+#include "source/simulation/GPU/gpu_utils.h"
 #include "rigid_kernels.cuh"
 #include "statistics_kernels.cuh"
 
@@ -502,6 +503,7 @@ namespace Sim
 		uint64_t N_abs32FR_ = 0;
 		const float extraAllocCapacityPct_ = 2.0f; // TODO: fine-tune
 		DeviceBuffer<uint8_t> d_nsSharedScratch_; // shared scratch arena for neighbor search/query/finalize
+		DeviceBuffer<uint8_t> d_scanTempStorage_; // CUB prefix-sum temp storage, kept between steps
 
 		// distributed particle redistribution
 		static constexpr float particleFieldExtraAllocCapacityPct_ = 5.0f; // TODO: fine-tune
@@ -864,6 +866,7 @@ namespace Sim
 				"GPU neighbor-search scratch reserve");
 			// (the inverted re-order sits in the scratch and is lost with the old allocation)
 			d_newFluidLocalIdx_FromOldLocalIdx_ = nullptr;
+			GPU::StreamSync(stream_);
 			d_nsSharedScratch_.Resize(capacity);
 		}
 	};

@@ -41,6 +41,13 @@ namespace Sim
 		// the cell IDs kept in the shared scratch for the next construction are about to be overwritten
 		void InvalidateReusableCellIds() { cellIdsAvailableForReuse_ = false; }
 
+		// boundary particles were replaced since the last re-order
+		void InvalidateStaticBoundary()
+		{
+			staticBoundarySorted_ = false;
+			staticBoundaryCellListBuilt_ = false;
+		}
+
 	private:
 
 		// leading cell ID bits that bucket the merged cell IDs for the stencil cell lookups
@@ -64,6 +71,13 @@ namespace Sim
 		bool particlesMatchCurrentCellOrder_ = false;
 		bool cellIdsAvailableForReuse_ = false;
 
+		// boundary particles stay sorted with a valid cell list until replaced or the cell frame changes
+		// (serial layout only)
+		bool staticBoundarySorted_ = false;
+		bool staticBoundaryCellListBuilt_ = false;
+		CellCoordFrame staticBoundaryCellFrame_ = {};
+		float staticBoundaryCellSize_ = 0.0f;
+
 		// data structures
 		DeviceBuffer<uint64_t> d_uniqueCellIdF_; // unique cell IDs of non-empty cells
 		DeviceBuffer<uint32_t> d_cellStartIdxF_; // per-cell start index in the re-ordered particle arrays
@@ -85,6 +99,7 @@ namespace Sim
 		// helpers
 		void EnsureStorageAllocation();
 		void UpdateCellFrame();
+		void UpdateStaticBoundaryState();
 		void ReOrderParticleData(const SimParams& params, bool permuteSolverFields);
 		void BuildCompactCellList(
 			DeviceBuffer<uint64_t>& d_uniqueCellId,
