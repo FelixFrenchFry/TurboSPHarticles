@@ -281,12 +281,48 @@ namespace
 		return reinterpret_cast<const T*>(arena.Data() + offsetBytes);
 	}
 
+	// thrust temp storage from a device buffer kept between calls, one live allocation at a time
+	// (further allocations while it is in use fall back to cudaMalloc)
+	struct KeptTempAllocator
+	{
+		using value_type = char;
+
+		DeviceBuffer<uint8_t>& d_tempStorage;
+		cudaStream_t stream;
+		bool inUse = false;
+
+		char* allocate(const std::ptrdiff_t N_bytes)
+		{
+			if (inUse)
+			{
+				char* ptr = nullptr;
+				GPU::Check(cudaMalloc(&ptr, static_cast<size_t>(N_bytes)), "cudaMalloc() thrust temp storage");
+				return ptr;
+			}
+
+			if (d_tempStorage.Size() < static_cast<uint64_t>(N_bytes))
+			{
+				GPU::StreamSync(stream);
+				d_tempStorage.Resize(static_cast<uint64_t>(N_bytes));
+			}
+			inUse = true;
+			return reinterpret_cast<char*>(d_tempStorage.Data());
+		}
+
+		void deallocate(char* ptr, size_t)
+		{
+			if (ptr == reinterpret_cast<char*>(d_tempStorage.Data())) { inUse = false; }
+			else { GPU::Check(cudaFree(ptr), "cudaFree() thrust temp storage"); }
+		}
+	};
+
 	// union of two sorted unique cell ID lists, returns the merged cell count
 	inline uint64_t UnionUniqueCellIds(
 		const uint64_t* const d_uniqueCellIdFirst,
 		const uint32_t N_cellsFirst,
 		const uint64_t* const d_uniqueCellIdSecond,
 		const uint32_t N_cellsSecond,
+		DeviceBuffer<uint8_t>& d_tempStorage,
 		cudaStream_t stream,
 		uint64_t* const d_uniqueCellIdOut)
 	{
@@ -311,8 +347,9 @@ namespace
 		}
 		else
 		{
+			KeptTempAllocator alloc{ d_tempStorage, stream };
 			endOut = thrust::set_union(
-				thrust::cuda::par.on(stream),
+				thrust::cuda::par(alloc).on(stream),
 				beginFirst, beginFirst + N_cellsFirst,
 				beginSecond, beginSecond + N_cellsSecond,
 				beginOut);
@@ -1349,7 +1386,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildMergedCompactCellRanges()
 		N_cellsAny = UnionUniqueCellIds(
 			d_uniqueCellIdF_.Data(), N_nonEmptyCellsF_,
 			d_uniqueCellIdB_.Data(), N_nonEmptyCellsB_,
-			be_.stream_, d_uniqueCellIdAny_.Data());
+			be_.d_scanTempStorage_, be_.stream_, d_uniqueCellIdAny_.Data());
 	}
 	else
 	{
@@ -1361,12 +1398,12 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildMergedCompactCellRanges()
 			UnionUniqueCellIds(
 				d_uniqueCellIdF_.Data(), N_nonEmptyCellsF_,
 				d_uniqueCellIdB_.Data(), N_nonEmptyCellsB_,
-				be_.stream_, d_uniqueCellIdFB),
+				be_.d_scanTempStorage_, be_.stream_, d_uniqueCellIdFB),
 			"GPU merged cell directory count");
 		N_cellsAny = UnionUniqueCellIds(
 			d_uniqueCellIdFB, N_cellsUnionFB,
 			d_uniqueCellIdR_.Data(), N_nonEmptyCellsR_,
-			be_.stream_, d_uniqueCellIdAny_.Data());
+			be_.d_scanTempStorage_, be_.stream_, d_uniqueCellIdAny_.Data());
 	}
 
 	N_nonEmptyCellsAny_ = Sim::CheckedLocalIndexCount(

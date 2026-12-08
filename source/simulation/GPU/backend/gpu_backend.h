@@ -503,7 +503,7 @@ namespace Sim
 		uint64_t N_abs32FR_ = 0;
 		const float extraAllocCapacityPct_ = 2.0f; // TODO: fine-tune
 		DeviceBuffer<uint8_t> d_nsSharedScratch_; // shared scratch arena for neighbor search/query/finalize
-		DeviceBuffer<uint8_t> d_scanTempStorage_; // CUB prefix-sum temp storage, kept between steps
+		DeviceBuffer<uint8_t> d_scanTempStorage_; // prefix sum / set union temp storage, kept between steps
 
 		// distributed particle redistribution
 		static constexpr float particleFieldExtraAllocCapacityPct_ = 5.0f; // TODO: fine-tune

@@ -2376,8 +2376,8 @@ void SimBackend_GPU::ComputeStatisticsPartial(
 
 	// --- [ density stats ] -------------------------------------------------------------------------
 
-	if (simParams.statGroupsEnabled[GetIdx(StatGroup::Density)] &&
-		N_F > 0)
+	const bool computeDensityStats = simParams.statGroupsEnabled[GetIdx(StatGroup::Density)] && N_F > 0;
+	if (computeDensityStats)
 	{
 		d_densityStats_.Resize(1);
 		d_densityStatsPartials_.Resize(GPU::StatisticsReductionBlockCount(N_F));
@@ -2389,38 +2389,51 @@ void SimBackend_GPU::ComputeStatisticsPartial(
 			stream_,
 			d_densityStatsPartials_.Data(),
 			d_densityStats_.Data());
-
-		GPU::Copy_DeviceToHost(&h_densityStats_, d_densityStats_.Data(), 1, stream_);
-		GPU::StreamSync(stream_);
-
-		partial.densRelErrorRawSum = h_densityStats_.sumRelErrRaw;
-		partial.densRelErrorPosSum = h_densityStats_.sumRelErrPos;
-		partial.densRelErrorAbsSum = h_densityStats_.sumRelErrAbs;
 	}
 
 	// --- [ velocity stats ] ------------------------------------------------------------------------
 
+	const bool computeVelocityStats = simParams.statGroupsEnabled[GetIdx(StatGroup::Velocity)] && N_F > 0;
+	if (computeVelocityStats)
+	{
+		d_velocityStats_.Resize(1);
+		d_velocityStatsPartials_.Resize(GPU::StatisticsReductionBlockCount(N_F));
+
+		GPU::Launch_ComputeVelocityStats(
+			d_xVelF_.Data(),
+			d_yVelF_.Data(),
+			d_zVelF_.Data(),
+			N_F,
+			stream_,
+			d_velocityStatsPartials_.Data(),
+			d_velocityStats_.Data());
+	}
+
+	if (computeDensityStats)
+	{
+		GPU::Copy_DeviceToHost(&h_densityStats_, d_densityStats_.Data(), 1, stream_);
+	}
+	if (computeVelocityStats)
+	{
+		GPU::Copy_DeviceToHost(&h_velocityStats_, d_velocityStats_.Data(), 1, stream_);
+	}
+	if (computeDensityStats || computeVelocityStats)
+	{
+		GPU::StreamSync(stream_);
+	}
+
+	if (computeDensityStats)
+	{
+		partial.densRelErrorRawSum = h_densityStats_.sumRelErrRaw;
+		partial.densRelErrorPosSum = h_densityStats_.sumRelErrPos;
+		partial.densRelErrorAbsSum = h_densityStats_.sumRelErrAbs;
+	}
 	if (simParams.statGroupsEnabled[GetIdx(StatGroup::Velocity)])
 	{
 		auto& velMag = partial.velMag;
 		velMag.N = N_F;
-		if (N_F > 0)
+		if (computeVelocityStats)
 		{
-			d_velocityStats_.Resize(1);
-			d_velocityStatsPartials_.Resize(GPU::StatisticsReductionBlockCount(N_F));
-
-			GPU::Launch_ComputeVelocityStats(
-				d_xVelF_.Data(),
-				d_yVelF_.Data(),
-				d_zVelF_.Data(),
-				N_F,
-				stream_,
-				d_velocityStatsPartials_.Data(),
-				d_velocityStats_.Data());
-
-			GPU::Copy_DeviceToHost(&h_velocityStats_, d_velocityStats_.Data(), 1, stream_);
-			GPU::StreamSync(stream_);
-
 			velMag.sum = h_velocityStats_.velMagSum;
 			velMag.min = h_velocityStats_.velMagMin;
 			velMag.max = h_velocityStats_.velMagMax;
