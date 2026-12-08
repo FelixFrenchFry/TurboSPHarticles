@@ -2,8 +2,6 @@
 #pragma once
 
 // external
-#include <array>
-#include <bit>
 #include <boost/container/small_vector.hpp>
 #include <cstdint>
 #include <span>
@@ -60,13 +58,10 @@ namespace Sim
 		float cellSizeInv_ = 0.0f;
 		uint32_t cellQueryReach_ = 1; // query range in cells around each particle
 		static constexpr uint32_t N_CELL_FRAME_REBUILD_MARGIN = 8; // hysteresis buffer
-		static constexpr uint32_t N_CELL_PREFIX_BITS = 20;
-		static constexpr uint32_t N_CELL_PREFIX_BUCKETS = 1u << N_CELL_PREFIX_BITS;
+		static constexpr uint32_t N_CELL_BLOCK_BITS = 2; // log2 of the cells per block axis
+		static constexpr uint32_t N_BLOCK_CELLS = 1u << (3 * N_CELL_BLOCK_BITS);
 		static constexpr uint32_t N_QUERY_CELL_INLINE = 96;
-		static constexpr uint32_t N_QUERY_LOOKUP_CACHE = 16384;
 		static constexpr uint32_t N_CELL_RUN_ORDER_INTERVAL = 16; // fluid re-orders per ordering of the cell runs along the curve
-		static_assert(std::has_single_bit(N_QUERY_LOOKUP_CACHE),
-			"Query lookup cache size must be a power of two.");
 
 		// local grid frame in cell coordinates
 		CellCoordFrame cellFrame_ = {};
@@ -82,45 +77,21 @@ namespace Sim
 			uint32_t end = 0;
 		};
 
-		// resolved cell ranges, shared by every query work until the next cell directory build
-		struct CellRangeCache
+		// compact cell index of one grid cell in each cell table, EMPTY_32 where the cell is empty
+		struct CellRecord
 		{
-			struct Entry
-			{
-				uint64_t cellId = EMPTY_64;
-				uint32_t generation = 0;
-				CellRange rangeF = {};
-				CellRange haloRangeF = {};
-				CellRange rangeB = {};
-				CellRange haloRangeB = {};
-				CellRange rangeR = {};
-			};
+			uint32_t cellIdxF = EMPTY_32;
+			uint32_t haloCellIdxF = EMPTY_32;
+			uint32_t cellIdxB = EMPTY_32;
+			uint32_t haloCellIdxB = EMPTY_32;
+			uint32_t cellIdxR = EMPTY_32;
+		};
 
-			std::array<Entry, N_QUERY_LOOKUP_CACHE> entries{};
-
-			Entry* Find(const uint64_t cellId, const uint32_t generation) noexcept
-			{
-				const uint32_t cacheSlot = static_cast<uint32_t>(cellId ^ (cellId >> 32))
-					& (N_QUERY_LOOKUP_CACHE - 1u);
-				Entry& entry = entries[cacheSlot];
-				if (entry.cellId != cellId || entry.generation != generation)
-				{
-					return nullptr;
-				}
-
-				return &entry;
-			}
-
-			Entry& Insert(const uint64_t cellId, const uint32_t generation) noexcept
-			{
-				const uint32_t cacheSlot = static_cast<uint32_t>(cellId ^ (cellId >> 32))
-					& (N_QUERY_LOOKUP_CACHE - 1u);
-				Entry& entry = entries[cacheSlot];
-				entry = {};
-				entry.cellId = cellId;
-				entry.generation = generation;
-				return entry;
-			}
+		// occupancy bits of 64 consecutive blocks, with the number of occupied blocks before them
+		struct BlockWord
+		{
+			uint64_t occupiedBits = 0;
+			uint32_t slotBase = 0;
 		};
 
 		// per-thread query scratch, reused by every query work a thread runs
@@ -129,16 +100,11 @@ namespace Sim
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE> rangesF;
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE> rangesB;
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE> rangesR;
-			CellRangeCache cellRangeCache;
 		};
 		mutable tbb::enumerable_thread_specific<QueryMetaScratch> queryMetaScratch_;
 
-		// stamped onto the cached cell ranges and advanced by every cell directory build
-		// (never reset, because the thread-local caches outlive an Init())
-		uint32_t cellDirectoryGeneration_ = 0;
-
 		// scratch buffers shared by the serial compact-cell sorting and directory-build phases
-		// (radix sorting uses all three buffers, directory building reuses chunkData afterward)
+		// (radix sorting uses all three buffers, directory building reuses chunkData, the block grid build cellIds)
 		struct CompactCellBuildScratch
 		{
 			std::vector<uint64_t> cellIds;
@@ -146,38 +112,33 @@ namespace Sim
 			std::vector<uint32_t> chunkData;
 		};
 
-		// per-bucket start index into one sorted occupied-cell table, bucketed by the top cell ID bits
-		using CellPrefixStartIdx = std::array<uint32_t, N_CELL_PREFIX_BUCKETS + 1>;
-
 		// data structures
 		std::vector<uint64_t> cellIdF_; // per-particle cell ID (Hilbert index, B and R use Morton codes)
 		std::vector<uint32_t> cellStartIdxF_; // per-cell start index into the re-ordered particle SoAs
 		std::vector<uint32_t> particleOrderF_; // re-order scratch permutation for fluid particles
 		std::vector<uint64_t> uniqueCellIdF_; // per-cell IDs of sorted non-empty cells
-		CellPrefixStartIdx cellPrefixStartIdxF_{};
 		std::vector<uint32_t> cellStartIdxHaloF_;
 		std::vector<uint64_t> uniqueCellIdHaloF_;
-		CellPrefixStartIdx cellPrefixStartIdxHaloF_{};
 
 		std::vector<uint64_t> cellIdB_;
 		std::vector<uint32_t> cellStartIdxB_;
 		std::vector<uint32_t> particleOrderB_;
 		std::vector<uint64_t> uniqueCellIdB_;
-		CellPrefixStartIdx cellPrefixStartIdxB_{};
 		std::vector<uint32_t> cellStartIdxHaloB_;
 		std::vector<uint64_t> uniqueCellIdHaloB_;
-		CellPrefixStartIdx cellPrefixStartIdxHaloB_{};
 
 		std::vector<uint64_t> cellIdR_;
 		std::vector<uint32_t> cellStartIdxR_;
 		std::vector<uint32_t> particleOrderR_;
 		std::vector<uint64_t> uniqueCellIdR_;
-		CellPrefixStartIdx cellPrefixStartIdxR_{};
 
-		uint32_t cellPrefixShift_ = 0; // cell ID right shift to the prefix bucket
-		uint32_t N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS; // prefix buckets the in-frame cell IDs reach
-		uint32_t cellPrefixShiftF_ = 0; // the same for the Hilbert cell IDs of F particles
-		uint32_t N_cellPrefixBucketsF_ = N_CELL_PREFIX_BUCKETS;
+		// two-level grid over the cell frame, blocks of N_BLOCK_CELLS cells
+		uint32_t N_blocksX_ = 0;
+		uint32_t N_blocksY_ = 0;
+		uint32_t N_blocksZ_ = 0;
+		std::vector<BlockWord> blockWords_; // one per 64 blocks, a block's slot in blockCells_ is its rank among the occupied ones
+		std::vector<CellRecord> blockCells_; // N_BLOCK_CELLS records per occupied block, x fastest
+
 		uint32_t N_solverReOrdersF_ = 0; // fluid solver-step re-orders since Init()
 
 		CompactCellBuildScratch compactCellBuildScratch_;
@@ -185,15 +146,14 @@ namespace Sim
 		// helpers
 		void UpdateCellFrame();
 		void ReOrderParticleData(const SimParams& params, bool permuteSolverFields);
-		const CellRangeCache::Entry& ResolveCellQueryRanges(
-			uint64_t cellId, uint32_t lx, uint32_t ly, uint32_t lz,
-			CellRangeCache& cellRangeCache) const noexcept;
+		void BuildCellBlockGrid();
+		// slot of a block in blockCells_, EMPTY_32 for an empty block
+		inline uint32_t FindBlockSlot(uint64_t block) const noexcept;
 		void OrderFluidCellRunsAlongCurve(
 			std::span<const uint64_t> cellIdsF, std::span<const uint32_t> particleOrderF,
 			std::span<uint32_t> orderedParticleOrderF) const;
 
-		// appends the non-empty cell ranges of an inclusive cell-coordinate box,
-		// using cached binary searches over the sorted occupied-cell IDs
+		// appends the non-empty cell ranges of an inclusive cell-coordinate box from the block grid
 		void GatherBoxQueryRanges(
 			int cxBegin, int cxEnd, int cyBegin, int cyEnd, int czBegin, int czEnd,
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesF,
@@ -210,20 +170,15 @@ namespace Sim
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesB,
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesR) const;
 
-		static void BuildCellPrefixStartIdx(
-			std::span<const uint64_t> uniqueCellIds, uint32_t cellPrefixShift, uint32_t N_cellPrefixBuckets,
-			CellPrefixStartIdx& cellPrefixStartIdx) noexcept;
-		// finds the compact cell index of an in-frame cell ID within its prefix bucket
-		static uint32_t FindCompactCellIdx(
-			const std::vector<uint64_t>& uniqueCellIds, uint64_t cellId,
-			const CellPrefixStartIdx& cellPrefixStartIdx, uint32_t cellPrefixShift) noexcept;
-
 		inline bool IsInsideSimDomain(float x, float y, float z) const noexcept;
 		inline bool IsInsideCellFrame(int cx, int cy, int cz) const noexcept;
 		inline uint64_t MapToCellId_Morton(int cx, int cy, int cz) const noexcept;
 		inline uint64_t MapToCellId_Hilbert(int cx, int cy, int cz) const noexcept;
 		inline uint64_t MapLocalToCellId_Hilbert(uint32_t lx, uint32_t ly, uint32_t lz) const noexcept;
+		static inline void MapCellIdToLocal_Morton(uint64_t cellId, uint32_t& lx, uint32_t& ly, uint32_t& lz) noexcept;
+		inline void MapCellIdToLocal_Hilbert(uint64_t cellId, uint32_t& lx, uint32_t& ly, uint32_t& lz) const noexcept;
 		static inline uint64_t SpreadBitsWithGaps_20to60(uint32_t v) noexcept;
+		static inline uint32_t CompactBitsWithGaps_60to20(uint64_t x) noexcept;
 	};
 
 } // namespace Sim

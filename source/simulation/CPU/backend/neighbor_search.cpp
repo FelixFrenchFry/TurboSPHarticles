@@ -3,6 +3,7 @@
 // external
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cassert>
 #include <cmath>
@@ -566,6 +567,8 @@ namespace
 		std::array<uint8_t, 48 * 8> next1{};
 		std::array<uint8_t, 48 * 64> bits2{};
 		std::array<uint8_t, 48 * 64> next2{};
+		std::array<uint8_t, 48 * 8> octant1{}; // inverse of bits1
+		std::array<uint8_t, 48 * 64> octants2{}; // inverse of bits2
 
 		HilbertCurveTables()
 		{
@@ -618,6 +621,11 @@ namespace
 					const uint32_t idxLo = next1[idxHi] * 8u + (octants & 7u);
 					bits2[state * 64 + octants] = static_cast<uint8_t>((bits1[idxHi] << 3) | bits1[idxLo]);
 					next2[state * 64 + octants] = next1[idxLo];
+					octants2[state * 64 + bits2[state * 64 + octants]] = static_cast<uint8_t>(octants);
+				}
+				for (uint32_t octant = 0; octant < 8; octant++)
+				{
+					octant1[state * 8 + bits1[state * 8 + octant]] = static_cast<uint8_t>(octant);
 				}
 			}
 		}
@@ -657,30 +665,26 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Init()
 	cellIdF_.clear();
 	particleOrderF_.clear();
 	uniqueCellIdF_.clear();
-	cellPrefixStartIdxF_.fill(0u);
 	cellStartIdxHaloF_.clear();
 	uniqueCellIdHaloF_.clear();
-	cellPrefixStartIdxHaloF_.fill(0u);
 
 	cellStartIdxB_.clear();
 	cellIdB_.clear();
 	particleOrderB_.clear();
 	uniqueCellIdB_.clear();
-	cellPrefixStartIdxB_.fill(0u);
 	cellStartIdxHaloB_.clear();
 	uniqueCellIdHaloB_.clear();
-	cellPrefixStartIdxHaloB_.fill(0u);
 
 	cellStartIdxR_.clear();
 	cellIdR_.clear();
 	particleOrderR_.clear();
 	uniqueCellIdR_.clear();
-	cellPrefixStartIdxR_.fill(0u);
 
-	cellPrefixShift_ = 0;
-	N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS;
-	cellPrefixShiftF_ = 0;
-	N_cellPrefixBucketsF_ = N_CELL_PREFIX_BUCKETS;
+	N_blocksX_ = 0;
+	N_blocksY_ = 0;
+	N_blocksZ_ = 0;
+	blockWords_.clear();
+	blockCells_.clear();
 	N_solverReOrdersF_ = 0;
 
 	compactCellBuildScratch_.cellIds.clear();
@@ -690,9 +694,6 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Init()
 
 void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& params)
 {
-	// every path below replaces the cell directory, which retires the cached cell ranges
-	cellDirectoryGeneration_++;
-
 	const uint32_t N_F = be_.N_F_;
 	const uint32_t N_B = be_.N_B_;
 	const uint32_t N_R = be_.N_R_;
@@ -708,30 +709,26 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 		cellIdF_.clear();
 		particleOrderF_.clear();
 		uniqueCellIdF_.clear();
-		cellPrefixStartIdxF_.fill(0u);
 		cellStartIdxHaloF_.clear();
 		uniqueCellIdHaloF_.clear();
-		cellPrefixStartIdxHaloF_.fill(0u);
 
 		cellStartIdxB_.clear();
 		cellIdB_.clear();
 		particleOrderB_.clear();
 		uniqueCellIdB_.clear();
-		cellPrefixStartIdxB_.fill(0u);
 		cellStartIdxHaloB_.clear();
 		uniqueCellIdHaloB_.clear();
-		cellPrefixStartIdxHaloB_.fill(0u);
 
 		cellStartIdxR_.clear();
 		cellIdR_.clear();
 		particleOrderR_.clear();
 		uniqueCellIdR_.clear();
-		cellPrefixStartIdxR_.fill(0u);
 
-		cellPrefixShift_ = 0;
-		N_cellPrefixBuckets_ = N_CELL_PREFIX_BUCKETS;
-		cellPrefixShiftF_ = 0;
-		N_cellPrefixBucketsF_ = N_CELL_PREFIX_BUCKETS;
+		N_blocksX_ = 0;
+		N_blocksY_ = 0;
+		N_blocksZ_ = 0;
+		blockWords_.clear();
+		blockCells_.clear();
 
 		compactCellBuildScratch_.cellIds.clear();
 		compactCellBuildScratch_.particleOrder.clear();
@@ -878,69 +875,169 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 	BuildCompactCellTable(
 		cellIdR_, 0, uniqueCellIdR_, cellStartIdxR_, compactCellBuildScratch_.chunkData);
 
-	// the frame's far corner has the largest in-frame cell ID
-	const uint64_t maxCellId =
-		SpreadBitsWithGaps_20to60(std::max(cellFrame_.N_dimX, 1u) - 1u)
-		| (SpreadBitsWithGaps_20to60(std::max(cellFrame_.N_dimY, 1u) - 1u) << 1)
-		| (SpreadBitsWithGaps_20to60(std::max(cellFrame_.N_dimZ, 1u) - 1u) << 2);
-	const uint32_t N_cellIdBits = static_cast<uint32_t>(std::bit_width(maxCellId));
-	cellPrefixShift_ = N_cellIdBits > N_CELL_PREFIX_BITS ? N_cellIdBits - N_CELL_PREFIX_BITS : 0u;
-	N_cellPrefixBuckets_ = 1u << (N_cellIdBits - cellPrefixShift_);
-
-	// the Hilbert cell IDs of F particles reach every cell of the cube around the frame
-	const uint32_t N_cellIdBitsF = MortonCellIdBits(cellFrame_);
-	cellPrefixShiftF_ = N_cellIdBitsF > N_CELL_PREFIX_BITS ? N_cellIdBitsF - N_CELL_PREFIX_BITS : 0u;
-	N_cellPrefixBucketsF_ = 1u << (N_cellIdBitsF - cellPrefixShiftF_);
-
-	BuildCellPrefixStartIdx(uniqueCellIdF_, cellPrefixShiftF_, N_cellPrefixBucketsF_, cellPrefixStartIdxF_);
-	BuildCellPrefixStartIdx(uniqueCellIdHaloF_, cellPrefixShiftF_, N_cellPrefixBucketsF_, cellPrefixStartIdxHaloF_);
-	BuildCellPrefixStartIdx(uniqueCellIdB_, cellPrefixShift_, N_cellPrefixBuckets_, cellPrefixStartIdxB_);
-	BuildCellPrefixStartIdx(uniqueCellIdHaloB_, cellPrefixShift_, N_cellPrefixBuckets_, cellPrefixStartIdxHaloB_);
-	BuildCellPrefixStartIdx(uniqueCellIdR_, cellPrefixShift_, N_cellPrefixBuckets_, cellPrefixStartIdxR_);
+	BuildCellBlockGrid();
 }
 
-const NeighborSearch_CellLinkedList_Compact_CPU::CellRangeCache::Entry&
-NeighborSearch_CellLinkedList_Compact_CPU::ResolveCellQueryRanges(
-	const uint64_t cellId, const uint32_t lx, const uint32_t ly, const uint32_t lz,
-	CellRangeCache& cellRangeCache) const noexcept
+inline uint32_t NeighborSearch_CellLinkedList_Compact_CPU::FindBlockSlot(const uint64_t block) const noexcept
 {
-	assert((cellId >> cellPrefixShift_) < N_cellPrefixBuckets_ && "Cell ID lies outside the built prefix buckets");
+	const BlockWord& word = blockWords_[block / 64u];
+	const uint64_t blockBit = 1ull << (block % 64u);
+	if ((word.occupiedBits & blockBit) == 0) { return EMPTY_32; }
 
-	if (auto* cached = cellRangeCache.Find(cellId, cellDirectoryGeneration_))
+	return word.slotBase + static_cast<uint32_t>(std::popcount(word.occupiedBits & (blockBit - 1u)));
+}
+
+void NeighborSearch_CellLinkedList_Compact_CPU::BuildCellBlockGrid()
+{
+	constexpr uint32_t blockMask = (1u << N_CELL_BLOCK_BITS) - 1u;
+	N_blocksX_ = (cellFrame_.N_dimX + blockMask) >> N_CELL_BLOCK_BITS;
+	N_blocksY_ = (cellFrame_.N_dimY + blockMask) >> N_CELL_BLOCK_BITS;
+	N_blocksZ_ = (cellFrame_.N_dimZ + blockMask) >> N_CELL_BLOCK_BITS;
+	const uint64_t N_blocks = static_cast<uint64_t>(N_blocksX_) * N_blocksY_ * N_blocksZ_;
+
+	const uint64_t N_blockWords = (N_blocks + 63u) / 64u;
+	blockWords_.resize(N_blockWords);
+	tbb::parallel_for(tbb::blocked_range<uint64_t>(0, N_blockWords),
+		[&](const tbb::blocked_range<uint64_t>& r)
+		{
+			std::fill(blockWords_.begin() + r.begin(), blockWords_.begin() + r.end(), BlockWord{});
+		},
+		tbb::auto_partitioner{});
+
+	// grid position of every cell of every table, as block index * N_BLOCK_CELLS + cell index inside the block
+	// (held in the sort scratch)
+	const uint64_t cellOffsetHaloF = uniqueCellIdF_.size();
+	const uint64_t cellOffsetB = cellOffsetHaloF + uniqueCellIdHaloF_.size();
+	const uint64_t cellOffsetHaloB = cellOffsetB + uniqueCellIdB_.size();
+	const uint64_t cellOffsetR = cellOffsetHaloB + uniqueCellIdHaloB_.size();
+	const uint64_t N_cellsAll = cellOffsetR + uniqueCellIdR_.size();
+	std::vector<uint64_t>& cellGridPos = compactCellBuildScratch_.cellIds;
+	Base::ResizeGrowScratchVector(cellGridPos, N_cellsAll);
+
+	// locates each cell by its ID, marking its block
+	const auto LocateCells = [&](
+		const std::vector<uint64_t>& uniqueCellIds, const uint64_t cellOffset, const bool isHilbertCellId)
 	{
-		return *cached;
-	}
+		tbb::parallel_for(tbb::blocked_range<uint32_t>(0, static_cast<uint32_t>(uniqueCellIds.size())),
+			[&](const tbb::blocked_range<uint32_t>& r)
+			{
+				for (uint32_t k = r.begin(); k != r.end(); k++)
+				{
+					if (uniqueCellIds[k] == CELL_ID_OUT_OF_FRAME)
+					{
+						cellGridPos[cellOffset + k] = EMPTY_64;
+						continue;
+					}
 
-	CellRangeCache::Entry& entry = cellRangeCache.Insert(cellId, cellDirectoryGeneration_);
-	const auto FindCellRange = [](
-		const uint64_t cellId,
-		const uint32_t cellPrefixShift,
-		const std::vector<uint64_t>& uniqueCellIds,
-		const std::vector<uint32_t>& cellStartIdx,
-		const CellPrefixStartIdx& cellPrefixStartIdx) noexcept
-	{
-		const uint32_t compactCellIdx = FindCompactCellIdx(
-			uniqueCellIds, cellId, cellPrefixStartIdx, cellPrefixShift);
-		if (compactCellIdx == EMPTY_32) { return CellRange{}; }
+					uint32_t lx, ly, lz;
+					if (isHilbertCellId) { MapCellIdToLocal_Hilbert(uniqueCellIds[k], lx, ly, lz); }
+					else { MapCellIdToLocal_Morton(uniqueCellIds[k], lx, ly, lz); }
+					assert(lx < cellFrame_.N_dimX && ly < cellFrame_.N_dimY && lz < cellFrame_.N_dimZ);
 
-		return CellRange{
-			cellStartIdx[compactCellIdx], cellStartIdx[compactCellIdx + 1]};
+					const uint64_t block = (static_cast<uint64_t>(lz >> N_CELL_BLOCK_BITS) * N_blocksY_
+						+ (ly >> N_CELL_BLOCK_BITS)) * N_blocksX_ + (lx >> N_CELL_BLOCK_BITS);
+					const uint32_t cellInBlock = ((lz & blockMask) << (2 * N_CELL_BLOCK_BITS))
+						| ((ly & blockMask) << N_CELL_BLOCK_BITS) | (lx & blockMask);
+					cellGridPos[cellOffset + k] = block * N_BLOCK_CELLS + cellInBlock;
+					std::atomic_ref<uint64_t> occupiedBits(blockWords_[block / 64u].occupiedBits);
+					const uint64_t blockBit = 1ull << (block % 64u);
+					if ((occupiedBits.load(std::memory_order_relaxed) & blockBit) == 0)
+					{
+						occupiedBits.fetch_or(blockBit, std::memory_order_relaxed);
+					}
+				}
+			},
+			tbb::auto_partitioner{});
 	};
 
 	// F cells are keyed by Hilbert index, B and R cells by Morton code
-	const uint64_t cellIdF = MapLocalToCellId_Hilbert(lx, ly, lz);
-	entry.rangeF = FindCellRange(
-		cellIdF, cellPrefixShiftF_, uniqueCellIdF_, cellStartIdxF_, cellPrefixStartIdxF_);
-	entry.haloRangeF = FindCellRange(
-		cellIdF, cellPrefixShiftF_, uniqueCellIdHaloF_, cellStartIdxHaloF_, cellPrefixStartIdxHaloF_);
-	entry.rangeB = FindCellRange(
-		cellId, cellPrefixShift_, uniqueCellIdB_, cellStartIdxB_, cellPrefixStartIdxB_);
-	entry.haloRangeB = FindCellRange(
-		cellId, cellPrefixShift_, uniqueCellIdHaloB_, cellStartIdxHaloB_, cellPrefixStartIdxHaloB_);
-	entry.rangeR = FindCellRange(
-		cellId, cellPrefixShift_, uniqueCellIdR_, cellStartIdxR_, cellPrefixStartIdxR_);
+	LocateCells(uniqueCellIdF_, 0, true);
+	LocateCells(uniqueCellIdHaloF_, cellOffsetHaloF, true);
+	LocateCells(uniqueCellIdB_, cellOffsetB, false);
+	LocateCells(uniqueCellIdHaloB_, cellOffsetHaloB, false);
+	LocateCells(uniqueCellIdR_, cellOffsetR, false);
 
-	return entry;
+	// numbers the occupied blocks in block order
+	const uint32_t N_occupiedBlocks = tbb::parallel_scan(
+		tbb::blocked_range<uint64_t>(0, N_blockWords), 0u,
+		[&](const tbb::blocked_range<uint64_t>& r, uint32_t slot, const bool isFinalScan)
+		{
+			for (uint64_t blockWordIdx = r.begin(); blockWordIdx != r.end(); blockWordIdx++)
+			{
+				if (isFinalScan) { blockWords_[blockWordIdx].slotBase = slot; }
+				slot += static_cast<uint32_t>(std::popcount(blockWords_[blockWordIdx].occupiedBits));
+			}
+			return slot;
+		},
+		[](const uint32_t a, const uint32_t b) { return a + b; });
+
+	const uint64_t N_records = static_cast<uint64_t>(N_occupiedBlocks) * N_BLOCK_CELLS;
+	Base::ResizeScratchVector(blockCells_, N_records, 5.0f);
+	tbb::parallel_for(tbb::blocked_range<uint64_t>(0, N_records),
+		[&](const tbb::blocked_range<uint64_t>& r)
+		{
+			std::fill(blockCells_.begin() + r.begin(), blockCells_.begin() + r.end(), CellRecord{});
+		},
+		tbb::auto_partitioner{});
+
+	// record of the grid cell at a grid position
+	const auto CellRecordAt = [&](const uint64_t gridPos) -> CellRecord&
+	{
+		const uint64_t slot = FindBlockSlot(gridPos / N_BLOCK_CELLS);
+		return blockCells_[slot * N_BLOCK_CELLS + (gridPos % N_BLOCK_CELLS)];
+	};
+
+	// writes each cell's compact index into its record
+	tbb::parallel_for(tbb::blocked_range<uint32_t>(0, static_cast<uint32_t>(uniqueCellIdF_.size())),
+		[&](const tbb::blocked_range<uint32_t>& r)
+		{
+			for (uint32_t k = r.begin(); k != r.end(); k++)
+			{
+				const uint64_t gridPos = cellGridPos[k];
+				if (gridPos != EMPTY_64) { CellRecordAt(gridPos).cellIdxF = k; }
+			}
+		},
+		tbb::auto_partitioner{});
+	tbb::parallel_for(tbb::blocked_range<uint32_t>(0, static_cast<uint32_t>(uniqueCellIdHaloF_.size())),
+		[&](const tbb::blocked_range<uint32_t>& r)
+		{
+			for (uint32_t k = r.begin(); k != r.end(); k++)
+			{
+				const uint64_t gridPos = cellGridPos[cellOffsetHaloF + k];
+				if (gridPos != EMPTY_64) { CellRecordAt(gridPos).haloCellIdxF = k; }
+			}
+		},
+		tbb::auto_partitioner{});
+	tbb::parallel_for(tbb::blocked_range<uint32_t>(0, static_cast<uint32_t>(uniqueCellIdB_.size())),
+		[&](const tbb::blocked_range<uint32_t>& r)
+		{
+			for (uint32_t k = r.begin(); k != r.end(); k++)
+			{
+				const uint64_t gridPos = cellGridPos[cellOffsetB + k];
+				if (gridPos != EMPTY_64) { CellRecordAt(gridPos).cellIdxB = k; }
+			}
+		},
+		tbb::auto_partitioner{});
+	tbb::parallel_for(tbb::blocked_range<uint32_t>(0, static_cast<uint32_t>(uniqueCellIdHaloB_.size())),
+		[&](const tbb::blocked_range<uint32_t>& r)
+		{
+			for (uint32_t k = r.begin(); k != r.end(); k++)
+			{
+				const uint64_t gridPos = cellGridPos[cellOffsetHaloB + k];
+				if (gridPos != EMPTY_64) { CellRecordAt(gridPos).haloCellIdxB = k; }
+			}
+		},
+		tbb::auto_partitioner{});
+	tbb::parallel_for(tbb::blocked_range<uint32_t>(0, static_cast<uint32_t>(uniqueCellIdR_.size())),
+		[&](const tbb::blocked_range<uint32_t>& r)
+		{
+			for (uint32_t k = r.begin(); k != r.end(); k++)
+			{
+				const uint64_t gridPos = cellGridPos[cellOffsetR + k];
+				if (gridPos != EMPTY_64) { CellRecordAt(gridPos).cellIdxR = k; }
+			}
+		},
+		tbb::auto_partitioner{});
 }
 
 void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
@@ -962,7 +1059,6 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
 	const int czHi = std::min(czEnd,
 		static_cast<int>(cellFrame_.cellOrigZ) + static_cast<int>(cellFrame_.N_dimZ) - 1);
 
-	auto& queryMetaScratch = queryMetaScratch_.local();
 	const int frameOrigX = static_cast<int>(cellFrame_.cellOrigX);
 	const int frameOrigY = static_cast<int>(cellFrame_.cellOrigY);
 	const int frameOrigZ = static_cast<int>(cellFrame_.cellOrigZ);
@@ -982,32 +1078,35 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
 		ranges.push_back(cellRange);
 	};
 
-	// resolve each queried cell through the sorted occupied-cell IDs,
-	// nearby cells share range results through the current-query cache
+	const auto CellRangeOf = [](const uint32_t cellIdx, const std::vector<uint32_t>& cellStartIdx)
+	{
+		return cellIdx == EMPTY_32 ? CellRange{} : CellRange{ cellStartIdx[cellIdx], cellStartIdx[cellIdx + 1] };
+	};
+
+	constexpr uint32_t blockMask = (1u << N_CELL_BLOCK_BITS) - 1u;
 	for (int oz = czLo; oz <= czHi; oz++)
 	{
-		const uint64_t zCode = SpreadBitsWithGaps_20to60(
-			static_cast<uint32_t>(oz - frameOrigZ)) << 2;
+		const uint32_t lz = static_cast<uint32_t>(oz - frameOrigZ);
 		for (int oy = cyLo; oy <= cyHi; oy++)
 		{
-			const uint64_t yzCode = zCode | (SpreadBitsWithGaps_20to60(
-				static_cast<uint32_t>(oy - frameOrigY)) << 1);
+			const uint32_t ly = static_cast<uint32_t>(oy - frameOrigY);
+			const uint64_t blockRow = (static_cast<uint64_t>(lz >> N_CELL_BLOCK_BITS) * N_blocksY_
+				+ (ly >> N_CELL_BLOCK_BITS)) * N_blocksX_;
+			const uint32_t cellRow = ((lz & blockMask) << (2 * N_CELL_BLOCK_BITS))
+				| ((ly & blockMask) << N_CELL_BLOCK_BITS);
 			for (int ox = cxLo; ox <= cxHi; ox++)
 			{
-				const uint64_t cellId = yzCode | SpreadBitsWithGaps_20to60(
-					static_cast<uint32_t>(ox - frameOrigX));
+				const uint32_t lx = static_cast<uint32_t>(ox - frameOrigX);
+				const uint32_t slot = FindBlockSlot(blockRow + (lx >> N_CELL_BLOCK_BITS));
+				if (slot == EMPTY_32) { continue; }
 
-				const CellRangeCache::Entry& cachedRanges = ResolveCellQueryRanges(
-					cellId,
-					static_cast<uint32_t>(ox - frameOrigX),
-					static_cast<uint32_t>(oy - frameOrigY),
-					static_cast<uint32_t>(oz - frameOrigZ),
-					queryMetaScratch.cellRangeCache);
-				appendCellRange(rangesF, cachedRanges.rangeF);
-				appendCellRange(rangesF, cachedRanges.haloRangeF);
-				appendCellRange(rangesB, cachedRanges.rangeB);
-				appendCellRange(rangesB, cachedRanges.haloRangeB);
-				appendCellRange(rangesR, cachedRanges.rangeR);
+				const CellRecord& cell = blockCells_[
+					static_cast<uint64_t>(slot) * N_BLOCK_CELLS + (cellRow | (lx & blockMask))];
+				appendCellRange(rangesF, CellRangeOf(cell.cellIdxF, cellStartIdxF_));
+				appendCellRange(rangesF, CellRangeOf(cell.haloCellIdxF, cellStartIdxHaloF_));
+				appendCellRange(rangesB, CellRangeOf(cell.cellIdxB, cellStartIdxB_));
+				appendCellRange(rangesB, CellRangeOf(cell.haloCellIdxB, cellStartIdxHaloB_));
+				appendCellRange(rangesR, CellRangeOf(cell.cellIdxR, cellStartIdxR_));
 			}
 		}
 	}
@@ -2112,10 +2211,11 @@ Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_CPU::GetMemUsag
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(cellIdF_));
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(particleOrderF_));
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(uniqueCellIdF_));
-	Mem::Add(usageF, Mem::MemUsage{ sizeof(cellPrefixStartIdxF_), sizeof(cellPrefixStartIdxF_) });
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(cellStartIdxHaloF_));
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(uniqueCellIdHaloF_));
-	Mem::Add(usageF, Mem::MemUsage{ sizeof(cellPrefixStartIdxHaloF_), sizeof(cellPrefixStartIdxHaloF_) });
+	// (the block grid serves every table, booked for F)
+	Mem::Add(usageF, Mem::MemUsageOf_Vector(blockWords_));
+	Mem::Add(usageF, Mem::MemUsageOf_Vector(blockCells_));
 	// (shared compact-cell build scratch is booked for F to avoid double-counting it)
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(compactCellBuildScratch_.cellIds));
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(compactCellBuildScratch_.particleOrder));
@@ -2126,17 +2226,14 @@ Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_CPU::GetMemUsag
 	Mem::Add(usageB, Mem::MemUsageOf_Vector(cellIdB_));
 	Mem::Add(usageB, Mem::MemUsageOf_Vector(particleOrderB_));
 	Mem::Add(usageB, Mem::MemUsageOf_Vector(uniqueCellIdB_));
-	Mem::Add(usageB, Mem::MemUsage{ sizeof(cellPrefixStartIdxB_), sizeof(cellPrefixStartIdxB_) });
 	Mem::Add(usageB, Mem::MemUsageOf_Vector(cellStartIdxHaloB_));
 	Mem::Add(usageB, Mem::MemUsageOf_Vector(uniqueCellIdHaloB_));
-	Mem::Add(usageB, Mem::MemUsage{ sizeof(cellPrefixStartIdxHaloB_), sizeof(cellPrefixStartIdxHaloB_) });
 
 	// R
 	Mem::Add(usageR, Mem::MemUsageOf_Vector(cellStartIdxR_));
 	Mem::Add(usageR, Mem::MemUsageOf_Vector(cellIdR_));
 	Mem::Add(usageR, Mem::MemUsageOf_Vector(particleOrderR_));
 	Mem::Add(usageR, Mem::MemUsageOf_Vector(uniqueCellIdR_));
-	Mem::Add(usageR, Mem::MemUsage{ sizeof(cellPrefixStartIdxR_), sizeof(cellPrefixStartIdxR_) });
 
 	return { usageF, usageB, usageR };
 }
@@ -2296,6 +2393,15 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapToCellId_Morton(
 	return xx | yy | zz; // interleaving for 3D Morton code
 }
 
+// local cell coordinates of a Morton cell ID (inverse of MapToCellId_Morton)
+inline void NeighborSearch_CellLinkedList_Compact_CPU::MapCellIdToLocal_Morton(
+	const uint64_t cellId, uint32_t& lx, uint32_t& ly, uint32_t& lz) noexcept
+{
+	lx = CompactBitsWithGaps_60to20(cellId);
+	ly = CompactBitsWithGaps_60to20(cellId >> 1);
+	lz = CompactBitsWithGaps_60to20(cellId >> 2);
+}
+
 inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapToCellId_Hilbert(
 	int cx, int cy, int cz) const noexcept
 {
@@ -2364,6 +2470,53 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapLocalToCellId_Hilb
 		| SpreadBitsWithGaps_20to60(word2);
 }
 
+// local cell coordinates of a Hilbert cell index (inverse of MapLocalToCellId_Hilbert)
+inline void NeighborSearch_CellLinkedList_Compact_CPU::MapCellIdToLocal_Hilbert(
+	const uint64_t cellId, uint32_t& lx, uint32_t& ly, uint32_t& lz) const noexcept
+{
+	const int N_levels = static_cast<int>(MortonCellIdBits(cellFrame_) / 3u);
+	const uint32_t word0Gray = CompactBitsWithGaps_60to20(cellId >> 2);
+	const uint32_t word1Gray = CompactBitsWithGaps_60to20(cellId >> 1);
+	const uint32_t word2Gray = CompactBitsWithGaps_60to20(cellId);
+	const uint32_t grayMask = word2Gray >> 1;
+	const uint32_t word2Xor = word2Gray ^ grayMask;
+	const uint32_t word0 = word0Gray ^ grayMask;
+	const uint32_t word1Xor = word1Gray ^ grayMask;
+	const uint32_t word1 = word1Xor ^ word0;
+	const uint32_t word2 = word2Xor ^ word1Xor;
+
+	const auto LevelBits = [&](const int level)
+	{
+		return ((word0 >> level) & 1u) | (((word1 >> level) & 1u) << 1) | (((word2 >> level) & 1u) << 2);
+	};
+	const auto AddOctant = [&](const uint32_t octant, const int level)
+	{
+		lx |= (octant & 1u) << level;
+		ly |= ((octant >> 1) & 1u) << level;
+		lz |= ((octant >> 2) & 1u) << level;
+	};
+
+	lx = 0;
+	ly = 0;
+	lz = 0;
+	uint32_t state = 0;
+	int level = N_levels - 1;
+	if (level >= 0 && (level & 1) == 0)
+	{
+		const uint32_t octant = hilbertCurveTables.octant1[state * 8u + LevelBits(level)];
+		AddOctant(octant, level);
+		state = hilbertCurveTables.next1[state * 8u + octant];
+		level--;
+	}
+	for (; level > 0; level -= 2)
+	{
+		const uint32_t octants = hilbertCurveTables.octants2[state * 64u + ((LevelBits(level) << 3) | LevelBits(level - 1))];
+		AddOctant(octants >> 3, level);
+		AddOctant(octants & 7u, level - 1);
+		state = hilbertCurveTables.next2[state * 64u + octants];
+	}
+}
+
 inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::SpreadBitsWithGaps_20to60(uint32_t v) noexcept
 {
 	uint64_t x = static_cast<uint64_t>(v & (N_MAX_CELL_FRAME_AXIS_CELLS - 1u));
@@ -2379,62 +2532,14 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::SpreadBitsWithGaps_20
 	return x;
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::BuildCellPrefixStartIdx(
-	const std::span<const uint64_t> uniqueCellIds,
-	const uint32_t cellPrefixShift,
-	const uint32_t N_cellPrefixBuckets,
-	CellPrefixStartIdx& cellPrefixStartIdx) noexcept
+// gathers every third bit of x into the lower 20 bits (inverse of SpreadBitsWithGaps_20to60)
+inline uint32_t NeighborSearch_CellLinkedList_Compact_CPU::CompactBitsWithGaps_60to20(uint64_t x) noexcept
 {
-	// cell k starts every bucket after the prefix of cell k - 1 up to its own prefix
-	// (the trailing out-of-frame cell lies past the last built bucket, unreachable buckets stay unbuilt)
-	const uint64_t N_cells = uniqueCellIds.size();
-	const auto CellPrefix = [&](const uint64_t k) noexcept
-	{
-		return std::min<uint64_t>(uniqueCellIds[k] >> cellPrefixShift, N_cellPrefixBuckets);
-	};
-
-	tbb::parallel_for(
-		tbb::blocked_range<uint64_t>(0, N_cells + 1),
-		[&](const tbb::blocked_range<uint64_t>& r)
-		{
-			for (uint64_t k = r.begin(); k != r.end(); k++)
-			{
-				const uint64_t pBegin = (k == 0) ? 0 : CellPrefix(k - 1) + 1;
-				const uint64_t pEnd = (k == N_cells) ? N_cellPrefixBuckets : CellPrefix(k);
-				for (uint64_t p = pBegin; p <= pEnd; p++)
-				{
-					cellPrefixStartIdx[p] = static_cast<uint32_t>(k);
-				}
-			}
-		},
-		tbb::auto_partitioner{});
-}
-
-uint32_t NeighborSearch_CellLinkedList_Compact_CPU::FindCompactCellIdx(
-	const std::vector<uint64_t>& uniqueCellIds,
-	const uint64_t cellId,
-	const CellPrefixStartIdx& cellPrefixStartIdx,
-	const uint32_t cellPrefixShift) noexcept
-{
-	const uint64_t p = cellId >> cellPrefixShift;
-	assert(p < N_CELL_PREFIX_BUCKETS);
-
-	uint64_t first = cellPrefixStartIdx[p];
-	const uint64_t end = cellPrefixStartIdx[p + 1];
-	if (first == end) { return EMPTY_32; }
-
-	// branch-free lower bound
-	uint64_t count = end - first;
-	while (count > 1)
-	{
-		const uint64_t half = count / 2;
-		const uint64_t mid = first + half;
-		first = uniqueCellIds[mid] < cellId ? mid : first;
-		count -= half;
-	}
-
-	const uint64_t compactCellIdx = first + static_cast<uint64_t>(uniqueCellIds[first] < cellId);
-	if (compactCellIdx == end || uniqueCellIds[compactCellIdx] != cellId) { return EMPTY_32; }
-
-	return static_cast<uint32_t>(compactCellIdx);
+	x &= 0x1249249249249249ULL;
+	x = (x | (x >> 2)) & 0x10c30c30c30c30c3ULL;
+	x = (x | (x >> 4)) & 0x100f00f00f00f00fULL;
+	x = (x | (x >> 8)) & 0x1f0000ff0000ffULL;
+	x = (x | (x >> 16)) & 0x1f00000000ffffULL;
+	x = (x | (x >> 32)) & 0xfffffULL;
+	return static_cast<uint32_t>(x);
 }
