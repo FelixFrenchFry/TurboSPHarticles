@@ -1013,7 +1013,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 
 	if (N_F == 0 && N_B == 0)
 	{
-		particlesMatchCurrentCellOrder_ = false;
+		particlesMatchCurrentCellOrder_ = true;
 		cellIdsAvailableForReuse_ = false;
 		N_queryCellSlots_ = 0;
 		return;

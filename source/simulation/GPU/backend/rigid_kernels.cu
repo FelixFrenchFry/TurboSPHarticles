@@ -3,6 +3,12 @@
 // external
 #include <cuda_runtime.h>
 #include <cmath>
+#include <thrust/device_ptr.h>
+#include <thrust/execution_policy.h>
+#include <thrust/functional.h>
+#include <thrust/scan.h>
+#include <thrust/sort.h>
+#include <thrust/transform_scan.h>
 
 // internal
 #include "common.cuh"
@@ -174,6 +180,77 @@ namespace GPU
 		gz = commonFac * dz;
 	}
 
+	template<class Function>
+	__device__ __forceinline__
+	void ForEachContactNeighbor(const bool boundary, const uint32_t i,
+		const RigidBoundaryContactNeighbors& contactNeighbors,
+		const Function& function)
+	{
+		if (boundary)
+		{
+			// BR contact neighbors
+			const uint64_t begin = contactNeighbors.offsetsBR[i];
+			const uint64_t end = contactNeighbors.offsetsBR[i + 1];
+			for (uint64_t k = begin; k < end; k++) { function(contactNeighbors.indicesBR[k], false); }
+			return;
+		}
+
+		// RR contact neighbors
+		const uint64_t beginRR = contactNeighbors.nbrOffsetsRR[i];
+		const uint32_t N_nbrsRR = contactNeighbors.nbrCountRR[i];
+		for (uint32_t k = 0; k < N_nbrsRR; k++) { function(contactNeighbors.nbrListRR[beginRR + k], false); }
+
+		// RB contact neighbors
+		const uint64_t beginRB = contactNeighbors.nbrOffsetsRB[i];
+		const uint32_t N_nbrsRB = contactNeighbors.nbrCountRB[i];
+		for (uint32_t k = 0; k < N_nbrsRB; k++) { function(contactNeighbors.indicesRB[beginRB + k], true); }
+	}
+
+	__device__ __forceinline__
+	float ContactKernel(const float dx, const float dy, const float dz,
+		const float particleSizeInvF, const float kernelRadiusSqu, const float cubicSplineAlpha,
+		float& xkg, float& ykg, float& zkg)
+	{
+		const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
+		if (distSqu >= kernelRadiusSqu) { return 0.0f; }
+		const float q = sqrtf(distSqu) * particleSizeInvF;
+		const float t1 = fmaxf(1.0f - q, 0.0f);
+		const float t2 = fmaxf(2.0f - q, 0.0f);
+		KernelGradient_CubicSpline(dx, dy, dz, particleSizeInvF,
+			kernelRadiusSqu, cubicSplineAlpha, xkg, ykg, zkg);
+		return cubicSplineAlpha * (t2 * t2 * t2 - 4.0f * t1 * t1 * t1);
+	}
+
+	static constexpr uint32_t N_MAX_CONTACT_BODIES = 16u;
+
+	struct BodyGradient
+	{
+		uint32_t bodyIdx;
+		float x, y, z;
+		float tx, ty, tz;
+	};
+
+	// (returns false if the particle touches more bodies than the gradients hold)
+	__device__ __forceinline__
+	bool AddBodyGradient(BodyGradient* gradients, uint32_t& N_gradients, const uint32_t bodyIdx,
+		const float x, const float y, const float z, const float rx, const float ry, const float rz)
+	{
+		uint32_t k = 0;
+		while (k < N_gradients && gradients[k].bodyIdx != bodyIdx) { k++; }
+		if (k == N_gradients)
+		{
+			if (N_gradients == N_MAX_CONTACT_BODIES) { return false; }
+			gradients[k] = { bodyIdx, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+			N_gradients++;
+		}
+		BodyGradient& gradient = gradients[k];
+		gradient.x += x; gradient.y += y; gradient.z += z;
+		gradient.tx += ry * z - rz * y;
+		gradient.ty += rz * x - rx * z;
+		gradient.tz += rx * y - ry * x;
+		return true;
+	}
+
 	// ------------------------------------------------------------------------------------------------
 	// --- [ kernels launched by host ] ---------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
@@ -188,6 +265,7 @@ namespace GPU
 		const float* __restrict__ a00RB, const float* __restrict__ a01RB, const float* __restrict__ a02RB,
 		const float* __restrict__ a10RB, const float* __restrict__ a11RB, const float* __restrict__ a12RB,
 		const float* __restrict__ a20RB, const float* __restrict__ a21RB, const float* __restrict__ a22RB,
+		const bool predicted,
 		const uint32_t N_R, const uint32_t N_RB,
 		// destinations
 		float* __restrict__ xPosR, float* __restrict__ yPosR, float* __restrict__ zPosR,
@@ -206,9 +284,12 @@ namespace GPU
 		const float ry = fmaf(a10RB[bodyIdx], lx, fmaf(a11RB[bodyIdx], ly, a12RB[bodyIdx] * lz));
 		const float rz = fmaf(a20RB[bodyIdx], lx, fmaf(a21RB[bodyIdx], ly, a22RB[bodyIdx] * lz));
 
-		xPosR[i] = xCMRB[bodyIdx] + rx;
-		yPosR[i] = yCMRB[bodyIdx] + ry;
-		zPosR[i] = zCMRB[bodyIdx] + rz;
+		if (!predicted)
+		{
+			xPosR[i] = xCMRB[bodyIdx] + rx;
+			yPosR[i] = yCMRB[bodyIdx] + ry;
+			zPosR[i] = zCMRB[bodyIdx] + rz;
+		}
 
 		const float wx = xOmegaRB[bodyIdx];
 		const float wy = yOmegaRB[bodyIdx];
@@ -478,7 +559,84 @@ namespace GPU
 	}
 
 	__global__
+	void K_PredictRigidBodies(
+		const float* __restrict__ xVelRB, const float* __restrict__ yVelRB, const float* __restrict__ zVelRB,
+		const float* __restrict__ xOmegaRB, const float* __restrict__ yOmegaRB, const float* __restrict__ zOmegaRB,
+		const float* __restrict__ xAngMomRB, const float* __restrict__ yAngMomRB, const float* __restrict__ zAngMomRB,
+		const float* __restrict__ xForceRB, const float* __restrict__ yForceRB, const float* __restrict__ zForceRB,
+		const float* __restrict__ xTorqueRB, const float* __restrict__ yTorqueRB, const float* __restrict__ zTorqueRB,
+		const float* __restrict__ a00RB, const float* __restrict__ a01RB, const float* __restrict__ a02RB,
+		const float* __restrict__ a10RB, const float* __restrict__ a11RB, const float* __restrict__ a12RB,
+		const float* __restrict__ a20RB, const float* __restrict__ a21RB, const float* __restrict__ a22RB,
+		const float* __restrict__ massInvRB, const float* __restrict__ stopTimeLeftRB,
+		const float* __restrict__ iBodyInv00RB, const float* __restrict__ iBodyInv01RB, const float* __restrict__ iBodyInv02RB,
+		const float* __restrict__ iBodyInv10RB, const float* __restrict__ iBodyInv11RB, const float* __restrict__ iBodyInv12RB,
+		const float* __restrict__ iBodyInv20RB, const float* __restrict__ iBodyInv21RB, const float* __restrict__ iBodyInv22RB,
+		const float timeStep,
+		const uint32_t N_RB,
+		// destinations
+		float* __restrict__ xVelPredRB, float* __restrict__ yVelPredRB, float* __restrict__ zVelPredRB,
+		float* __restrict__ xOmegaPredRB, float* __restrict__ yOmegaPredRB, float* __restrict__ zOmegaPredRB,
+		float* __restrict__ xAngMomPredRB, float* __restrict__ yAngMomPredRB, float* __restrict__ zAngMomPredRB)
+	{
+		const uint32_t bodyIdx = blockIdx.x * blockDim.x + threadIdx.x;
+		if (bodyIdx >= N_RB) { return; }
+
+		// predict from current state to avoid accumulating impulses across iterations
+		const float massInv = massInvRB[bodyIdx];
+
+		// kinematic bodies with a stop time slow down linearly until they stop
+		const float stopTimeLeft = stopTimeLeftRB[bodyIdx];
+		const float slowdown = stopTimeLeft > 0.0f ? fmaxf(0.0f, stopTimeLeft - timeStep) / stopTimeLeft : 1.0f;
+
+		xVelPredRB[bodyIdx] = (xVelRB[bodyIdx] + timeStep * xForceRB[bodyIdx] * massInv) * slowdown;
+		yVelPredRB[bodyIdx] = (yVelRB[bodyIdx] + timeStep * yForceRB[bodyIdx] * massInv) * slowdown;
+		zVelPredRB[bodyIdx] = (zVelRB[bodyIdx] + timeStep * zForceRB[bodyIdx] * massInv) * slowdown;
+
+		// kinematic bodies (zero inverse mass) keep their angular momentum and angular velocity
+		if (!(massInv > 0.0f))
+		{
+			xAngMomPredRB[bodyIdx] = xAngMomRB[bodyIdx];
+			yAngMomPredRB[bodyIdx] = yAngMomRB[bodyIdx];
+			zAngMomPredRB[bodyIdx] = zAngMomRB[bodyIdx];
+			xOmegaPredRB[bodyIdx] = xOmegaRB[bodyIdx] * slowdown;
+			yOmegaPredRB[bodyIdx] = yOmegaRB[bodyIdx] * slowdown;
+			zOmegaPredRB[bodyIdx] = zOmegaRB[bodyIdx] * slowdown;
+			return;
+		}
+
+		const float lx = xAngMomRB[bodyIdx] + timeStep * xTorqueRB[bodyIdx];
+		const float ly = yAngMomRB[bodyIdx] + timeStep * yTorqueRB[bodyIdx];
+		const float lz = zAngMomRB[bodyIdx] + timeStep * zTorqueRB[bodyIdx];
+		xAngMomPredRB[bodyIdx] = lx;
+		yAngMomPredRB[bodyIdx] = ly;
+		zAngMomPredRB[bodyIdx] = lz;
+
+		float i00, i01, i02;
+		float i10, i11, i12;
+		float i20, i21, i22;
+		ComputeWorldInertiaInv(
+			bodyIdx,
+			a00RB, a01RB, a02RB,
+			a10RB, a11RB, a12RB,
+			a20RB, a21RB, a22RB,
+			iBodyInv00RB, iBodyInv01RB, iBodyInv02RB,
+			iBodyInv10RB, iBodyInv11RB, iBodyInv12RB,
+			iBodyInv20RB, iBodyInv21RB, iBodyInv22RB,
+			i00, i01, i02,
+			i10, i11, i12,
+			i20, i21, i22);
+
+		xOmegaPredRB[bodyIdx] = fmaf(i00, lx, fmaf(i01, ly, i02 * lz));
+		yOmegaPredRB[bodyIdx] = fmaf(i10, lx, fmaf(i11, ly, i12 * lz));
+		zOmegaPredRB[bodyIdx] = fmaf(i20, lx, fmaf(i21, ly, i22 * lz));
+	}
+
+	__global__
 	void K_IntegrateRigidBodies(
+		const float* __restrict__ xVelPredRB, const float* __restrict__ yVelPredRB, const float* __restrict__ zVelPredRB,
+		const float* __restrict__ xOmegaPredRB, const float* __restrict__ yOmegaPredRB, const float* __restrict__ zOmegaPredRB,
+		const float* __restrict__ xAngMomPredRB, const float* __restrict__ yAngMomPredRB, const float* __restrict__ zAngMomPredRB,
 		const float timeStep,
 		const uint32_t N_RB,
 		// destinations
@@ -486,66 +644,29 @@ namespace GPU
 		float* __restrict__ xVelRB, float* __restrict__ yVelRB, float* __restrict__ zVelRB,
 		float* __restrict__ xOmegaRB, float* __restrict__ yOmegaRB, float* __restrict__ zOmegaRB,
 		float* __restrict__ xAngMomRB, float* __restrict__ yAngMomRB, float* __restrict__ zAngMomRB,
-		const float* __restrict__ xForceRB, const float* __restrict__ yForceRB, const float* __restrict__ zForceRB,
-		const float* __restrict__ xTorqueRB, const float* __restrict__ yTorqueRB, const float* __restrict__ zTorqueRB,
 		float* __restrict__ a00RB, float* __restrict__ a01RB, float* __restrict__ a02RB,
 		float* __restrict__ a10RB, float* __restrict__ a11RB, float* __restrict__ a12RB,
 		float* __restrict__ a20RB, float* __restrict__ a21RB, float* __restrict__ a22RB,
-		const float* __restrict__ massInvRB, float* __restrict__ stopTimeLeftRB,
-		const float* __restrict__ iBodyInv00RB, const float* __restrict__ iBodyInv01RB, const float* __restrict__ iBodyInv02RB,
-		const float* __restrict__ iBodyInv10RB, const float* __restrict__ iBodyInv11RB, const float* __restrict__ iBodyInv12RB,
-		const float* __restrict__ iBodyInv20RB, const float* __restrict__ iBodyInv21RB, const float* __restrict__ iBodyInv22RB)
+		float* __restrict__ stopTimeLeftRB)
 	{
 		const uint32_t bodyIdx = blockIdx.x * blockDim.x + threadIdx.x;
 		if (bodyIdx >= N_RB) { return; }
 
-		const float massInv = massInvRB[bodyIdx];
-
-		// kinematic bodies with a stop time slow down linearly until they stop
-		const float stopTimeLeft = stopTimeLeftRB[bodyIdx];
-		const float slowdown = stopTimeLeft > 0.0f ? fmaxf(0.0f, stopTimeLeft - timeStep) / stopTimeLeft : 1.0f;
-		stopTimeLeftRB[bodyIdx] = fmaxf(0.0f, stopTimeLeft - timeStep);
-
-		xVelRB[bodyIdx] = (xVelRB[bodyIdx] + timeStep * xForceRB[bodyIdx] * massInv) * slowdown;
-		yVelRB[bodyIdx] = (yVelRB[bodyIdx] + timeStep * yForceRB[bodyIdx] * massInv) * slowdown;
-		zVelRB[bodyIdx] = (zVelRB[bodyIdx] + timeStep * zForceRB[bodyIdx] * massInv) * slowdown;
+		xVelRB[bodyIdx] = xVelPredRB[bodyIdx];
+		yVelRB[bodyIdx] = yVelPredRB[bodyIdx];
+		zVelRB[bodyIdx] = zVelPredRB[bodyIdx];
+		xAngMomRB[bodyIdx] = xAngMomPredRB[bodyIdx];
+		yAngMomRB[bodyIdx] = yAngMomPredRB[bodyIdx];
+		zAngMomRB[bodyIdx] = zAngMomPredRB[bodyIdx];
+		stopTimeLeftRB[bodyIdx] = fmaxf(0.0f, stopTimeLeftRB[bodyIdx] - timeStep);
 
 		xCMRB[bodyIdx] += timeStep * xVelRB[bodyIdx];
 		yCMRB[bodyIdx] += timeStep * yVelRB[bodyIdx];
 		zCMRB[bodyIdx] += timeStep * zVelRB[bodyIdx];
 
-		// kinematic bodies (zero inverse mass) keep their angular momentum and angular velocity
-		float wx = xOmegaRB[bodyIdx] * slowdown;
-		float wy = yOmegaRB[bodyIdx] * slowdown;
-		float wz = zOmegaRB[bodyIdx] * slowdown;
-		if (massInv > 0.0f)
-		{
-			xAngMomRB[bodyIdx] += timeStep * xTorqueRB[bodyIdx];
-			yAngMomRB[bodyIdx] += timeStep * yTorqueRB[bodyIdx];
-			zAngMomRB[bodyIdx] += timeStep * zTorqueRB[bodyIdx];
-
-			float i00, i01, i02;
-			float i10, i11, i12;
-			float i20, i21, i22;
-			ComputeWorldInertiaInv(
-				bodyIdx,
-				a00RB, a01RB, a02RB,
-				a10RB, a11RB, a12RB,
-				a20RB, a21RB, a22RB,
-				iBodyInv00RB, iBodyInv01RB, iBodyInv02RB,
-				iBodyInv10RB, iBodyInv11RB, iBodyInv12RB,
-				iBodyInv20RB, iBodyInv21RB, iBodyInv22RB,
-				i00, i01, i02,
-				i10, i11, i12,
-				i20, i21, i22);
-
-			const float lx = xAngMomRB[bodyIdx];
-			const float ly = yAngMomRB[bodyIdx];
-			const float lz = zAngMomRB[bodyIdx];
-			wx = fmaf(i00, lx, fmaf(i01, ly, i02 * lz));
-			wy = fmaf(i10, lx, fmaf(i11, ly, i12 * lz));
-			wz = fmaf(i20, lx, fmaf(i21, ly, i22 * lz));
-		}
+		const float wx = xOmegaPredRB[bodyIdx];
+		const float wy = yOmegaPredRB[bodyIdx];
+		const float wz = zOmegaPredRB[bodyIdx];
 
 		xOmegaRB[bodyIdx] = wx;
 		yOmegaRB[bodyIdx] = wy;
@@ -572,6 +693,526 @@ namespace GPU
 			a20RB, a21RB, a22RB);
 	}
 
+	__global__
+	void K_CountRigidBoundaryNeighbors(
+		const uint16_t* __restrict__ nbrCountRB,
+		const uint64_t* __restrict__ nbrOffsetsRB,
+		const uint32_t* __restrict__ nbrListRB,
+		const uint32_t N_R,
+		// destinations
+		uint32_t* __restrict__ countsB)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_R) { return; }
+
+		const uint64_t begin = nbrOffsetsRB[i];
+		const uint32_t N_nbrs = nbrCountRB[i];
+		for (uint32_t k = 0; k < N_nbrs; k++) { atomicAdd(&countsB[nbrListRB[begin + k]], 1u); }
+	}
+
+	__global__
+	void K_CompactRigidBoundaryNeighbors(
+		const uint32_t* __restrict__ countsB,
+		const uint32_t* __restrict__ contactIdxsB,
+		const uint32_t N_B,
+		// destinations
+		uint32_t* __restrict__ localIdxsB,
+		uint64_t* __restrict__ offsetsBR)
+	{
+		const uint32_t localIdxB = blockIdx.x * blockDim.x + threadIdx.x;
+		if (localIdxB >= N_B || countsB[localIdxB] == 0u) { return; }
+
+		const uint32_t contactIdxB = contactIdxsB[localIdxB];
+		localIdxsB[contactIdxB] = localIdxB;
+		offsetsBR[contactIdxB] = countsB[localIdxB];
+	}
+
+	__global__
+	void K_FillRigidBoundaryNeighbors(
+		const uint16_t* __restrict__ nbrCountRB,
+		const uint64_t* __restrict__ nbrOffsetsRB,
+		const uint32_t* __restrict__ nbrListRB,
+		const uint32_t* __restrict__ contactIdxsB,
+		const uint32_t N_R,
+		// destinations
+		uint32_t* __restrict__ indicesRB,
+		uint32_t* __restrict__ indicesBR,
+		uint32_t* __restrict__ sortKeysBR)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_R) { return; }
+
+		const uint64_t begin = nbrOffsetsRB[i];
+		const uint32_t N_nbrs = nbrCountRB[i];
+		for (uint32_t k = 0; k < N_nbrs; k++)
+		{
+			const uint32_t contactIdxB = contactIdxsB[nbrListRB[begin + k]];
+			indicesRB[begin + k] = contactIdxB;
+			sortKeysBR[begin + k] = contactIdxB;
+			indicesBR[begin + k] = i;
+		}
+	}
+
+	__global__
+	void K_RigidContactGeometryBodies(
+		const float* __restrict__ massInvRB,
+		const float* __restrict__ a00RB, const float* __restrict__ a01RB, const float* __restrict__ a02RB,
+		const float* __restrict__ a10RB, const float* __restrict__ a11RB, const float* __restrict__ a12RB,
+		const float* __restrict__ a20RB, const float* __restrict__ a21RB, const float* __restrict__ a22RB,
+		const float* __restrict__ iBodyInv00RB, const float* __restrict__ iBodyInv01RB, const float* __restrict__ iBodyInv02RB,
+		const float* __restrict__ iBodyInv10RB, const float* __restrict__ iBodyInv11RB, const float* __restrict__ iBodyInv12RB,
+		const float* __restrict__ iBodyInv20RB, const float* __restrict__ iBodyInv21RB, const float* __restrict__ iBodyInv22RB,
+		const uint32_t N_RB,
+		// destinations
+		float* __restrict__ iWorldInv00RB, float* __restrict__ iWorldInv01RB, float* __restrict__ iWorldInv02RB,
+		float* __restrict__ iWorldInv10RB, float* __restrict__ iWorldInv11RB, float* __restrict__ iWorldInv12RB,
+		float* __restrict__ iWorldInv20RB, float* __restrict__ iWorldInv21RB, float* __restrict__ iWorldInv22RB)
+	{
+		const uint32_t bodyIdx = blockIdx.x * blockDim.x + threadIdx.x;
+		if (bodyIdx >= N_RB) { return; }
+
+		// kinematic bodies (zero inverse mass) do not turn from contact loads
+		float i00 = 0.0f, i01 = 0.0f, i02 = 0.0f;
+		float i10 = 0.0f, i11 = 0.0f, i12 = 0.0f;
+		float i20 = 0.0f, i21 = 0.0f, i22 = 0.0f;
+		if (massInvRB[bodyIdx] > 0.0f)
+		{
+			ComputeWorldInertiaInv(
+				bodyIdx,
+				a00RB, a01RB, a02RB,
+				a10RB, a11RB, a12RB,
+				a20RB, a21RB, a22RB,
+				iBodyInv00RB, iBodyInv01RB, iBodyInv02RB,
+				iBodyInv10RB, iBodyInv11RB, iBodyInv12RB,
+				iBodyInv20RB, iBodyInv21RB, iBodyInv22RB,
+				i00, i01, i02,
+				i10, i11, i12,
+				i20, i21, i22);
+		}
+		iWorldInv00RB[bodyIdx] = i00; iWorldInv01RB[bodyIdx] = i01; iWorldInv02RB[bodyIdx] = i02;
+		iWorldInv10RB[bodyIdx] = i10; iWorldInv11RB[bodyIdx] = i11; iWorldInv12RB[bodyIdx] = i12;
+		iWorldInv20RB[bodyIdx] = i20; iWorldInv21RB[bodyIdx] = i21; iWorldInv22RB[bodyIdx] = i22;
+	}
+
+	__global__
+	void K_RigidContactGeometryParticles(
+		const float* __restrict__ xPosRelR, const float* __restrict__ yPosRelR, const float* __restrict__ zPosRelR,
+		const uint32_t* __restrict__ bodyIdR,
+		const float* __restrict__ a00RB, const float* __restrict__ a01RB, const float* __restrict__ a02RB,
+		const float* __restrict__ a10RB, const float* __restrict__ a11RB, const float* __restrict__ a12RB,
+		const float* __restrict__ a20RB, const float* __restrict__ a21RB, const float* __restrict__ a22RB,
+		const uint32_t N_R,
+		// destinations
+		float* __restrict__ xPosRelWorldR, float* __restrict__ yPosRelWorldR, float* __restrict__ zPosRelWorldR)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_R) { return; }
+
+		const uint32_t bodyIdx = bodyIdR[i];
+		const float lx = xPosRelR[i], ly = yPosRelR[i], lz = zPosRelR[i];
+		xPosRelWorldR[i] = fmaf(a00RB[bodyIdx], lx, fmaf(a01RB[bodyIdx], ly, a02RB[bodyIdx] * lz));
+		yPosRelWorldR[i] = fmaf(a10RB[bodyIdx], lx, fmaf(a11RB[bodyIdx], ly, a12RB[bodyIdx] * lz));
+		zPosRelWorldR[i] = fmaf(a20RB[bodyIdx], lx, fmaf(a21RB[bodyIdx], ly, a22RB[bodyIdx] * lz));
+	}
+
+	__global__
+	void K_RigidContactDensityAndDiagonal(
+		const bool boundary,
+		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
+		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ volR,
+		const float* __restrict__ volB,
+		const float* __restrict__ xPosRelWorldR, const float* __restrict__ yPosRelWorldR, const float* __restrict__ zPosRelWorldR,
+		const uint32_t* __restrict__ bodyIdR,
+		const float* __restrict__ massInvRB,
+		const float* __restrict__ iWorldInv00RB, const float* __restrict__ iWorldInv01RB, const float* __restrict__ iWorldInv02RB,
+		const float* __restrict__ iWorldInv10RB, const float* __restrict__ iWorldInv11RB, const float* __restrict__ iWorldInv12RB,
+		const float* __restrict__ iWorldInv20RB, const float* __restrict__ iWorldInv21RB, const float* __restrict__ iWorldInv22RB,
+		const RigidBoundaryContactNeighbors contactNeighbors,
+		const float particleSizeInvF,
+		const float kernelRadiusSqu,
+		const float cubicSplineAlpha,
+		const float timeStep,
+		const uint32_t N,
+		// destinations
+		float* __restrict__ density,
+		float* __restrict__ diagonal,
+		float* __restrict__ pressure,
+		float* __restrict__ source,
+		float* __restrict__ omega,
+		uint32_t* __restrict__ errorFlags)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N) { return; }
+
+		const float* xPos = boundary ? xPosB : xPosR;
+		const float* yPos = boundary ? yPosB : yPosR;
+		const float* zPos = boundary ? zPosB : zPosR;
+		const float* vol = boundary ? volB : volR;
+		const uint32_t localIdx = boundary ? contactNeighbors.localIdxsB[i] : i;
+		const float volRest = RIGID_CONTACT_VOLUME_FACTOR * vol[localIdx];
+		float rho = RIGID_CONTACT_VOLUME_FACTOR;
+		bool hasContact = false;
+		BodyGradient gradients[N_MAX_CONTACT_BODIES];
+		uint32_t N_gradients = 0;
+		bool gradientsFit = true;
+		ForEachContactNeighbor(boundary, i, contactNeighbors,
+			[&](const uint32_t j, const bool neighborBoundary)
+			{
+				const uint32_t nbrLocalIdx = neighborBoundary ? contactNeighbors.localIdxsB[j] : j;
+				float xkg, ykg, zkg;
+				const float weight = ContactKernel(
+					xPos[localIdx] - (neighborBoundary ? xPosB[nbrLocalIdx] : xPosR[j]),
+					yPos[localIdx] - (neighborBoundary ? yPosB[nbrLocalIdx] : yPosR[j]),
+					zPos[localIdx] - (neighborBoundary ? zPosB[nbrLocalIdx] : zPosR[j]),
+					particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, xkg, ykg, zkg);
+				if (!(weight > 0.0f)) { return; }
+				hasContact = true;
+				const float neighborVolume = RIGID_CONTACT_VOLUME_FACTOR * (neighborBoundary ? volB[nbrLocalIdx] : volR[j]);
+				rho += neighborVolume * weight;
+				xkg *= neighborVolume; ykg *= neighborVolume; zkg *= neighborVolume;
+				if (!boundary)
+				{
+					gradientsFit &= AddBodyGradient(gradients, N_gradients, bodyIdR[i], xkg, ykg, zkg,
+						xPosRelWorldR[i], yPosRelWorldR[i], zPosRelWorldR[i]);
+				}
+				if (!neighborBoundary)
+				{
+					gradientsFit &= AddBodyGradient(gradients, N_gradients, bodyIdR[j], -xkg, -ykg, -zkg,
+						xPosRelWorldR[j], yPosRelWorldR[j], zPosRelWorldR[j]);
+				}
+			});
+		if (!gradientsFit) { atomicOr(errorFlags, RigidContactError_TooManyBodies); }
+
+		// combine each body's gradients before applying its inverse mass and inertia
+		double diag = 0.0;
+		for (uint32_t k = 0; k < N_gradients; k++)
+		{
+			const BodyGradient& g = gradients[k];
+			const uint32_t b = g.bodyIdx;
+			const float wx = iWorldInv00RB[b] * g.tx + iWorldInv01RB[b] * g.ty + iWorldInv02RB[b] * g.tz;
+			const float wy = iWorldInv10RB[b] * g.tx + iWorldInv11RB[b] * g.ty + iWorldInv12RB[b] * g.tz;
+			const float wz = iWorldInv20RB[b] * g.tx + iWorldInv21RB[b] * g.ty + iWorldInv22RB[b] * g.tz;
+			diag += massInvRB[b] * (g.x * g.x + g.y * g.y + g.z * g.z)
+				+ g.tx * wx + g.ty * wy + g.tz * wz;
+		}
+		diagonal[i] = static_cast<float>(timeStep * static_cast<double>(timeStep) * volRest / (rho * rho) * diag);
+		if (!isfinite(diagonal[i]) || diagonal[i] < 0.0f)
+		{
+			atomicOr(errorFlags, RigidContactError_InvalidDiagonal);
+		}
+		density[i] = rho;
+		pressure[i] = 0.0f;
+		source[i] = rho - 1.0f;
+		omega[i] = hasContact && diagonal[i] > 0.0f ? 0.5f : 0.0f;
+	}
+
+	__global__
+	void K_RigidContactRelaxationR(
+		const uint32_t* __restrict__ particleOffsetsR_ByBody,
+		const uint32_t* __restrict__ particleLocalIdxsR_ByBody,
+		const uint32_t N_RB,
+		// destinations
+		float* __restrict__ jacobiOmegaContactR,
+		unsigned long long* __restrict__ N_contacts)
+	{
+		const uint32_t bodyIdx = blockIdx.x;
+		if (bodyIdx >= N_RB) { return; }
+
+		const uint32_t begin = particleOffsetsR_ByBody[bodyIdx];
+		const uint32_t end = particleOffsetsR_ByBody[bodyIdx + 1];
+		uint32_t count = 0;
+		for (uint32_t base = begin; base < end; base += blockDim.x)
+		{
+			const uint32_t k = base + threadIdx.x;
+			count += __syncthreads_count(k < end && jacobiOmegaContactR[particleLocalIdxsR_ByBody[k]] > 0.0f);
+		}
+		if (count == 0) { return; }
+		for (uint32_t k = begin + threadIdx.x; k < end; k += blockDim.x) { jacobiOmegaContactR[particleLocalIdxsR_ByBody[k]] /= count; }
+		if (threadIdx.x == 0u) { atomicAdd(N_contacts, static_cast<unsigned long long>(count)); }
+	}
+
+	__global__
+	void K_CountRigidContactsB(
+		const uint32_t* __restrict__ bodyIdR,
+		const float* __restrict__ massInvRB,
+		const uint64_t* __restrict__ offsetsBR,
+		const uint32_t* __restrict__ indicesBR,
+		const float* __restrict__ diagElemContactB,
+		const float* __restrict__ jacobiOmegaContactB,
+		const uint32_t N_B,
+		// destinations
+		uint32_t* __restrict__ N_contactsB_ByBody,
+		unsigned long long* __restrict__ N_contacts)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_B || jacobiOmegaContactB[i] <= 0.0f) { return; }
+		atomicAdd(N_contacts, 1ull);
+		if (diagElemContactB[i] <= 0.0f) { return; }
+
+		// BR count contacts per movable body
+		const uint64_t begin = offsetsBR[i];
+		const uint64_t end = offsetsBR[i + 1];
+		for (uint64_t k = begin; k < end; k++)
+		{
+			const uint32_t bodyIdx = bodyIdR[indicesBR[k]];
+			if (massInvRB[bodyIdx] <= 0.0f) { continue; }
+
+			// count each boundary particle once per movable rigid body
+			bool counted = false;
+			for (uint64_t k2 = begin; k2 < k && !counted; k2++) { counted = bodyIdR[indicesBR[k2]] == bodyIdx; }
+			if (!counted) { atomicAdd(&N_contactsB_ByBody[bodyIdx], 1u); }
+		}
+	}
+
+	__global__
+	void K_RigidContactRelaxationB(
+		const uint32_t* __restrict__ bodyIdR,
+		const uint64_t* __restrict__ offsetsBR,
+		const uint32_t* __restrict__ indicesBR,
+		const float* __restrict__ diagElemContactB,
+		const uint32_t* __restrict__ N_contactsB_ByBody,
+		const uint32_t N_B,
+		// destinations
+		float* __restrict__ jacobiOmegaContactB)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_B || jacobiOmegaContactB[i] <= 0.0f || diagElemContactB[i] <= 0.0f) { return; }
+		uint32_t N_maxContactsB = 0;
+
+		// BR find the largest contact count
+		for (uint64_t k = offsetsBR[i]; k < offsetsBR[i + 1]; k++)
+		{
+			N_maxContactsB = max(N_maxContactsB, N_contactsB_ByBody[bodyIdR[indicesBR[k]]]);
+		}
+		if (N_maxContactsB > 0) { jacobiOmegaContactB[i] /= N_maxContactsB; }
+	}
+
+	__global__
+	void K_RigidContactPressureForces(
+		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
+		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ volR,
+		const float* __restrict__ volB,
+		const float* __restrict__ densityContactR,
+		const float* __restrict__ densityContactB,
+		const float* __restrict__ pressureContactR,
+		const float* __restrict__ pressureContactB,
+		const RigidBoundaryContactNeighbors contactNeighbors,
+		const float particleSizeInvF,
+		const float kernelRadiusSqu,
+		const float cubicSplineAlpha,
+		const uint32_t N_R,
+		// destinations
+		float* __restrict__ xForceContactR, float* __restrict__ yForceContactR, float* __restrict__ zForceContactR)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_R) { return; }
+
+		float fx = 0.0f, fy = 0.0f, fz = 0.0f;
+		const float pi = pressureContactR[i] / (densityContactR[i] * densityContactR[i]);
+		ForEachContactNeighbor(false, i, contactNeighbors,
+			[&](const uint32_t j, const bool boundary)
+			{
+				const uint32_t nbrLocalIdx = boundary ? contactNeighbors.localIdxsB[j] : j;
+				float xkg, ykg, zkg;
+				const float weight = ContactKernel(
+					xPosR[i] - (boundary ? xPosB[nbrLocalIdx] : xPosR[j]),
+					yPosR[i] - (boundary ? yPosB[nbrLocalIdx] : yPosR[j]),
+					zPosR[i] - (boundary ? zPosB[nbrLocalIdx] : zPosR[j]),
+					particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, xkg, ykg, zkg);
+				if (!(weight > 0.0f)) { return; }
+				const float rho = boundary ? densityContactB[j] : densityContactR[j];
+				const float pj = (boundary ? pressureContactB[j] : pressureContactR[j]) / (rho * rho);
+				const float forceCoeff = -RIGID_CONTACT_VOLUME_FACTOR * volR[i]
+					* RIGID_CONTACT_VOLUME_FACTOR * (boundary ? volB[nbrLocalIdx] : volR[j]) * (pi + pj);
+				fx += forceCoeff * xkg; fy += forceCoeff * ykg; fz += forceCoeff * zkg;
+			});
+		xForceContactR[i] = fx; yForceContactR[i] = fy; zForceContactR[i] = fz;
+	}
+
+	__global__
+	void K_RigidContactParticleVelocities(
+		const float* __restrict__ xPosRelWorldR, const float* __restrict__ yPosRelWorldR, const float* __restrict__ zPosRelWorldR,
+		const uint32_t* __restrict__ bodyIdR,
+		const float* __restrict__ massInvRB,
+		const float* __restrict__ iWorldInv00RB, const float* __restrict__ iWorldInv01RB, const float* __restrict__ iWorldInv02RB,
+		const float* __restrict__ iWorldInv10RB, const float* __restrict__ iWorldInv11RB, const float* __restrict__ iWorldInv12RB,
+		const float* __restrict__ iWorldInv20RB, const float* __restrict__ iWorldInv21RB, const float* __restrict__ iWorldInv22RB,
+		const float* __restrict__ xForceContactRB, const float* __restrict__ yForceContactRB, const float* __restrict__ zForceContactRB,
+		const float* __restrict__ xTorqueContactRB, const float* __restrict__ yTorqueContactRB, const float* __restrict__ zTorqueContactRB,
+		const float timeStep,
+		const uint32_t N_R,
+		// destinations
+		float* __restrict__ xVelContactR, float* __restrict__ yVelContactR, float* __restrict__ zVelContactR)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_R) { return; }
+
+		const uint32_t b = bodyIdR[i];
+		const float tx = xTorqueContactRB[b], ty = yTorqueContactRB[b], tz = zTorqueContactRB[b];
+		const float wx = iWorldInv00RB[b] * tx + iWorldInv01RB[b] * ty + iWorldInv02RB[b] * tz;
+		const float wy = iWorldInv10RB[b] * tx + iWorldInv11RB[b] * ty + iWorldInv12RB[b] * tz;
+		const float wz = iWorldInv20RB[b] * tx + iWorldInv21RB[b] * ty + iWorldInv22RB[b] * tz;
+		const float rx = xPosRelWorldR[i], ry = yPosRelWorldR[i], rz = zPosRelWorldR[i];
+		xVelContactR[i] = timeStep * (massInvRB[b] * xForceContactRB[b] + wy * rz - wz * ry);
+		yVelContactR[i] = timeStep * (massInvRB[b] * yForceContactRB[b] + wz * rx - wx * rz);
+		zVelContactR[i] = timeStep * (massInvRB[b] * zForceContactRB[b] + wx * ry - wy * rx);
+	}
+
+	__global__
+	void K_RigidContactDensityError(
+		const bool boundary,
+		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
+		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ volR,
+		const float* __restrict__ volB,
+		const float* __restrict__ xVelR, const float* __restrict__ yVelR, const float* __restrict__ zVelR,
+		const float* __restrict__ source,
+		const float* __restrict__ pressure,
+		const float* __restrict__ diagonal,
+		const RigidBoundaryContactNeighbors contactNeighbors,
+		const float particleSizeInvF,
+		const float kernelRadiusSqu,
+		const float cubicSplineAlpha,
+		const float timeStep,
+		const uint32_t N,
+		// destinations
+		float* __restrict__ error,
+		double* __restrict__ partialErrorSums,
+		uint32_t* __restrict__ errorFlags)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+
+		double sum = 0.0;
+		if (i < N)
+		{
+			const float* xPos = boundary ? xPosB : xPosR;
+			const float* yPos = boundary ? yPosB : yPosR;
+			const float* zPos = boundary ? zPosB : zPosR;
+			const uint32_t localIdx = boundary ? contactNeighbors.localIdxsB[i] : i;
+			const float vx = boundary ? 0.0f : xVelR[i];
+			const float vy = boundary ? 0.0f : yVelR[i];
+			const float vz = boundary ? 0.0f : zVelR[i];
+			float residual = source[i];
+			ForEachContactNeighbor(boundary, i, contactNeighbors,
+				[&](const uint32_t j, const bool neighborBoundary)
+				{
+					const uint32_t nbrLocalIdx = neighborBoundary ? contactNeighbors.localIdxsB[j] : j;
+					float xkg, ykg, zkg;
+					const float weight = ContactKernel(
+						xPos[localIdx] - (neighborBoundary ? xPosB[nbrLocalIdx] : xPosR[j]),
+						yPos[localIdx] - (neighborBoundary ? yPosB[nbrLocalIdx] : yPosR[j]),
+						zPos[localIdx] - (neighborBoundary ? zPosB[nbrLocalIdx] : zPosR[j]),
+						particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, xkg, ykg, zkg);
+					if (!(weight > 0.0f)) { return; }
+					const float dvx = (neighborBoundary ? 0.0f : xVelR[j]) - vx;
+					const float dvy = (neighborBoundary ? 0.0f : yVelR[j]) - vy;
+					const float dvz = (neighborBoundary ? 0.0f : zVelR[j]) - vz;
+					const float divergence = timeStep * (dvx * xkg + dvy * ykg + dvz * zkg);
+					residual -= RIGID_CONTACT_VOLUME_FACTOR * (neighborBoundary ? volB[nbrLocalIdx] : volR[j]) * divergence;
+				});
+			if (!isfinite(residual)) { atomicOr(errorFlags, RigidContactError_NonFiniteDensityError); }
+			error[i] = residual;
+			// skip contacts no pressure can resolve (only immovable bodies and boundaries involved)
+			if (diagonal[i] > 0.0f)
+			{
+				// also release excess pressure when a contact separates
+				sum = pressure[i] > 0.0f ? fabsf(residual) : fmaxf(residual, 0.0f);
+			}
+		}
+
+		// reduce within each warp, then over the warps of the block in a fixed order
+		for (uint32_t offset = 16u; offset > 0u; offset >>= 1u)
+		{
+			sum += __shfl_down_sync(0xffffffffu, sum, offset);
+		}
+
+		__shared__ double sSum[N_DEFAULT_BLOCK_SIZE / 32u];
+		const uint32_t warpIdx = threadIdx.x / 32u;
+		if (threadIdx.x % 32u == 0u) { sSum[warpIdx] = sum; }
+		__syncthreads();
+
+		if (threadIdx.x == 0u)
+		{
+			double out = 0.0;
+			for (uint32_t w = 0; w < blockDim.x / 32u; w++) { out += sSum[w]; }
+			partialErrorSums[blockIdx.x] = out;
+		}
+	}
+
+	__global__
+	void K_FinalizeRigidContactDensityError(
+		const double* __restrict__ partialErrorSums,
+		const uint32_t N_partials,
+		double* __restrict__ errorSum)
+	{
+		const uint32_t tid = threadIdx.x;
+
+		// each thread sums a fixed strided subset of the block partials
+		double sum = 0.0;
+		for (uint32_t partialIdx = tid; partialIdx < N_partials; partialIdx += blockDim.x)
+		{
+			sum += partialErrorSums[partialIdx];
+		}
+
+		// reduce within each warp, then over the warps of the block in a fixed order
+		for (uint32_t offset = 16u; offset > 0u; offset >>= 1u)
+		{
+			sum += __shfl_down_sync(0xffffffffu, sum, offset);
+		}
+
+		__shared__ double sSum[N_DEFAULT_BLOCK_SIZE / 32u];
+		const uint32_t warpIdx = tid / 32u;
+		if (tid % 32u == 0u) { sSum[warpIdx] = sum; }
+		__syncthreads();
+
+		if (tid == 0u)
+		{
+			double out = 0.0;
+			for (uint32_t w = 0; w < blockDim.x / 32u; w++) { out += sSum[w]; }
+			*errorSum = out;
+		}
+	}
+
+	__global__
+	void K_RigidContactPressureRelaxedJacobi(
+		const float* __restrict__ densityErrorContact,
+		const float* __restrict__ diagElemContact,
+		const float* __restrict__ jacobiOmegaContact,
+		const uint32_t N,
+		// destinations
+		float* __restrict__ pressureContact,
+		uint32_t* __restrict__ errorFlags)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N || !(diagElemContact[i] > 0.0f)) { return; }
+
+		const float pressure = pressureContact[i] + jacobiOmegaContact[i] * densityErrorContact[i] / diagElemContact[i];
+		if (!isfinite(pressure)) { atomicOr(errorFlags, RigidContactError_NonFinitePressure); }
+		pressureContact[i] = fmaxf(0.0f, pressure);
+	}
+
+	__global__
+	void K_AddRigidContactLoads(
+		const float* __restrict__ xForceContactRB, const float* __restrict__ yForceContactRB, const float* __restrict__ zForceContactRB,
+		const float* __restrict__ xTorqueContactRB, const float* __restrict__ yTorqueContactRB, const float* __restrict__ zTorqueContactRB,
+		const uint32_t N_RB,
+		// destinations
+		float* __restrict__ xForceRB, float* __restrict__ yForceRB, float* __restrict__ zForceRB,
+		float* __restrict__ xTorqueRB, float* __restrict__ yTorqueRB, float* __restrict__ zTorqueRB)
+	{
+		const uint32_t bodyIdx = blockIdx.x * blockDim.x + threadIdx.x;
+		if (bodyIdx >= N_RB) { return; }
+
+		xForceRB[bodyIdx] += xForceContactRB[bodyIdx];
+		yForceRB[bodyIdx] += yForceContactRB[bodyIdx];
+		zForceRB[bodyIdx] += zForceContactRB[bodyIdx];
+		xTorqueRB[bodyIdx] += xTorqueContactRB[bodyIdx];
+		yTorqueRB[bodyIdx] += yTorqueContactRB[bodyIdx];
+		zTorqueRB[bodyIdx] += zTorqueContactRB[bodyIdx];
+	}
+
 } // namespace GPU
 
 // -------------------------------------------------------------------------------------------------
@@ -589,6 +1230,7 @@ namespace GPU
 		const float* a00RB, const float* a01RB, const float* a02RB,
 		const float* a10RB, const float* a11RB, const float* a12RB,
 		const float* a20RB, const float* a21RB, const float* a22RB,
+		const bool predicted,
 		const uint32_t N_R, const uint32_t N_RB, cudaStream_t stream,
 		// destinations
 		float* xPosR, float* yPosR, float* zPosR,
@@ -602,7 +1244,7 @@ namespace GPU
 			bodyIdR, xPosRelR, yPosRelR, zPosRelR,
 			xCMRB, yCMRB, zCMRB, xVelRB, yVelRB, zVelRB, xOmegaRB, yOmegaRB, zOmegaRB,
 			a00RB, a01RB, a02RB, a10RB, a11RB, a12RB, a20RB, a21RB, a22RB,
-			N_R, N_RB,
+			predicted, N_R, N_RB,
 			xPosR, yPosR, zPosR, xVelR, yVelR, zVelR);
 
 		GPU::CheckLastKernel("K_UpdateRigidParticles()");
@@ -746,34 +1388,33 @@ namespace GPU
 		GPU::CheckLastKernel("K_ReduceRigidParticleForces()");
 	}
 
-	void Launch_IntegrateRigidBodies(
+	void Launch_PredictRigidBodies(
+		const float* xVelRB, const float* yVelRB, const float* zVelRB,
+		const float* xOmegaRB, const float* yOmegaRB, const float* zOmegaRB,
+		const float* xAngMomRB, const float* yAngMomRB, const float* zAngMomRB,
+		const float* xForceRB, const float* yForceRB, const float* zForceRB,
+		const float* xTorqueRB, const float* yTorqueRB, const float* zTorqueRB,
+		const float* a00RB, const float* a01RB, const float* a02RB,
+		const float* a10RB, const float* a11RB, const float* a12RB,
+		const float* a20RB, const float* a21RB, const float* a22RB,
+		const float* massInvRB, const float* stopTimeLeftRB,
+		const float* iBodyInv00RB, const float* iBodyInv01RB, const float* iBodyInv02RB,
+		const float* iBodyInv10RB, const float* iBodyInv11RB, const float* iBodyInv12RB,
+		const float* iBodyInv20RB, const float* iBodyInv21RB, const float* iBodyInv22RB,
 		const float timeStep,
 		const uint32_t N_RB,
 		cudaStream_t stream,
 		// destinations
-		float* xCMRB, float* yCMRB, float* zCMRB,
-		float* xVelRB, float* yVelRB, float* zVelRB,
-		float* xOmegaRB, float* yOmegaRB, float* zOmegaRB,
-		float* xAngMomRB, float* yAngMomRB, float* zAngMomRB,
-		const float* xForceRB, const float* yForceRB, const float* zForceRB,
-		const float* xTorqueRB, const float* yTorqueRB, const float* zTorqueRB,
-		float* a00RB, float* a01RB, float* a02RB,
-		float* a10RB, float* a11RB, float* a12RB,
-		float* a20RB, float* a21RB, float* a22RB,
-		const float* massInvRB, float* stopTimeLeftRB,
-		const float* iBodyInv00RB, const float* iBodyInv01RB, const float* iBodyInv02RB,
-		const float* iBodyInv10RB, const float* iBodyInv11RB, const float* iBodyInv12RB,
-		const float* iBodyInv20RB, const float* iBodyInv21RB, const float* iBodyInv22RB)
+		float* xVelPredRB, float* yVelPredRB, float* zVelPredRB,
+		float* xOmegaPredRB, float* yOmegaPredRB, float* zOmegaPredRB,
+		float* xAngMomPredRB, float* yAngMomPredRB, float* zAngMomPredRB)
 	{
 		if (N_RB == 0) { return; }
 
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_RB + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
-		K_IntegrateRigidBodies<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			timeStep,
-			N_RB,
-			xCMRB, yCMRB, zCMRB,
+		K_PredictRigidBodies<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xVelRB, yVelRB, zVelRB,
 			xOmegaRB, yOmegaRB, zOmegaRB,
 			xAngMomRB, yAngMomRB, zAngMomRB,
@@ -785,9 +1426,441 @@ namespace GPU
 			massInvRB, stopTimeLeftRB,
 			iBodyInv00RB, iBodyInv01RB, iBodyInv02RB,
 			iBodyInv10RB, iBodyInv11RB, iBodyInv12RB,
-			iBodyInv20RB, iBodyInv21RB, iBodyInv22RB);
+			iBodyInv20RB, iBodyInv21RB, iBodyInv22RB,
+			timeStep,
+			N_RB,
+			xVelPredRB, yVelPredRB, zVelPredRB,
+			xOmegaPredRB, yOmegaPredRB, zOmegaPredRB,
+			xAngMomPredRB, yAngMomPredRB, zAngMomPredRB);
+
+		GPU::CheckLastKernel("K_PredictRigidBodies()");
+	}
+
+	void Launch_IntegrateRigidBodies(
+		const float* xVelPredRB, const float* yVelPredRB, const float* zVelPredRB,
+		const float* xOmegaPredRB, const float* yOmegaPredRB, const float* zOmegaPredRB,
+		const float* xAngMomPredRB, const float* yAngMomPredRB, const float* zAngMomPredRB,
+		const float timeStep,
+		const uint32_t N_RB,
+		cudaStream_t stream,
+		// destinations
+		float* xCMRB, float* yCMRB, float* zCMRB,
+		float* xVelRB, float* yVelRB, float* zVelRB,
+		float* xOmegaRB, float* yOmegaRB, float* zOmegaRB,
+		float* xAngMomRB, float* yAngMomRB, float* zAngMomRB,
+		float* a00RB, float* a01RB, float* a02RB,
+		float* a10RB, float* a11RB, float* a12RB,
+		float* a20RB, float* a21RB, float* a22RB,
+		float* stopTimeLeftRB)
+	{
+		if (N_RB == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_RB + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+
+		K_IntegrateRigidBodies<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			xVelPredRB, yVelPredRB, zVelPredRB,
+			xOmegaPredRB, yOmegaPredRB, zOmegaPredRB,
+			xAngMomPredRB, yAngMomPredRB, zAngMomPredRB,
+			timeStep,
+			N_RB,
+			xCMRB, yCMRB, zCMRB,
+			xVelRB, yVelRB, zVelRB,
+			xOmegaRB, yOmegaRB, zOmegaRB,
+			xAngMomRB, yAngMomRB, zAngMomRB,
+			a00RB, a01RB, a02RB,
+			a10RB, a11RB, a12RB,
+			a20RB, a21RB, a22RB,
+			stopTimeLeftRB);
 
 		GPU::CheckLastKernel("K_IntegrateRigidBodies()");
+	}
+
+	struct IsReferencedBoundaryParticle
+	{
+		__host__ __device__ uint32_t operator()(const uint32_t count) const { return count > 0u ? 1u : 0u; }
+	};
+
+	uint32_t Launch_CountRigidBoundaryNeighbors(
+		const uint16_t* nbrCountRB, const uint64_t* nbrOffsetsRB, const uint32_t* nbrListRB,
+		const uint32_t N_R, const uint32_t N_B,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* countsB, uint32_t* contactIdxsB)
+	{
+		if (N_R == 0 || N_B == 0) { return 0u; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		GPU::MemsetZero(countsB, N_B, stream);
+		K_CountRigidBoundaryNeighbors<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			nbrCountRB, nbrOffsetsRB, nbrListRB, N_R, countsB);
+		GPU::CheckLastKernel("K_CountRigidBoundaryNeighbors()");
+
+		// RB assign contact indices to boundary particles referenced by rigid neighbors
+		const thrust::device_ptr<const uint32_t> beginCountsB = thrust::device_pointer_cast(countsB);
+		thrust::transform_exclusive_scan(
+			thrust::cuda::par.on(stream),
+			beginCountsB, beginCountsB + N_B,
+			thrust::device_pointer_cast(contactIdxsB),
+			IsReferencedBoundaryParticle{}, 0u, thrust::plus<uint32_t>());
+
+		uint32_t lastContactIdxB = 0;
+		uint32_t lastCountB = 0;
+		GPU::Copy_DeviceToHost(&lastContactIdxB, contactIdxsB + (N_B - 1), 1, stream);
+		GPU::Copy_DeviceToHost(&lastCountB, countsB + (N_B - 1), 1, stream);
+		GPU::StreamSync(stream);
+		return lastContactIdxB + (lastCountB > 0u ? 1u : 0u);
+	}
+
+	void Launch_BuildRigidBoundaryNeighbors(
+		const uint16_t* nbrCountRB, const uint64_t* nbrOffsetsRB, const uint32_t* nbrListRB,
+		const uint32_t* countsB, const uint32_t* contactIdxsB,
+		const uint32_t N_R, const uint32_t N_B, const uint32_t N_contactB, const uint64_t N_totalRB,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* localIdxsB, uint32_t* indicesRB, uint64_t* offsetsBR, uint32_t* indicesBR,
+		uint32_t* sortKeysBR)
+	{
+		if (N_contactB == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		GPU::MemsetZero(offsetsBR + N_contactB, 1, stream);
+		K_CompactRigidBoundaryNeighbors<<<(N_B + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			countsB, contactIdxsB, N_B, localIdxsB, offsetsBR);
+		GPU::CheckLastKernel("K_CompactRigidBoundaryNeighbors()");
+		const thrust::device_ptr<uint64_t> beginOffsetsBR = thrust::device_pointer_cast(offsetsBR);
+		thrust::exclusive_scan(
+			thrust::cuda::par.on(stream),
+			beginOffsetsBR, beginOffsetsBR + (static_cast<uint64_t>(N_contactB) + 1),
+			beginOffsetsBR);
+
+		// BR build the reverse rigid-to-boundary neighbor list
+		K_FillRigidBoundaryNeighbors<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			nbrCountRB, nbrOffsetsRB, nbrListRB, contactIdxsB, N_R, indicesRB, indicesBR, sortKeysBR);
+		GPU::CheckLastKernel("K_FillRigidBoundaryNeighbors()");
+		const thrust::device_ptr<uint32_t> beginSortKeysBR = thrust::device_pointer_cast(sortKeysBR);
+		thrust::stable_sort_by_key(
+			thrust::cuda::par.on(stream),
+			beginSortKeysBR, beginSortKeysBR + N_totalRB,
+			thrust::device_pointer_cast(indicesBR));
+	}
+
+	void Launch_RigidContactGeometry(
+		const float* xPosRelR, const float* yPosRelR, const float* zPosRelR,
+		const uint32_t* bodyIdR,
+		const float* massInvRB,
+		const float* a00RB, const float* a01RB, const float* a02RB,
+		const float* a10RB, const float* a11RB, const float* a12RB,
+		const float* a20RB, const float* a21RB, const float* a22RB,
+		const float* iBodyInv00RB, const float* iBodyInv01RB, const float* iBodyInv02RB,
+		const float* iBodyInv10RB, const float* iBodyInv11RB, const float* iBodyInv12RB,
+		const float* iBodyInv20RB, const float* iBodyInv21RB, const float* iBodyInv22RB,
+		const uint32_t N_R,
+		const uint32_t N_RB,
+		cudaStream_t stream,
+		// destinations
+		float* xPosRelWorldR, float* yPosRelWorldR, float* zPosRelWorldR,
+		float* iWorldInv00RB, float* iWorldInv01RB, float* iWorldInv02RB,
+		float* iWorldInv10RB, float* iWorldInv11RB, float* iWorldInv12RB,
+		float* iWorldInv20RB, float* iWorldInv21RB, float* iWorldInv22RB)
+	{
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		if (N_RB > 0)
+		{
+			K_RigidContactGeometryBodies<<<(N_RB + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+				massInvRB,
+				a00RB, a01RB, a02RB, a10RB, a11RB, a12RB, a20RB, a21RB, a22RB,
+				iBodyInv00RB, iBodyInv01RB, iBodyInv02RB,
+				iBodyInv10RB, iBodyInv11RB, iBodyInv12RB,
+				iBodyInv20RB, iBodyInv21RB, iBodyInv22RB,
+				N_RB,
+				iWorldInv00RB, iWorldInv01RB, iWorldInv02RB,
+				iWorldInv10RB, iWorldInv11RB, iWorldInv12RB,
+				iWorldInv20RB, iWorldInv21RB, iWorldInv22RB);
+			GPU::CheckLastKernel("K_RigidContactGeometryBodies()");
+		}
+		if (N_R > 0)
+		{
+			K_RigidContactGeometryParticles<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+				xPosRelR, yPosRelR, zPosRelR, bodyIdR,
+				a00RB, a01RB, a02RB, a10RB, a11RB, a12RB, a20RB, a21RB, a22RB,
+				N_R,
+				xPosRelWorldR, yPosRelWorldR, zPosRelWorldR);
+			GPU::CheckLastKernel("K_RigidContactGeometryParticles()");
+		}
+	}
+
+	void Launch_RigidContactDensityAndDiagonal(
+		const float* xPosR, const float* yPosR, const float* zPosR,
+		const float* xPosB, const float* yPosB, const float* zPosB,
+		const float* volR,
+		const float* volB,
+		const float* xPosRelWorldR, const float* yPosRelWorldR, const float* zPosRelWorldR,
+		const uint32_t* bodyIdR,
+		const float* massInvRB,
+		const float* iWorldInv00RB, const float* iWorldInv01RB, const float* iWorldInv02RB,
+		const float* iWorldInv10RB, const float* iWorldInv11RB, const float* iWorldInv12RB,
+		const float* iWorldInv20RB, const float* iWorldInv21RB, const float* iWorldInv22RB,
+		const RigidBoundaryContactNeighbors& contactNeighbors,
+		const float particleSizeInvF,
+		const float kernelRadiusSqu,
+		const float cubicSplineAlpha,
+		const float timeStep,
+		const uint32_t N_R,
+		const uint32_t N_B,
+		cudaStream_t stream,
+		// destinations
+		float* densityContactR,
+		float* densityContactB,
+		float* diagElemContactR,
+		float* diagElemContactB,
+		float* pressureContactR,
+		float* pressureContactB,
+		float* sourceTermContactR,
+		float* sourceTermContactB,
+		float* jacobiOmegaContactR,
+		float* jacobiOmegaContactB,
+		uint32_t* errorFlags)
+	{
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		if (N_R > 0)
+		{
+			K_RigidContactDensityAndDiagonal<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+				false,
+				xPosR, yPosR, zPosR, xPosB, yPosB, zPosB, volR, volB,
+				xPosRelWorldR, yPosRelWorldR, zPosRelWorldR,
+				bodyIdR, massInvRB,
+				iWorldInv00RB, iWorldInv01RB, iWorldInv02RB,
+				iWorldInv10RB, iWorldInv11RB, iWorldInv12RB,
+				iWorldInv20RB, iWorldInv21RB, iWorldInv22RB,
+				contactNeighbors,
+				particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, timeStep, N_R,
+				densityContactR, diagElemContactR, pressureContactR, sourceTermContactR, jacobiOmegaContactR,
+				errorFlags);
+			GPU::CheckLastKernel("K_RigidContactDensityAndDiagonal()");
+		}
+		if (N_B > 0)
+		{
+			K_RigidContactDensityAndDiagonal<<<(N_B + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+				true,
+				xPosR, yPosR, zPosR, xPosB, yPosB, zPosB, volR, volB,
+				xPosRelWorldR, yPosRelWorldR, zPosRelWorldR,
+				bodyIdR, massInvRB,
+				iWorldInv00RB, iWorldInv01RB, iWorldInv02RB,
+				iWorldInv10RB, iWorldInv11RB, iWorldInv12RB,
+				iWorldInv20RB, iWorldInv21RB, iWorldInv22RB,
+				contactNeighbors,
+				particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, timeStep, N_B,
+				densityContactB, diagElemContactB, pressureContactB, sourceTermContactB, jacobiOmegaContactB,
+				errorFlags);
+			GPU::CheckLastKernel("K_RigidContactDensityAndDiagonal()");
+		}
+	}
+
+	void Launch_RigidContactRelaxation(
+		const uint32_t* particleOffsetsR_ByBody,
+		const uint32_t* particleLocalIdxsR_ByBody,
+		const uint32_t* bodyIdR,
+		const float* massInvRB,
+		const uint64_t* offsetsBR,
+		const uint32_t* indicesBR,
+		const float* diagElemContactB,
+		const uint32_t N_RB,
+		const uint32_t N_B,
+		cudaStream_t stream,
+		// destinations
+		float* jacobiOmegaContactR,
+		float* jacobiOmegaContactB,
+		uint32_t* N_contactsB_ByBody,
+		unsigned long long* N_contacts)
+	{
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		GPU::MemsetZero(N_contacts, 1, stream);
+		if (N_RB > 0)
+		{
+			K_RigidContactRelaxationR<<<N_RB, N_BLOCK_SIZE, 0, stream>>>(
+				particleOffsetsR_ByBody, particleLocalIdxsR_ByBody, N_RB,
+				jacobiOmegaContactR, N_contacts);
+			GPU::CheckLastKernel("K_RigidContactRelaxationR()");
+		}
+		if (N_B == 0) { return; }
+
+		GPU::MemsetZero(N_contactsB_ByBody, N_RB, stream);
+		const uint32_t N_GRID_SIZE = (N_B + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_CountRigidContactsB<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			bodyIdR, massInvRB, offsetsBR, indicesBR, diagElemContactB, jacobiOmegaContactB, N_B,
+			N_contactsB_ByBody, N_contacts);
+		GPU::CheckLastKernel("K_CountRigidContactsB()");
+
+		// use the largest contact count for boundary particles shared by multiple bodies
+		K_RigidContactRelaxationB<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			bodyIdR, offsetsBR, indicesBR, diagElemContactB, N_contactsB_ByBody, N_B,
+			jacobiOmegaContactB);
+		GPU::CheckLastKernel("K_RigidContactRelaxationB()");
+	}
+
+	void Launch_RigidContactPressureForces(
+		const float* xPosR, const float* yPosR, const float* zPosR,
+		const float* xPosB, const float* yPosB, const float* zPosB,
+		const float* volR,
+		const float* volB,
+		const float* densityContactR,
+		const float* densityContactB,
+		const float* pressureContactR,
+		const float* pressureContactB,
+		const RigidBoundaryContactNeighbors& contactNeighbors,
+		const float particleSizeInvF,
+		const float kernelRadiusSqu,
+		const float cubicSplineAlpha,
+		const uint32_t N_R,
+		cudaStream_t stream,
+		// destinations
+		float* xForceContactR, float* yForceContactR, float* zForceContactR)
+	{
+		if (N_R == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		K_RigidContactPressureForces<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			xPosR, yPosR, zPosR, xPosB, yPosB, zPosB, volR, volB,
+			densityContactR, densityContactB, pressureContactR, pressureContactB,
+			contactNeighbors,
+			particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, N_R,
+			xForceContactR, yForceContactR, zForceContactR);
+		GPU::CheckLastKernel("K_RigidContactPressureForces()");
+	}
+
+	void Launch_RigidContactParticleVelocities(
+		const float* xPosRelWorldR, const float* yPosRelWorldR, const float* zPosRelWorldR,
+		const uint32_t* bodyIdR,
+		const float* massInvRB,
+		const float* iWorldInv00RB, const float* iWorldInv01RB, const float* iWorldInv02RB,
+		const float* iWorldInv10RB, const float* iWorldInv11RB, const float* iWorldInv12RB,
+		const float* iWorldInv20RB, const float* iWorldInv21RB, const float* iWorldInv22RB,
+		const float* xForceContactRB, const float* yForceContactRB, const float* zForceContactRB,
+		const float* xTorqueContactRB, const float* yTorqueContactRB, const float* zTorqueContactRB,
+		const float timeStep,
+		const uint32_t N_R,
+		cudaStream_t stream,
+		// destinations
+		float* xVelContactR, float* yVelContactR, float* zVelContactR)
+	{
+		if (N_R == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		K_RigidContactParticleVelocities<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			xPosRelWorldR, yPosRelWorldR, zPosRelWorldR, bodyIdR, massInvRB,
+			iWorldInv00RB, iWorldInv01RB, iWorldInv02RB,
+			iWorldInv10RB, iWorldInv11RB, iWorldInv12RB,
+			iWorldInv20RB, iWorldInv21RB, iWorldInv22RB,
+			xForceContactRB, yForceContactRB, zForceContactRB,
+			xTorqueContactRB, yTorqueContactRB, zTorqueContactRB,
+			timeStep, N_R,
+			xVelContactR, yVelContactR, zVelContactR);
+		GPU::CheckLastKernel("K_RigidContactParticleVelocities()");
+	}
+
+	uint32_t RigidContactDensityErrorPartialCount(const uint32_t N_R, const uint32_t N_B)
+	{
+		return (N_R + N_DEFAULT_BLOCK_SIZE - 1u) / N_DEFAULT_BLOCK_SIZE
+			+ (N_B + N_DEFAULT_BLOCK_SIZE - 1u) / N_DEFAULT_BLOCK_SIZE;
+	}
+
+	void Launch_RigidContactDensityError(
+		const float* xPosR, const float* yPosR, const float* zPosR,
+		const float* xPosB, const float* yPosB, const float* zPosB,
+		const float* volR,
+		const float* volB,
+		const float* xVelR, const float* yVelR, const float* zVelR,
+		const float* sourceTermContactR,
+		const float* sourceTermContactB,
+		const float* pressureContactR,
+		const float* pressureContactB,
+		const float* diagElemContactR,
+		const float* diagElemContactB,
+		const RigidBoundaryContactNeighbors& contactNeighbors,
+		const float particleSizeInvF,
+		const float kernelRadiusSqu,
+		const float cubicSplineAlpha,
+		const float timeStep,
+		const uint32_t N_R,
+		const uint32_t N_B,
+		cudaStream_t stream,
+		// destinations
+		float* densityErrorContactR,
+		float* densityErrorContactB,
+		double* partialErrorSums,
+		double* errorSum,
+		uint32_t* errorFlags)
+	{
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_partialsR = (N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		const uint32_t N_partialsB = (N_B + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		if (N_partialsR > 0)
+		{
+			K_RigidContactDensityError<<<N_partialsR, N_BLOCK_SIZE, 0, stream>>>(
+				false,
+				xPosR, yPosR, zPosR, xPosB, yPosB, zPosB, volR, volB, xVelR, yVelR, zVelR,
+				sourceTermContactR, pressureContactR, diagElemContactR,
+				contactNeighbors,
+				particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, timeStep, N_R,
+				densityErrorContactR, partialErrorSums, errorFlags);
+			GPU::CheckLastKernel("K_RigidContactDensityError()");
+		}
+		if (N_partialsB > 0)
+		{
+			K_RigidContactDensityError<<<N_partialsB, N_BLOCK_SIZE, 0, stream>>>(
+				true,
+				xPosR, yPosR, zPosR, xPosB, yPosB, zPosB, volR, volB, xVelR, yVelR, zVelR,
+				sourceTermContactB, pressureContactB, diagElemContactB,
+				contactNeighbors,
+				particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, timeStep, N_B,
+				densityErrorContactB, partialErrorSums + N_partialsR, errorFlags);
+			GPU::CheckLastKernel("K_RigidContactDensityError()");
+		}
+
+		// reduce the block partials on device and leave only the final sum for the host
+		K_FinalizeRigidContactDensityError<<<1, N_BLOCK_SIZE, 0, stream>>>(
+			partialErrorSums, N_partialsR + N_partialsB, errorSum);
+		GPU::CheckLastKernel("K_FinalizeRigidContactDensityError()");
+	}
+
+	void Launch_RigidContactPressureRelaxedJacobi(
+		const float* densityErrorContact,
+		const float* diagElemContact,
+		const float* jacobiOmegaContact,
+		const uint32_t N,
+		cudaStream_t stream,
+		// destinations
+		float* pressureContact,
+		uint32_t* errorFlags)
+	{
+		if (N == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		K_RigidContactPressureRelaxedJacobi<<<(N + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			densityErrorContact, diagElemContact, jacobiOmegaContact, N, pressureContact, errorFlags);
+		GPU::CheckLastKernel("K_RigidContactPressureRelaxedJacobi()");
+	}
+
+	void Launch_AddRigidContactLoads(
+		const float* xForceContactRB, const float* yForceContactRB, const float* zForceContactRB,
+		const float* xTorqueContactRB, const float* yTorqueContactRB, const float* zTorqueContactRB,
+		const uint32_t N_RB,
+		cudaStream_t stream,
+		// destinations
+		float* xForceRB, float* yForceRB, float* zForceRB,
+		float* xTorqueRB, float* yTorqueRB, float* zTorqueRB)
+	{
+		if (N_RB == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		K_AddRigidContactLoads<<<(N_RB + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			xForceContactRB, yForceContactRB, zForceContactRB,
+			xTorqueContactRB, yTorqueContactRB, zTorqueContactRB,
+			N_RB,
+			xForceRB, yForceRB, zForceRB,
+			xTorqueRB, yTorqueRB, zTorqueRB);
+		GPU::CheckLastKernel("K_AddRigidContactLoads()");
 	}
 
 } // namespace GPU

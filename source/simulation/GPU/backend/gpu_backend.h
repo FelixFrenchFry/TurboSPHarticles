@@ -19,6 +19,7 @@
 #include "source/eval/bench/benchmarks.h"
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/parameters_sim.h"
+#include "rigid_kernels.cuh"
 #include "statistics_kernels.cuh"
 
 
@@ -139,6 +140,18 @@ namespace Sim
 		uint32_t N_localHalo() const { return h_sendSegmentBegins.back() - LocalHaloBegin(); }
 		const uint64_t* RecvIdsAt(uint32_t particleIdx) const { return recvIds.Data() + particleIdx; }
 		const float* RecvFieldsOf(uint32_t segmentIdx) const { return recvFields.Data() + static_cast<uint64_t>(N_fields) * h_recvSegmentBegins[segmentIdx]; }
+	};
+
+	// device storage of the rigid-boundary contact neighbors, build scratch included
+	struct RigidBoundaryContactNeighborDeviceStorage
+	{
+		DeviceBuffer<uint32_t> countsB; // rigid neighbor count of every boundary particle
+		DeviceBuffer<uint32_t> contactIdxsB; // contact index of every boundary particle with rigid neighbors
+		DeviceBuffer<uint32_t> localIdxsB; // boundary particle local index for each contact index
+		DeviceBuffer<uint32_t> indicesRB; // boundary contact indices
+		DeviceBuffer<uint64_t> offsetsBR;
+		DeviceBuffer<uint32_t> indicesBR; // rigid particle local indices
+		DeviceBuffer<uint32_t> sortKeysBR;
 	};
 
 	// device copy of a domain decomp lookup, all of its arrays packed back to back in one buffer
@@ -304,6 +317,7 @@ namespace Sim
 		uint32_t GetNumFluidParticles() const override { return N_F_; }
 		uint32_t GetNumBoundaryParticles() const override { return N_B_; }
 		uint32_t GetNumRigidParticles() const override { return N_R_; }
+		const GPU::RigidContactReport& GetRigidContactReport() const { return rigidContactReport_; }
 
 	private:
 
@@ -364,9 +378,38 @@ namespace Sim
 		DeviceBuffer<float> d_xPosR_, d_yPosR_, d_zPosR_;
 		DeviceBuffer<float> d_xPosRelR_, d_yPosRelR_, d_zPosRelR_;
 		DeviceBuffer<float> d_xVelR_, d_yVelR_, d_zVelR_;
+		DeviceBuffer<float> d_xVelPredR_, d_yVelPredR_, d_zVelPredR_; // predicted velocities at current geometry
 		DeviceBuffer<float> d_xForceR_, d_yForceR_, d_zForceR_;
 		DeviceBuffer<float> d_volR_;
 		DeviceBuffer<float> d_psiR_;
+		// rigid contact work (not exported)
+		DeviceBuffer<float> d_xPosRelWorldR_, d_yPosRelWorldR_, d_zPosRelWorldR_;
+		DeviceBuffer<float> d_xVelContactR_, d_yVelContactR_, d_zVelContactR_;
+		DeviceBuffer<float> d_xForceContactR_, d_yForceContactR_, d_zForceContactR_;
+		DeviceBuffer<float> d_densityContactR_;
+		DeviceBuffer<float> d_diagElemContactR_;
+		DeviceBuffer<float> d_pressureContactR_;
+		DeviceBuffer<float> d_sourceTermContactR_;
+		DeviceBuffer<float> d_densityErrorContactR_;
+		DeviceBuffer<float> d_jacobiOmegaContactR_;
+		DeviceBuffer<float> d_densityContactB_;
+		DeviceBuffer<float> d_diagElemContactB_;
+		DeviceBuffer<float> d_pressureContactB_;
+		DeviceBuffer<float> d_sourceTermContactB_;
+		DeviceBuffer<float> d_densityErrorContactB_;
+		DeviceBuffer<float> d_jacobiOmegaContactB_;
+		DeviceBuffer<float> d_iWorldInv00RB_, d_iWorldInv01RB_, d_iWorldInv02RB_;
+		DeviceBuffer<float> d_iWorldInv10RB_, d_iWorldInv11RB_, d_iWorldInv12RB_;
+		DeviceBuffer<float> d_iWorldInv20RB_, d_iWorldInv21RB_, d_iWorldInv22RB_;
+		DeviceBuffer<float> d_xForceContactRB_, d_yForceContactRB_, d_zForceContactRB_;
+		DeviceBuffer<float> d_xTorqueContactRB_, d_yTorqueContactRB_, d_zTorqueContactRB_;
+		RigidBoundaryContactNeighborDeviceStorage rigidBoundaryContactNeighbors_;
+		GPU::RigidContactReport rigidContactReport_;
+		DeviceBuffer<uint32_t> d_N_contactsB_ByBody_;
+		DeviceBuffer<unsigned long long> d_N_rigidContacts_;
+		DeviceBuffer<double> d_rigidContactDensityErrorPartials_;
+		DeviceBuffer<double> d_rigidContactDensityErrorSum_;
+		DeviceBuffer<uint32_t> d_rigidContactErrorFlags_;
 
 		// rigid bodies
 		DeviceBuffer<uint32_t> d_idRB_;
@@ -379,6 +422,10 @@ namespace Sim
 		DeviceBuffer<float> d_xVelRB_, d_yVelRB_, d_zVelRB_; // linear velocity
 		DeviceBuffer<float> d_xOmegaRB_, d_yOmegaRB_, d_zOmegaRB_; // angular velocity
 		DeviceBuffer<float> d_xAngMomRB_, d_yAngMomRB_, d_zAngMomRB_; // angular momentum
+		// predicted body motion (not exported)
+		DeviceBuffer<float> d_xVelPredRB_, d_yVelPredRB_, d_zVelPredRB_;
+		DeviceBuffer<float> d_xOmegaPredRB_, d_yOmegaPredRB_, d_zOmegaPredRB_;
+		DeviceBuffer<float> d_xAngMomPredRB_, d_yAngMomPredRB_, d_zAngMomPredRB_;
 		DeviceBuffer<float> d_xForceRB_, d_yForceRB_, d_zForceRB_; // force accumulated from rigid particles
 		DeviceBuffer<float> d_xTorqueRB_, d_yTorqueRB_, d_zTorqueRB_; // torque accumulated from rigid particles
 
@@ -590,8 +637,11 @@ namespace Sim
 		// pack rigid body state metadata into host snapshot (for both CUDA-OpenGL interop path and otherwise)
 		void PackVisualRigidBodyState(Sync::VisualSnapshot& snap) const;
 
-		void UpdateRigidParticles();
+		void UpdateRigidParticles(bool predicted = false);
+		void PredictRigidBodies(float timeStep);
+		void PredictRigidParticleVelocities();
 		void IntegrateRigidBodies(float timeStep);
+		void SolveRigidContacts(const SimParams& params);
 
 		void ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(bool computeFirstHaloLayerPressAcc);
 		void BuildDistributedSolverChunkIdxs(bool computeFirstHaloLayerPressAcc);

@@ -171,6 +171,7 @@ void SimBackend_GPU::PullFromUniversalSimState(
 	N_innerFluidChunks_ = 0;
 	N_pressureAccChunks_ = 0;
 	useDistributedStepWork_ = false;
+	rigidContactReport_ = {};
 
 	auto& F = src.particlesF;
 	auto& B = src.particlesB;
@@ -2015,6 +2016,9 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usageR, MemUsageOf_DeviceBuffer(d_xVelR_));
 		Add(usageR, MemUsageOf_DeviceBuffer(d_yVelR_));
 		Add(usageR, MemUsageOf_DeviceBuffer(d_zVelR_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_xVelPredR_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_yVelPredR_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_zVelPredR_));
 		Add(usageR, MemUsageOf_DeviceBuffer(d_xForceR_));
 		Add(usageR, MemUsageOf_DeviceBuffer(d_yForceR_));
 		Add(usageR, MemUsageOf_DeviceBuffer(d_zForceR_));
@@ -2163,6 +2167,54 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_chunkFlagsScratch_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_pressureAccFluidParticleFlags_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_pressureAccChunkIdxs_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_xPosRelWorldR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_yPosRelWorldR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_zPosRelWorldR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_xVelContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_yVelContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_zVelContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_xForceContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_yForceContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_zForceContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_densityContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_diagElemContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_pressureContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_sourceTermContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_densityErrorContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_jacobiOmegaContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_densityContactB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_diagElemContactB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_pressureContactB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_sourceTermContactB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_densityErrorContactB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_jacobiOmegaContactB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_iWorldInv00RB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_iWorldInv01RB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_iWorldInv02RB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_iWorldInv10RB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_iWorldInv11RB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_iWorldInv12RB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_iWorldInv20RB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_iWorldInv21RB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_iWorldInv22RB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_xForceContactRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_yForceContactRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_zForceContactRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_xTorqueContactRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_yTorqueContactRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_zTorqueContactRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.countsB));
+		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.contactIdxsB));
+		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.localIdxsB));
+		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.indicesRB));
+		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.offsetsBR));
+		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.indicesBR));
+		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.sortKeysBR));
+		Add(usage, MemUsageOf_DeviceBuffer(d_N_contactsB_ByBody_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_N_rigidContacts_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_rigidContactDensityErrorPartials_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_rigidContactDensityErrorSum_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_rigidContactErrorFlags_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_idRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_particleOffsetsR_ByBody_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_particleLocalIdxsR_ByBody_));
@@ -2179,6 +2231,15 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_xAngMomRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_yAngMomRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_zAngMomRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_xVelPredRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_yVelPredRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_zVelPredRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_xOmegaPredRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_yOmegaPredRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_zOmegaPredRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_xAngMomPredRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_yAngMomPredRB_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_zAngMomPredRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_xForceRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_yForceRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_zForceRB_));
@@ -2368,26 +2429,49 @@ void SimBackend_GPU::ComputeStatisticsPartial(
 	benchmarksTracker_.StopBench(Bench::BenchOp::Statistics_Computation);
 }
 
-void SimBackend_GPU::UpdateRigidParticles()
+void SimBackend_GPU::PredictRigidParticleVelocities()
+{
+	d_xVelPredR_.Resize(N_R_);
+	d_yVelPredR_.Resize(N_R_);
+	d_zVelPredR_.Resize(N_R_);
+	UpdateRigidParticles(true);
+}
+
+void SimBackend_GPU::UpdateRigidParticles(const bool predicted)
 {
 	GPU::Launch_UpdateRigidParticles(
 		d_bodyIdR_.Data(), d_xPosRelR_.Data(), d_yPosRelR_.Data(), d_zPosRelR_.Data(),
 		d_xCMRB_.Data(), d_yCMRB_.Data(), d_zCMRB_.Data(),
-		d_xVelRB_.Data(), d_yVelRB_.Data(), d_zVelRB_.Data(),
-		d_xOmegaRB_.Data(), d_yOmegaRB_.Data(), d_zOmegaRB_.Data(),
+		predicted ? d_xVelPredRB_.Data() : d_xVelRB_.Data(),
+		predicted ? d_yVelPredRB_.Data() : d_yVelRB_.Data(),
+		predicted ? d_zVelPredRB_.Data() : d_zVelRB_.Data(),
+		predicted ? d_xOmegaPredRB_.Data() : d_xOmegaRB_.Data(),
+		predicted ? d_yOmegaPredRB_.Data() : d_yOmegaRB_.Data(),
+		predicted ? d_zOmegaPredRB_.Data() : d_zOmegaRB_.Data(),
 		d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
 		d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
 		d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
+		predicted,
 		N_R_, N_RB_, stream_,
 		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
-		d_xVelR_.Data(), d_yVelR_.Data(), d_zVelR_.Data());
+		predicted ? d_xVelPredR_.Data() : d_xVelR_.Data(),
+		predicted ? d_yVelPredR_.Data() : d_yVelR_.Data(),
+		predicted ? d_zVelPredR_.Data() : d_zVelR_.Data());
 }
 
-void SimBackend_GPU::IntegrateRigidBodies(const float timeStep)
+void SimBackend_GPU::PredictRigidBodies(const float timeStep)
 {
-	GPU::Launch_IntegrateRigidBodies(
-		timeStep, N_RB_, stream_,
-		d_xCMRB_.Data(), d_yCMRB_.Data(), d_zCMRB_.Data(),
+	d_xVelPredRB_.Resize(N_RB_);
+	d_yVelPredRB_.Resize(N_RB_);
+	d_zVelPredRB_.Resize(N_RB_);
+	d_xOmegaPredRB_.Resize(N_RB_);
+	d_yOmegaPredRB_.Resize(N_RB_);
+	d_zOmegaPredRB_.Resize(N_RB_);
+	d_xAngMomPredRB_.Resize(N_RB_);
+	d_yAngMomPredRB_.Resize(N_RB_);
+	d_zAngMomPredRB_.Resize(N_RB_);
+
+	GPU::Launch_PredictRigidBodies(
 		d_xVelRB_.Data(), d_yVelRB_.Data(), d_zVelRB_.Data(),
 		d_xOmegaRB_.Data(), d_yOmegaRB_.Data(), d_zOmegaRB_.Data(),
 		d_xAngMomRB_.Data(), d_yAngMomRB_.Data(), d_zAngMomRB_.Data(),
@@ -2399,7 +2483,322 @@ void SimBackend_GPU::IntegrateRigidBodies(const float timeStep)
 		d_massInvRB_.Data(), d_stopTimeLeftRB_.Data(),
 		d_iBodyInv00RB_.Data(), d_iBodyInv01RB_.Data(), d_iBodyInv02RB_.Data(),
 		d_iBodyInv10RB_.Data(), d_iBodyInv11RB_.Data(), d_iBodyInv12RB_.Data(),
-		d_iBodyInv20RB_.Data(), d_iBodyInv21RB_.Data(), d_iBodyInv22RB_.Data());
+		d_iBodyInv20RB_.Data(), d_iBodyInv21RB_.Data(), d_iBodyInv22RB_.Data(),
+		timeStep, N_RB_, stream_,
+		d_xVelPredRB_.Data(), d_yVelPredRB_.Data(), d_zVelPredRB_.Data(),
+		d_xOmegaPredRB_.Data(), d_yOmegaPredRB_.Data(), d_zOmegaPredRB_.Data(),
+		d_xAngMomPredRB_.Data(), d_yAngMomPredRB_.Data(), d_zAngMomPredRB_.Data());
+}
+
+void SimBackend_GPU::IntegrateRigidBodies(const float timeStep)
+{
+	GPU::Launch_IntegrateRigidBodies(
+		d_xVelPredRB_.Data(), d_yVelPredRB_.Data(), d_zVelPredRB_.Data(),
+		d_xOmegaPredRB_.Data(), d_yOmegaPredRB_.Data(), d_zOmegaPredRB_.Data(),
+		d_xAngMomPredRB_.Data(), d_yAngMomPredRB_.Data(), d_zAngMomPredRB_.Data(),
+		timeStep, N_RB_, stream_,
+		d_xCMRB_.Data(), d_yCMRB_.Data(), d_zCMRB_.Data(),
+		d_xVelRB_.Data(), d_yVelRB_.Data(), d_zVelRB_.Data(),
+		d_xOmegaRB_.Data(), d_yOmegaRB_.Data(), d_zOmegaRB_.Data(),
+		d_xAngMomRB_.Data(), d_yAngMomRB_.Data(), d_zAngMomRB_.Data(),
+		d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
+		d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
+		d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
+		d_stopTimeLeftRB_.Data());
+}
+
+void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
+{
+	if (!std::isfinite(params.rigidContactDensityDevTarget) ||
+		params.rigidContactDensityDevTarget <= 0.0f ||
+		params.rigidContactMaxSolverIters == 0)
+	{
+		throw std::runtime_error("Invalid GPU rigid contact solver tolerance or iteration limit.");
+	}
+	const bool previouslyConverged = rigidContactReport_.converged;
+	rigidContactReport_ = {};
+	const bool hasContact = N_totalRB_ > 0 || N_totalRR_ > 0;
+	if (!hasContact) { return; }
+
+	const auto reserve = [](auto& buffer, const uint64_t N) { if (buffer.Size() < N) { buffer.Resize(N); } };
+	auto& contactStorage = rigidBoundaryContactNeighbors_;
+	uint32_t N_contactB = 0;
+	if (N_totalRB_ > 0)
+	{
+		reserve(contactStorage.countsB, N_B_);
+		reserve(contactStorage.contactIdxsB, N_B_);
+		N_contactB = GPU::Launch_CountRigidBoundaryNeighbors(
+			d_nbrCountRB_.Data(), d_nbrOffsetsRB_.Data(), d_nbrListRB_.Data(),
+			N_R_, N_B_, stream_,
+			contactStorage.countsB.Data(), contactStorage.contactIdxsB.Data());
+	}
+	reserve(contactStorage.localIdxsB, N_contactB);
+	reserve(contactStorage.indicesRB, N_totalRB_);
+	reserve(contactStorage.offsetsBR, static_cast<uint64_t>(N_contactB) + 1);
+	reserve(contactStorage.indicesBR, N_totalRB_);
+	reserve(contactStorage.sortKeysBR, N_totalRB_);
+	GPU::Launch_BuildRigidBoundaryNeighbors(
+		d_nbrCountRB_.Data(), d_nbrOffsetsRB_.Data(), d_nbrListRB_.Data(),
+		contactStorage.countsB.Data(), contactStorage.contactIdxsB.Data(),
+		N_R_, N_B_, N_contactB, N_totalRB_, stream_,
+		contactStorage.localIdxsB.Data(), contactStorage.indicesRB.Data(),
+		contactStorage.offsetsBR.Data(), contactStorage.indicesBR.Data(),
+		contactStorage.sortKeysBR.Data());
+	reserve(d_densityContactB_, N_contactB);
+	reserve(d_diagElemContactB_, N_contactB);
+	reserve(d_pressureContactB_, N_contactB);
+	reserve(d_sourceTermContactB_, N_contactB);
+	reserve(d_densityErrorContactB_, N_contactB);
+	reserve(d_jacobiOmegaContactB_, N_contactB);
+
+	GPU::RigidBoundaryContactNeighbors contactNeighbors;
+	contactNeighbors.nbrCountRR = d_nbrCountRR_.Data();
+	contactNeighbors.nbrOffsetsRR = d_nbrOffsetsRR_.Data();
+	contactNeighbors.nbrListRR = d_nbrListRR_.Data();
+	contactNeighbors.nbrCountRB = d_nbrCountRB_.Data();
+	contactNeighbors.nbrOffsetsRB = d_nbrOffsetsRB_.Data();
+	contactNeighbors.localIdxsB = contactStorage.localIdxsB.Data();
+	contactNeighbors.indicesRB = contactStorage.indicesRB.Data();
+	contactNeighbors.offsetsBR = contactStorage.offsetsBR.Data();
+	contactNeighbors.indicesBR = contactStorage.indicesBR.Data();
+
+	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
+
+	// resize contact work and prepare fixed geometry
+	reserve(d_xPosRelWorldR_, N_R_);
+	reserve(d_yPosRelWorldR_, N_R_);
+	reserve(d_zPosRelWorldR_, N_R_);
+	reserve(d_xVelContactR_, N_R_);
+	reserve(d_yVelContactR_, N_R_);
+	reserve(d_zVelContactR_, N_R_);
+	reserve(d_xForceContactR_, N_R_);
+	reserve(d_yForceContactR_, N_R_);
+	reserve(d_zForceContactR_, N_R_);
+	reserve(d_densityContactR_, N_R_);
+	reserve(d_diagElemContactR_, N_R_);
+	reserve(d_pressureContactR_, N_R_);
+	reserve(d_sourceTermContactR_, N_R_);
+	reserve(d_densityErrorContactR_, N_R_);
+	reserve(d_jacobiOmegaContactR_, N_R_);
+	reserve(d_iWorldInv00RB_, N_RB_);
+	reserve(d_iWorldInv01RB_, N_RB_);
+	reserve(d_iWorldInv02RB_, N_RB_);
+	reserve(d_iWorldInv10RB_, N_RB_);
+	reserve(d_iWorldInv11RB_, N_RB_);
+	reserve(d_iWorldInv12RB_, N_RB_);
+	reserve(d_iWorldInv20RB_, N_RB_);
+	reserve(d_iWorldInv21RB_, N_RB_);
+	reserve(d_iWorldInv22RB_, N_RB_);
+	reserve(d_xForceContactRB_, N_RB_);
+	reserve(d_yForceContactRB_, N_RB_);
+	reserve(d_zForceContactRB_, N_RB_);
+	reserve(d_xTorqueContactRB_, N_RB_);
+	reserve(d_yTorqueContactRB_, N_RB_);
+	reserve(d_zTorqueContactRB_, N_RB_);
+	reserve(d_N_contactsB_ByBody_, N_RB_);
+	reserve(d_N_rigidContacts_, 1);
+	reserve(d_rigidContactDensityErrorPartials_, GPU::RigidContactDensityErrorPartialCount(N_R_, N_contactB));
+	reserve(d_rigidContactDensityErrorSum_, 1);
+	reserve(d_rigidContactErrorFlags_, 1);
+	GPU::MemsetZero(d_rigidContactErrorFlags_.Data(), 1, stream_);
+
+	GPU::Launch_RigidContactGeometry(
+		d_xPosRelR_.Data(), d_yPosRelR_.Data(), d_zPosRelR_.Data(),
+		d_bodyIdR_.Data(),
+		d_massInvRB_.Data(),
+		d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
+		d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
+		d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
+		d_iBodyInv00RB_.Data(), d_iBodyInv01RB_.Data(), d_iBodyInv02RB_.Data(),
+		d_iBodyInv10RB_.Data(), d_iBodyInv11RB_.Data(), d_iBodyInv12RB_.Data(),
+		d_iBodyInv20RB_.Data(), d_iBodyInv21RB_.Data(), d_iBodyInv22RB_.Data(),
+		N_R_,
+		N_RB_,
+		stream_,
+		d_xPosRelWorldR_.Data(), d_yPosRelWorldR_.Data(), d_zPosRelWorldR_.Data(),
+		d_iWorldInv00RB_.Data(), d_iWorldInv01RB_.Data(), d_iWorldInv02RB_.Data(),
+		d_iWorldInv10RB_.Data(), d_iWorldInv11RB_.Data(), d_iWorldInv12RB_.Data(),
+		d_iWorldInv20RB_.Data(), d_iWorldInv21RB_.Data(), d_iWorldInv22RB_.Data());
+	GPU::Launch_RigidContactDensityAndDiagonal(
+		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+		d_volR_.Data(), d_volB_.Data(),
+		d_xPosRelWorldR_.Data(), d_yPosRelWorldR_.Data(), d_zPosRelWorldR_.Data(),
+		d_bodyIdR_.Data(),
+		d_massInvRB_.Data(),
+		d_iWorldInv00RB_.Data(), d_iWorldInv01RB_.Data(), d_iWorldInv02RB_.Data(),
+		d_iWorldInv10RB_.Data(), d_iWorldInv11RB_.Data(), d_iWorldInv12RB_.Data(),
+		d_iWorldInv20RB_.Data(), d_iWorldInv21RB_.Data(), d_iWorldInv22RB_.Data(),
+		contactNeighbors,
+		constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
+		params.timeStep,
+		N_R_,
+		N_contactB,
+		stream_,
+		d_densityContactR_.Data(), d_densityContactB_.Data(),
+		d_diagElemContactR_.Data(), d_diagElemContactB_.Data(),
+		d_pressureContactR_.Data(), d_pressureContactB_.Data(),
+		d_sourceTermContactR_.Data(), d_sourceTermContactB_.Data(),
+		d_jacobiOmegaContactR_.Data(), d_jacobiOmegaContactB_.Data(),
+		d_rigidContactErrorFlags_.Data());
+	GPU::Launch_RigidContactRelaxation(
+		d_particleOffsetsR_ByBody_.Data(),
+		d_particleLocalIdxsR_ByBody_.Data(),
+		d_bodyIdR_.Data(), d_massInvRB_.Data(),
+		contactStorage.offsetsBR.Data(), contactStorage.indicesBR.Data(),
+		d_diagElemContactB_.Data(),
+		N_RB_,
+		N_contactB,
+		stream_,
+		d_jacobiOmegaContactR_.Data(), d_jacobiOmegaContactB_.Data(),
+		d_N_contactsB_ByBody_.Data(), d_N_rigidContacts_.Data());
+
+	// source motion includes external and fluid forces, but no contact forces
+	PredictRigidBodies(params.timeStep);
+	PredictRigidParticleVelocities();
+	GPU::Launch_RigidContactDensityError(
+		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+		d_volR_.Data(), d_volB_.Data(),
+		d_xVelPredR_.Data(), d_yVelPredR_.Data(), d_zVelPredR_.Data(),
+		d_sourceTermContactR_.Data(), d_sourceTermContactB_.Data(),
+		d_pressureContactR_.Data(), d_pressureContactB_.Data(),
+		d_diagElemContactR_.Data(), d_diagElemContactB_.Data(),
+		contactNeighbors,
+		constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
+		params.timeStep,
+		N_R_,
+		N_contactB,
+		stream_,
+		d_densityErrorContactR_.Data(), d_densityErrorContactB_.Data(),
+		d_rigidContactDensityErrorPartials_.Data(),
+		d_rigidContactDensityErrorSum_.Data(),
+		d_rigidContactErrorFlags_.Data());
+
+	d_sourceTermContactR_.Swap(d_densityErrorContactR_);
+	d_sourceTermContactB_.Swap(d_densityErrorContactB_);
+
+	for (;;)
+	{
+		GPU::Launch_RigidContactPressureForces(
+			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+			d_volR_.Data(), d_volB_.Data(),
+			d_densityContactR_.Data(), d_densityContactB_.Data(),
+			d_pressureContactR_.Data(), d_pressureContactB_.Data(),
+			contactNeighbors,
+			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
+			N_R_,
+			stream_,
+			d_xForceContactR_.Data(), d_yForceContactR_.Data(), d_zForceContactR_.Data());
+		GPU::MemsetZero(d_xForceContactRB_.Data(), N_RB_, stream_);
+		GPU::MemsetZero(d_yForceContactRB_.Data(), N_RB_, stream_);
+		GPU::MemsetZero(d_zForceContactRB_.Data(), N_RB_, stream_);
+		GPU::MemsetZero(d_xTorqueContactRB_.Data(), N_RB_, stream_);
+		GPU::MemsetZero(d_yTorqueContactRB_.Data(), N_RB_, stream_);
+		GPU::MemsetZero(d_zTorqueContactRB_.Data(), N_RB_, stream_);
+		GPU::Launch_ReduceRigidParticleForces(
+			d_particleOffsetsR_ByBody_.Data(),
+			d_particleLocalIdxsR_ByBody_.Data(),
+			d_xPosRelR_.Data(), d_yPosRelR_.Data(), d_zPosRelR_.Data(),
+			d_xForceContactR_.Data(), d_yForceContactR_.Data(), d_zForceContactR_.Data(),
+			d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
+			d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
+			d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
+			N_RB_, N_R_, stream_,
+			d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
+			d_xTorqueContactRB_.Data(), d_yTorqueContactRB_.Data(), d_zTorqueContactRB_.Data());
+		GPU::Launch_RigidContactParticleVelocities(
+			d_xPosRelWorldR_.Data(), d_yPosRelWorldR_.Data(), d_zPosRelWorldR_.Data(),
+			d_bodyIdR_.Data(),
+			d_massInvRB_.Data(),
+			d_iWorldInv00RB_.Data(), d_iWorldInv01RB_.Data(), d_iWorldInv02RB_.Data(),
+			d_iWorldInv10RB_.Data(), d_iWorldInv11RB_.Data(), d_iWorldInv12RB_.Data(),
+			d_iWorldInv20RB_.Data(), d_iWorldInv21RB_.Data(), d_iWorldInv22RB_.Data(),
+			d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
+			d_xTorqueContactRB_.Data(), d_yTorqueContactRB_.Data(), d_zTorqueContactRB_.Data(),
+			params.timeStep,
+			N_R_,
+			stream_,
+			d_xVelContactR_.Data(), d_yVelContactR_.Data(), d_zVelContactR_.Data());
+		GPU::Launch_RigidContactDensityError(
+			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+			d_volR_.Data(), d_volB_.Data(),
+			d_xVelContactR_.Data(), d_yVelContactR_.Data(), d_zVelContactR_.Data(),
+			d_sourceTermContactR_.Data(), d_sourceTermContactB_.Data(),
+			d_pressureContactR_.Data(), d_pressureContactB_.Data(),
+			d_diagElemContactR_.Data(), d_diagElemContactB_.Data(),
+			contactNeighbors,
+			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
+			params.timeStep,
+			N_R_,
+			N_contactB,
+			stream_,
+			d_densityErrorContactR_.Data(), d_densityErrorContactB_.Data(),
+			d_rigidContactDensityErrorPartials_.Data(),
+			d_rigidContactDensityErrorSum_.Data(),
+			d_rigidContactErrorFlags_.Data());
+
+		double errorSum = 0.0;
+		unsigned long long N_contacts = 0;
+		uint32_t errorFlags = 0;
+		GPU::Copy_DeviceToHost(&errorSum, d_rigidContactDensityErrorSum_.Data(), 1, stream_);
+		GPU::Copy_DeviceToHost(&N_contacts, d_N_rigidContacts_.Data(), 1, stream_);
+		GPU::Copy_DeviceToHost(&errorFlags, d_rigidContactErrorFlags_.Data(), 1, stream_);
+		GPU::StreamSync(stream_);
+		if (errorFlags & GPU::RigidContactError_InvalidDiagonal)
+		{
+			throw std::runtime_error("Invalid GPU rigid contact diagonal.");
+		}
+		if (errorFlags & GPU::RigidContactError_TooManyBodies)
+		{
+			throw std::runtime_error("GPU rigid contact particle touches more rigid bodies than supported.");
+		}
+		if (errorFlags & GPU::RigidContactError_NonFiniteDensityError)
+		{
+			throw std::runtime_error("Non-finite GPU rigid contact density error.");
+		}
+		if (errorFlags & GPU::RigidContactError_NonFinitePressure)
+		{
+			throw std::runtime_error("Non-finite GPU rigid contact pressure.");
+		}
+
+		rigidContactReport_.avgDensityError = N_contacts > 0 ? static_cast<float>(errorSum / N_contacts) : 0.0f;
+		rigidContactReport_.converged = rigidContactReport_.avgDensityError <= params.rigidContactDensityDevTarget;
+		if (rigidContactReport_.converged || rigidContactReport_.N_solverIters == params.rigidContactMaxSolverIters) { break; }
+		GPU::Launch_RigidContactPressureRelaxedJacobi(
+			d_densityErrorContactR_.Data(),
+			d_diagElemContactR_.Data(),
+			d_jacobiOmegaContactR_.Data(),
+			N_R_,
+			stream_,
+			d_pressureContactR_.Data(),
+			d_rigidContactErrorFlags_.Data());
+		GPU::Launch_RigidContactPressureRelaxedJacobi(
+			d_densityErrorContactB_.Data(),
+			d_diagElemContactB_.Data(),
+			d_jacobiOmegaContactB_.Data(),
+			N_contactB,
+			stream_,
+			d_pressureContactB_.Data(),
+			d_rigidContactErrorFlags_.Data());
+		rigidContactReport_.N_solverIters++;
+	}
+
+	// add the final contact loads once
+	GPU::Launch_AddRigidContactLoads(
+		d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
+		d_xTorqueContactRB_.Data(), d_yTorqueContactRB_.Data(), d_zTorqueContactRB_.Data(),
+		N_RB_,
+		stream_,
+		d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
+		d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());
+	if (!rigidContactReport_.converged && previouslyConverged)
+	{
+		SPDLOG_WARN("GPU rigid contact solver reached {} iterations with density error {} (target {}).",
+			rigidContactReport_.N_solverIters, rigidContactReport_.avgDensityError, params.rigidContactDensityDevTarget);
+	}
 }
 
 void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
@@ -2459,7 +2858,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 	// distributed steps compute the owned particles and synchronize their halo copies with the owning ranks
 	// (every rank joins the halo exchanges, even without fluid particles)
 	const bool distributedStep = distributedFluidSolverSync_ != nullptr;
-	if (N_F_ == 0 && !distributedStep) // empty serial sim
+	if (N_F_ == 0 && N_RB_ == 0 && !distributedStep) // empty serial sim
 	{
 		simStep_ += N_steps;
 		simTime_ += N_steps * params.timeStep;
@@ -2470,6 +2869,13 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 	if (distributedStep && !useDistributedStepWork_)
 	{
 		throw std::runtime_error("GPU distributed steps require configured step work after particle redistribution.");
+	}
+	if (!distributedStep && (params.rigidCouplingMode != Base::RigidCouplingMode::Sequential ||
+		params.rigidContactDiagonal != Base::RigidContactDiagonal::Full))
+	{
+		// TODO: update this when the other modes are implemented
+		throw std::runtime_error(
+			"GPU rigid solving currently requires 'Sequential' coupling and the 'Full' contact diagonal.");
 	}
 
 	const SolverConstants solverConstants = BuildSolverConstants(params.particleSizeF, params.restDensity);
@@ -2494,7 +2900,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			EndStageBench(Bench::BenchOp::Rigid_StateUpdate);
 		}
 
-		if (N_F_ > 0 || N_B_ > 0)
+		if (N_F_ > 0 || N_B_ > 0 || (!distributedStep && N_R_ > 0))
 		{
 			// --- [ particle data re-ordering ] -------------------------------------------------------
 
@@ -2635,10 +3041,38 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				params.kernelRadiusSqu, solverConstants.cubicSplineAlpha,
 				params.massF, params.viscosityB, N_workR, stream_,
 				d_xForceR_.Data(), d_yForceR_.Data(), d_zForceR_.Data());
+
+			// reduce rigid particle forces into body force and torque, and predict rigid body states
+			if (!distributedStep)
+			{
+				GPU::Launch_ReduceRigidParticleForces(
+					d_particleOffsetsR_ByBody_.Data(),
+					d_particleLocalIdxsR_ByBody_.Data(),
+					d_xPosRelR_.Data(),
+					d_yPosRelR_.Data(),
+					d_zPosRelR_.Data(),
+					d_xForceR_.Data(),
+					d_yForceR_.Data(),
+					d_zForceR_.Data(),
+					d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
+					d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
+					d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
+					N_RB_, N_workR, stream_,
+					d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
+					d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());
+				PredictRigidBodies(params.timeStep);
+				PredictRigidParticleVelocities();
+			}
 			EndStageBench(Bench::BenchOp::Rigid_ForceAccumulation);
 		}
 
 		// --- [ source-term (density invariance) and diagonal elements ] -------------------------------
+
+		// serial steps use the predicted rigid particle velocities, distributed steps the current ones
+		const bool predictedVelR = !distributedStep && N_RB_ > 0;
+		const float* const xVelSourceR = predictedVelR ? d_xVelPredR_.Data() : d_xVelR_.Data();
+		const float* const yVelSourceR = predictedVelR ? d_yVelPredR_.Data() : d_yVelR_.Data();
+		const float* const zVelSourceR = predictedVelR ? d_zVelPredR_.Data() : d_zVelR_.Data();
 
 		BeginStageBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
 		const auto computeSourceAndDiagonal = [&](const uint32_t* const chunkIdxs, const uint32_t N_chunkIdxs)
@@ -2648,7 +3082,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
 				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
 				d_xVelPredF_.Data(), d_yVelPredF_.Data(), d_zVelPredF_.Data(),
-				d_xVelR_.Data(), d_yVelR_.Data(), d_zVelR_.Data(),
+				xVelSourceR, yVelSourceR, zVelSourceR,
 				d_densityF_.Data(),
 				d_psiB_.Data(), d_psiR_.Data(),
 				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
@@ -2883,6 +3317,19 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_xForceR_.Data(), d_yForceR_.Data(), d_zForceR_.Data());
 
 			// reduce rigid particle forces into body force and torque
+			// (serial steps clear the body loads reduced after the non-pressure forces)
+			if (!distributedStep)
+			{
+				GPU::Launch_ClearRigidForcesAndAddGravity(
+					d_massRB_.Data(), d_massInvRB_.Data(),
+					gravityRB.x, gravityRB.y, gravityRB.z,
+					d_xVelRB_.Data(), d_yVelRB_.Data(), d_zVelRB_.Data(),
+					d_thrustAxisRB_.Data(), d_targetVelRB_.Data(), d_maxThrustAccelRB_.Data(),
+					addThrustRB, params.timeStep,
+					N_RB_, stream_,
+					d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
+					d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());
+			}
 			GPU::Launch_ReduceRigidParticleForces(
 				d_particleOffsetsR_ByBody_.Data(),
 				d_particleLocalIdxsR_ByBody_.Data(),
@@ -2917,6 +3364,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 		if (N_RB_ > 0 && !distributedStep)
 		{
 			BeginStageBench(Bench::BenchOp::Rigid_StateUpdate);
+			SolveRigidContacts(params);
+			PredictRigidBodies(params.timeStep);
 			IntegrateRigidBodies(params.timeStep);
 			UpdateRigidParticles();
 			EndStageBench(Bench::BenchOp::Rigid_StateUpdate);
@@ -3277,6 +3726,7 @@ bool SimBackend_GPU::ApplyRigidBodyForceTorque(
 	GPU::Copy_HostToDevice(d_zTorqueRB_.Data(), forceTorque.zTorque.data(), N_RB_, stream_);
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_StateUpdate);
+	PredictRigidBodies(timeStep);
 	IntegrateRigidBodies(timeStep);
 	UpdateRigidParticles();
 	GPU::StreamSync(stream_);

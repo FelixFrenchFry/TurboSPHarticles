@@ -502,6 +502,131 @@ namespace
 		}
 	}
 
+	// two stacked 3x3 rigid plates above a boundary floor, the upper one moving down, all of them overlapping
+	Sync::UniversalSimState MakeRigidContactScene()
+	{
+		Sync::UniversalSimState state;
+		state.ResizeBoundary(25);
+		for (uint32_t i = 0; i < 25; i++)
+		{
+			state.particlesB.id[i] = 900 + i;
+			state.particlesB.xPos[i] = 0.5f * static_cast<float>(i % 5) - 1.0f;
+			state.particlesB.zPos[i] = 0.5f * static_cast<float>(i / 5) - 1.0f;
+			state.particlesB.volB[i] = 0.5f;
+			state.particlesB.psiB[i] = 1000.0f;
+		}
+
+		state.ResizeRigidBodies(2);
+		state.ResizeRigid(18);
+		for (uint32_t i = 0; i < 18; i++)
+		{
+			const uint32_t bodyIdx = i / 9;
+			state.particlesR.id[i] = 500 + i;
+			state.particlesR.bodyId[i] = bodyIdx;
+			state.particlesR.xPosRel[i] = 0.5f * static_cast<float>(i % 3) - 0.5f;
+			state.particlesR.zPosRel[i] = 0.5f * static_cast<float>((i % 9) / 3) - 0.5f;
+			state.particlesR.volR[i] = 0.5f;
+			state.particlesR.psiR[i] = 1000.0f;
+			state.rigidBodies.rigidParticleCount[bodyIdx]++;
+		}
+		for (uint32_t bodyIdx = 0; bodyIdx < 2; bodyIdx++)
+		{
+			state.rigidBodies.id[bodyIdx] = bodyIdx;
+			state.rigidBodies.mass[bodyIdx] = 2.0f;
+			state.rigidBodies.massInv[bodyIdx] = 0.5f;
+			state.rigidBodies.iBodyInv00[bodyIdx] = 1.0f;
+			state.rigidBodies.iBodyInv11[bodyIdx] = 2.0f;
+			state.rigidBodies.iBodyInv22[bodyIdx] = 4.0f;
+		}
+		state.rigidBodies.yCM = { 0.5f, 1.0f };
+		state.rigidBodies.xCM[1] = 0.25f;
+		state.rigidBodies.yVel[1] = -1.0f;
+		return state;
+	}
+
+	// rigid-rigid and rigid-boundary contacts give the same body motion on both backends
+	TEST_F(DistributedBackendGpuTests, SolvesRigidContactsLikeCpu)
+	{
+		params_.timeStep = 0.001f;
+		constexpr uint32_t N_steps = 5;
+		const auto run = [this]<typename Backend>(Sync::RigidBodies& bodies, uint32_t& N_solverIters, float& avgDensityError)
+		{
+			auto backend = std::make_unique<Backend>(*benchmarks_);
+			auto state = MakeRigidContactScene();
+			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
+			backend->PullFromUniversalSimState(state, params_);
+			for (uint32_t step = 0; step < N_steps; step++) { backend->ExecuteFullSimStep(params_, 1); }
+			backend->CopyRigidBodyStateTo(bodies);
+			N_solverIters = backend->GetRigidContactReport().N_solverIters;
+			avgDensityError = backend->GetRigidContactReport().avgDensityError;
+		};
+
+		Sync::RigidBodies bodiesCPU, bodiesGPU;
+		uint32_t N_itersCPU = 0, N_itersGPU = 0;
+		float errorCPU = 0.0f, errorGPU = 0.0f;
+		run.template operator()<Sim::SimBackend_CPU>(bodiesCPU, N_itersCPU, errorCPU);
+		run.template operator()<Sim::SimBackend_GPU>(bodiesGPU, N_itersGPU, errorGPU);
+
+		// the contacts push both plates up against gravity
+		const float freeFallVel = params_.gravity.y * params_.timeStep * static_cast<float>(N_steps);
+		EXPECT_GT(bodiesCPU.yVel[0], freeFallVel + 0.1f);
+		EXPECT_GT(bodiesCPU.yVel[1], -1.0f + freeFallVel + 0.1f);
+
+		const auto expectNear = [](const std::vector<float>& actual, const std::vector<float>& expected, const char* name)
+		{
+			ASSERT_EQ(actual.size(), expected.size()) << name;
+			for (size_t k = 0; k < expected.size(); k++)
+			{
+				EXPECT_NEAR(actual[k], expected[k], 1e-3f * std::max(1.0f, std::abs(expected[k]))) << name << "[" << k << "]";
+			}
+		};
+		expectNear(bodiesGPU.xCM, bodiesCPU.xCM, "xCM");
+		expectNear(bodiesGPU.yCM, bodiesCPU.yCM, "yCM");
+		expectNear(bodiesGPU.zCM, bodiesCPU.zCM, "zCM");
+		expectNear(bodiesGPU.xVel, bodiesCPU.xVel, "xVel");
+		expectNear(bodiesGPU.yVel, bodiesCPU.yVel, "yVel");
+		expectNear(bodiesGPU.zVel, bodiesCPU.zVel, "zVel");
+		expectNear(bodiesGPU.xOmega, bodiesCPU.xOmega, "xOmega");
+		expectNear(bodiesGPU.yOmega, bodiesCPU.yOmega, "yOmega");
+		expectNear(bodiesGPU.zOmega, bodiesCPU.zOmega, "zOmega");
+		EXPECT_NEAR(static_cast<float>(N_itersGPU), static_cast<float>(N_itersCPU), 1.0f);
+		EXPECT_NEAR(errorGPU, errorCPU, 1e-3f * std::max(1.0f, errorCPU));
+	}
+
+	// two plates without fluid and boundary particles collide the same way on both backends
+	TEST_F(DistributedBackendGpuTests, SolvesRigidContactsWithoutBoundaryLikeCpu)
+	{
+		params_.timeStep = 0.001f;
+		constexpr uint32_t N_steps = 5;
+		const auto run = [this]<typename Backend>(Sync::RigidBodies& bodies)
+		{
+			auto backend = std::make_unique<Backend>(*benchmarks_);
+			auto state = MakeRigidContactScene();
+			state.ResizeBoundary(0);
+			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
+			backend->PullFromUniversalSimState(state, params_);
+			for (uint32_t step = 0; step < N_steps; step++) { backend->ExecuteFullSimStep(params_, 1); }
+			backend->CopyRigidBodyStateTo(bodies);
+		};
+
+		Sync::RigidBodies bodiesCPU, bodiesGPU;
+		run.template operator()<Sim::SimBackend_CPU>(bodiesCPU);
+		run.template operator()<Sim::SimBackend_GPU>(bodiesGPU);
+
+		// the contact pushes the plates apart, the lower one down and the upper one up
+		const float freeFallVel = params_.gravity.y * params_.timeStep * static_cast<float>(N_steps);
+		EXPECT_LT(bodiesCPU.yVel[0], freeFallVel - 0.1f);
+		EXPECT_GT(bodiesCPU.yVel[1], -1.0f + freeFallVel + 0.1f);
+
+		for (uint32_t bodyIdx = 0; bodyIdx < 2; bodyIdx++)
+		{
+			SCOPED_TRACE(bodyIdx);
+			EXPECT_NEAR(bodiesGPU.yCM[bodyIdx], bodiesCPU.yCM[bodyIdx], 1e-3f * std::max(1.0f, std::abs(bodiesCPU.yCM[bodyIdx])));
+			EXPECT_NEAR(bodiesGPU.yVel[bodyIdx], bodiesCPU.yVel[bodyIdx], 1e-3f * std::max(1.0f, std::abs(bodiesCPU.yVel[bodyIdx])));
+			EXPECT_NEAR(bodiesGPU.zOmega[bodyIdx], bodiesCPU.zOmega[bodyIdx], 1e-3f * std::max(1.0f, std::abs(bodiesCPU.zOmega[bodyIdx])));
+		}
+	}
+
 	// with every particle owned, the finalized partial reproduces the record, which matches the CPU backend
 	TEST_F(DistributedBackendGpuTests, FinalizesStatisticsPartialLikeRecordAndCpu)
 	{
