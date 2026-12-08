@@ -608,10 +608,6 @@ void SimBackend_GPU::FinalizeNeighborLists_Count()
 	applyCSRTotals(h_totals.N_totalRR, d_nbrListRR_, N_totalRR_);
 }
 
-// -------------------------------------------------------------------------------------------------
-// --- [ cell linked list compact implementation ] -------------------------------------------------
-// -------------------------------------------------------------------------------------------------
-
 void NeighborSearch_CellLinkedList_Compact_GPU::Init()
 {
 	cellSize_ = 0.0f;

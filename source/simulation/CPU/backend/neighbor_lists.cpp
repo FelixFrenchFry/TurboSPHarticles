@@ -182,10 +182,6 @@ namespace
 
 } // namespace anonymous
 
-// -------------------------------------------------------------------------------------------------
-// --- [ chunked SELL neighbor list, adaptive compression ] ---------------------------------------
-// -------------------------------------------------------------------------------------------------
-
 void NeighborLists_ChunkedSELL_AdaptCompress_CPU::Resize(
 	const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 	const SimParams& params)

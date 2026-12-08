@@ -21,10 +21,6 @@ namespace Sim
 	// forward declarations
 	class SimBackend_CPU;
 
-	// ---------------------------------------------------------------------------------------------
-	// --- [ cell linked list compact implementation ] ---------------------------------------------
-	// ---------------------------------------------------------------------------------------------
-
 	class NeighborSearch_CellLinkedList_Compact_CPU
 	{
 	public:

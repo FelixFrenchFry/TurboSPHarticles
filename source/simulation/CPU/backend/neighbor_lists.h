@@ -223,10 +223,6 @@ namespace Sim
 		const uint32_t* distinctLaneMasks = nullptr; // the lanes of each of them, nullptr leaves the chunk a normal chunk
 	};
 
-	// ---------------------------------------------------------------------------------------------
-	// --- [ chunked SELL neighbor list, adaptive compression ] ------------------------------------
-	// ---------------------------------------------------------------------------------------------
-
 	class NeighborLists_ChunkedSELL_AdaptCompress_CPU final
 	{
 	public:
