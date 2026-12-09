@@ -627,6 +627,38 @@ namespace
 		}
 	}
 
+	// a plate sliding on the floor keeps its speed without friction, slows down with it the same way on both backends
+	TEST_F(DistributedBackendGpuTests, SlowsSlidingRigidPlateByFrictionLikeCpu)
+	{
+		params_.timeStep = 0.001f;
+		constexpr uint32_t N_steps = 20;
+		const auto run = [this]<typename Backend>(const float friction) -> float
+		{
+			auto state = MakeRigidContactScene();
+			state.rigidBodies.yCM[1] = 3.0f;
+			state.rigidBodies.yVel[1] = 0.0f;
+			state.rigidBodies.xVel[0] = 1.0f;
+			params_.rigidContactFriction = friction;
+			auto backend = std::make_unique<Backend>(*benchmarks_);
+			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
+			backend->PullFromUniversalSimState(state, params_);
+			for (uint32_t step = 0; step < N_steps; step++) { backend->ExecuteFullSimStep(params_, 1); }
+			Sync::RigidBodies bodies;
+			backend->CopyRigidBodyStateTo(bodies);
+			return bodies.xVel[0];
+		};
+
+		const float frictionlessCPU = run.template operator()<Sim::SimBackend_CPU>(0.0f);
+		const float frictionlessGPU = run.template operator()<Sim::SimBackend_GPU>(0.0f);
+		const float frictionCPU = run.template operator()<Sim::SimBackend_CPU>(0.5f);
+		const float frictionGPU = run.template operator()<Sim::SimBackend_GPU>(0.5f);
+		EXPECT_NEAR(frictionlessCPU, 1.0f, 1e-3f);
+		EXPECT_NEAR(frictionlessGPU, 1.0f, 1e-3f);
+		EXPECT_LT(frictionCPU, 0.95f);
+		EXPECT_GE(frictionCPU, 0.0f);
+		EXPECT_NEAR(frictionGPU, frictionCPU, 1e-3f);
+	}
+
 	// with every particle owned, the finalized partial reproduces the record, which matches the CPU backend
 	TEST_F(DistributedBackendGpuTests, FinalizesStatisticsPartialLikeRecordAndCpu)
 	{

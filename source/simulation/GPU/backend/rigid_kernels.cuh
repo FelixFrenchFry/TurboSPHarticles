@@ -322,6 +322,31 @@ namespace GPU
 		float* pressureContact,
 		uint32_t* errorFlags);
 
+	// turns the contact forces of rigid particles into Coulomb friction forces against their tangential motion
+	// (each friction force stops at most the share 1 / contacts of its body's relative tangential velocity)
+	void Launch_RigidContactFrictionForces(
+		const float* xPosR, const float* yPosR, const float* zPosR,
+		const float* xPosB, const float* yPosB, const float* zPosB,
+		const float* xVelPredR, const float* yVelPredR, const float* zVelPredR,
+		const float* xVelContactR, const float* yVelContactR, const float* zVelContactR,
+		const float* xPosRelWorldR, const float* yPosRelWorldR, const float* zPosRelWorldR,
+		const uint32_t* bodyIdR,
+		const float* massInvRB,
+		const float* iWorldInv00RB, const float* iWorldInv01RB, const float* iWorldInv02RB,
+		const float* iWorldInv10RB, const float* iWorldInv11RB, const float* iWorldInv12RB,
+		const float* iWorldInv20RB, const float* iWorldInv21RB, const float* iWorldInv22RB,
+		const float* jacobiOmegaContactR,
+		const RigidBoundaryContactNeighbors& contactNeighbors,
+		float particleSizeInvF,
+		float kernelRadiusSqu,
+		float cubicSplineAlpha,
+		float frictionCoeff,
+		float timeStep,
+		uint32_t N_R,
+		cudaStream_t stream,
+		// destinations
+		float* xForceContactR, float* yForceContactR, float* zForceContactR);
+
 	void Launch_AddRigidContactLoads(
 		const float* xForceContactRB, const float* yForceContactRB, const float* zForceContactRB,
 		const float* xTorqueContactRB, const float* yTorqueContactRB, const float* zTorqueContactRB,

@@ -97,6 +97,7 @@ namespace Sim
 		// rigid contact solving
 		float rigidContactDensityDevTarget = 0.001f;
 		uint32_t rigidContactMaxSolverIters = 100;
+		float rigidContactFriction = 0.5f;
 
 		// data structuring
 		float gridCellSizeRatio = 1.0f;

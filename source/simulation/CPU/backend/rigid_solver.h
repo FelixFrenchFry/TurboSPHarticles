@@ -248,4 +248,47 @@ namespace CPU
 		// destinations
 		float* RESTRICT pressureContact);
 
+	// turns the contact forces of rigid particles into Coulomb friction forces against their tangential motion
+	// (each friction force stops at most the share 1 / contacts of its body's relative tangential velocity)
+	void RigidContactFrictionForces(
+		const float* RESTRICT xPosR,
+		const float* RESTRICT yPosR,
+		const float* RESTRICT zPosR,
+		const float* RESTRICT xPosB,
+		const float* RESTRICT yPosB,
+		const float* RESTRICT zPosB,
+		const float* RESTRICT xVelPredR,
+		const float* RESTRICT yVelPredR,
+		const float* RESTRICT zVelPredR,
+		const float* RESTRICT xVelContactR,
+		const float* RESTRICT yVelContactR,
+		const float* RESTRICT zVelContactR,
+		const float* RESTRICT xPosRelWorldR,
+		const float* RESTRICT yPosRelWorldR,
+		const float* RESTRICT zPosRelWorldR,
+		const uint32_t* RESTRICT bodyIdR,
+		const float* RESTRICT massInvRB,
+		const float* RESTRICT iWorldInv00RB,
+		const float* RESTRICT iWorldInv01RB,
+		const float* RESTRICT iWorldInv02RB,
+		const float* RESTRICT iWorldInv10RB,
+		const float* RESTRICT iWorldInv11RB,
+		const float* RESTRICT iWorldInv12RB,
+		const float* RESTRICT iWorldInv20RB,
+		const float* RESTRICT iWorldInv21RB,
+		const float* RESTRICT iWorldInv22RB,
+		const float* RESTRICT jacobiOmegaContactR,
+		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+		const RigidBoundaryContactNeighbors& contactNeighbors,
+		const float particleSizeInvF,
+		const float kernelRadiusSqu,
+		const float cubicSplineAlpha,
+		const float frictionCoeff,
+		const float timeStep,
+		const uint32_t N_R,
+		// destinations
+		float* RESTRICT xForceContactR,
+		float* RESTRICT yForceContactR,
+		float* RESTRICT zForceContactR);
+
 } // namespace CPU

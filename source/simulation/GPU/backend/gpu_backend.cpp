@@ -2800,6 +2800,41 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 		rigidContactReport_.N_solverIters++;
 	}
 
+	// add the friction forces of the final contact forces to the contact loads
+	if (params.rigidContactFriction > 0.0f)
+	{
+		GPU::Launch_RigidContactFrictionForces(
+			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+			d_xVelPredR_.Data(), d_yVelPredR_.Data(), d_zVelPredR_.Data(),
+			d_xVelContactR_.Data(), d_yVelContactR_.Data(), d_zVelContactR_.Data(),
+			d_xPosRelWorldR_.Data(), d_yPosRelWorldR_.Data(), d_zPosRelWorldR_.Data(),
+			d_bodyIdR_.Data(),
+			d_massInvRB_.Data(),
+			d_iWorldInv00RB_.Data(), d_iWorldInv01RB_.Data(), d_iWorldInv02RB_.Data(),
+			d_iWorldInv10RB_.Data(), d_iWorldInv11RB_.Data(), d_iWorldInv12RB_.Data(),
+			d_iWorldInv20RB_.Data(), d_iWorldInv21RB_.Data(), d_iWorldInv22RB_.Data(),
+			d_jacobiOmegaContactR_.Data(),
+			contactNeighbors,
+			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
+			params.rigidContactFriction,
+			params.timeStep,
+			N_R_,
+			stream_,
+			d_xForceContactR_.Data(), d_yForceContactR_.Data(), d_zForceContactR_.Data());
+		GPU::Launch_ReduceRigidParticleForces(
+			d_particleOffsetsR_ByBody_.Data(),
+			d_particleLocalIdxsR_ByBody_.Data(),
+			d_xPosRelR_.Data(), d_yPosRelR_.Data(), d_zPosRelR_.Data(),
+			d_xForceContactR_.Data(), d_yForceContactR_.Data(), d_zForceContactR_.Data(),
+			d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
+			d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
+			d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
+			N_RB_, N_R_, stream_,
+			d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
+			d_xTorqueContactRB_.Data(), d_yTorqueContactRB_.Data(), d_zTorqueContactRB_.Data());
+	}
+
 	// add the final contact loads once
 	GPU::Launch_AddRigidContactLoads(
 		d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),

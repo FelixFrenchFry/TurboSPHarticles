@@ -614,6 +614,16 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 		}
 		params_.rigidContactMaxSolverIters = it->get<uint32_t>();
 	}
+	if (auto it = j.find("rigidContactFriction"); it != j.end())
+	{
+		const float friction = it->get<float>();
+		if (!std::isfinite(friction) || friction < 0.0f)
+		{
+			SPDLOG_ERROR("'rigidContactFriction' must be finite and >= 0.");
+			return false;
+		}
+		params_.rigidContactFriction = friction;
+	}
 
 	// --- [ data structuring ] ----------------------------------------------------------------------
 
@@ -1145,6 +1155,7 @@ nlohmann::json Sim::ToJson(const SimParams& par)
 	j["solverTerminationCond"] = Base::ToCString(par.solverTerminationCond);
 	j["rigidContactDensityDevTarget"] = par.rigidContactDensityDevTarget;
 	j["rigidContactMaxSolverIters"] = par.rigidContactMaxSolverIters;
+	j["rigidContactFriction"] = par.rigidContactFriction;
 
 	// --- [ data structuring ] ----------------------------------------------------------------------
 

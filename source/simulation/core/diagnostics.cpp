@@ -265,6 +265,8 @@ namespace Sim
             params.rigidContactDensityDevTarget);
         printf("%-*s = %u\n", N_CLI_SIM_PARAM_LABEL_CHARS, "rigidContactMaxSolverIters",
             params.rigidContactMaxSolverIters);
+        printf("%-*s = %.6f\n", N_CLI_SIM_PARAM_LABEL_CHARS, "rigidContactFriction",
+            params.rigidContactFriction);
         printf("%-*s = %.6f\n", N_CLI_SIM_PARAM_LABEL_CHARS, "gridCellSizeRatio", params.gridCellSizeRatio);
         printf("%-*s = [ %.6f / %.6f ]\n", N_CLI_SIM_PARAM_LABEL_CHARS, "jitterFrac [F / B]",
 			params.jitterFracF, params.jitterFracB);
