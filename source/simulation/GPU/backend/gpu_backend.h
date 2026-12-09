@@ -645,6 +645,8 @@ namespace Sim
 		void IntegrateRigidBodies(float timeStep);
 		void SolveRigidContacts(const SimParams& params);
 
+		// reserves the redistribution growth slack of every fluid field before the first distributed step
+		void ReserveFluidParticleFieldsForRedistribution();
 		void ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(bool computeFirstHaloLayerPressAcc);
 		void BuildDistributedSolverChunkIdxs(bool computeFirstHaloLayerPressAcc);
 

@@ -2879,6 +2879,7 @@ void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
 		GPU::StreamSync(stream_);
 		benchmarksTracker_.StopBench(Bench::BenchOp::ParticleData_Reordering);
 	}
+	if (useDistributedParticleLayout_) { ReserveFluidParticleFieldsForRedistribution(); }
 
 	if (bench)
 	{
@@ -3784,6 +3785,32 @@ bool SimBackend_GPU::ApplyRigidBodyForceTorque(
 	GPU::StreamSync(stream_);
 	benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_StateUpdate);
 	return true;
+}
+
+void SimBackend_GPU::ReserveFluidParticleFieldsForRedistribution()
+{
+	const uint32_t N_reservedF = static_cast<uint32_t>(Sim::CheckedCapacityWithSlack(
+		N_F_,
+		Base::ExtraPercent(N_F_, particleFieldExtraAllocCapacityPct_),
+		Sim::MaxLocalParticleCount,
+		"GPU particle reserve"));
+	ReserveParticleFieldWithExtra(d_idF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_xPosF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_yPosF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_zPosF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_xVelF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_yVelF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_zVelF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_xVelPredF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_yVelPredF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_zVelPredF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_xAccPressF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_yAccPressF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_zAccPressF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_sourceTermF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_diagElemF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_pressureF_, N_reservedF, N_F_, 0.0f, stream_);
+	ReserveParticleFieldWithExtra(d_densityF_, N_reservedF, N_F_, 0.0f, stream_);
 }
 
 void SimBackend_GPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(

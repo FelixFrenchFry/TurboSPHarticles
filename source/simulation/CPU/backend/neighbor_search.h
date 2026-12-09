@@ -41,6 +41,9 @@ namespace Sim
 		// (currently omitted are velPred, accPress, sourceTerm, diagElem, density, and pressure without warm start)
 		void DataReOrder_SolverStep(const SimParams& params);
 
+		// reserves the sort's cell ID scratch, which swaps with the fluid particle IDs on every re-order
+		void ReserveFluidParticleIdScratch(uint32_t N_reservedF);
+
 		// provides views onto the latest local re-order permutation
 		// (non-owning, valid until the next re-order or construction)
 		bool TryGetLastParticleReOrder(

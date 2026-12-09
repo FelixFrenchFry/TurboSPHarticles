@@ -2074,6 +2074,7 @@ void SimBackend_CPU::ExecuteNeighborSearch(const SimParams& params, const bool b
 	{
 		benchmarksTracker_.StopBench(Bench::BenchOp::ParticleData_Reordering);
 	}
+	if (useDistributedParticleLayout_) { ReserveFluidParticleFieldsForRedistribution(); }
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Construction);
 	neighborSearch_->Construct(params);
@@ -2188,6 +2189,33 @@ bool SimBackend_CPU::ApplyRigidBodyForceTorque(
 	UpdateRigidParticles();
 	benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_StateUpdate);
 	return true;
+}
+
+void SimBackend_CPU::ReserveFluidParticleFieldsForRedistribution()
+{
+	const uint32_t N_reservedF = static_cast<uint32_t>(Sim::CheckedCapacityWithSlack(
+		N_F_,
+		Base::ExtraPercent(N_F_, particleFieldExtraAllocCapacityPct_),
+		Sim::MaxLocalParticleCount,
+		"CPU particle reserve"));
+	ReserveParticleFieldWithExtra(idF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(xPosF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(yPosF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(zPosF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(xVelF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(yVelF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(zVelF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(xVelPredF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(yVelPredF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(zVelPredF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(xAccPressF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(yAccPressF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(zAccPressF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(sourceTermF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(diagElemF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(pressureF_, N_reservedF, 0.0f);
+	ReserveParticleFieldWithExtra(densityF_, N_reservedF, 0.0f);
+	neighborSearch_->ReserveFluidParticleIdScratch(N_reservedF);
 }
 
 void SimBackend_CPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(

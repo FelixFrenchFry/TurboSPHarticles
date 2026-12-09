@@ -1819,6 +1819,11 @@ void NeighborSearch_CellLinkedList_Compact_CPU::DataReOrder_SolverStep(const Sim
 	ReOrderParticleData(params, false);
 }
 
+void NeighborSearch_CellLinkedList_Compact_CPU::ReserveFluidParticleIdScratch(const uint32_t N_reservedF)
+{
+	Base::ReserveScratchVector(compactCellBuildScratch_.cellIds, N_reservedF);
+}
+
 void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 	const SimParams& params,
 	const bool permuteSolverFields)

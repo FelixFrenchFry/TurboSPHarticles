@@ -206,6 +206,8 @@ namespace Sim
 			const SimParams& simParams,
 			bool ownedOnly) const;
 
+		// reserves the redistribution growth slack of every fluid field before the first distributed step
+		void ReserveFluidParticleFieldsForRedistribution();
 		void ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(bool computeFirstHaloLayerPressAcc);
 		void BuildDistributedSolverChunkIdxs(bool computeFirstHaloLayerPressAcc);
 
