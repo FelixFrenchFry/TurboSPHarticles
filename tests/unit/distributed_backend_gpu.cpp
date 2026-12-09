@@ -627,38 +627,103 @@ namespace
 		}
 	}
 
-	// a plate sliding on the floor keeps its speed without friction, slows down with it the same way on both backends
+	// a plate sliding at its resting height keeps its speed without friction, with friction every landing slows it down,
+	// by the Coulomb deceleration on average, the same way on both backends
 	TEST_F(DistributedBackendGpuTests, SlowsSlidingRigidPlateByFrictionLikeCpu)
 	{
 		params_.timeStep = 0.001f;
-		constexpr uint32_t N_steps = 20;
-		const auto run = [this]<typename Backend>(const float friction) -> float
+		constexpr uint32_t N_samples = 3;
+		constexpr uint32_t N_stepsPerSample = 40;
+		constexpr float restHeight = 0.547f;
+		constexpr float friction = 0.5f;
+		struct Samples { float xVel[N_samples]; float yCM[N_samples]; };
+		const auto run = [this]<typename Backend>(const float frictionCoeff) -> Samples
 		{
 			auto state = MakeRigidContactScene();
+			state.rigidBodies.yCM[0] = restHeight;
+			state.rigidBodies.xVel[0] = 1.0f;
 			state.rigidBodies.yCM[1] = 3.0f;
 			state.rigidBodies.yVel[1] = 0.0f;
+			params_.rigidContactFriction = frictionCoeff;
+			auto backend = std::make_unique<Backend>(*benchmarks_);
+			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
+			backend->PullFromUniversalSimState(state, params_);
+			Samples samples{};
+			for (uint32_t sample = 0; sample < N_samples; sample++)
+			{
+				for (uint32_t step = 0; step < N_stepsPerSample; step++) { backend->ExecuteFullSimStep(params_, 1); }
+				Sync::RigidBodies bodies;
+				backend->CopyRigidBodyStateTo(bodies);
+				samples.xVel[sample] = bodies.xVel[0];
+				samples.yCM[sample] = bodies.yCM[0];
+			}
+			return samples;
+		};
+
+		const Samples frictionlessCPU = run.template operator()<Sim::SimBackend_CPU>(0.0f);
+		const Samples frictionlessGPU = run.template operator()<Sim::SimBackend_GPU>(0.0f);
+		const Samples frictionCPU = run.template operator()<Sim::SimBackend_CPU>(friction);
+		const Samples frictionGPU = run.template operator()<Sim::SimBackend_GPU>(friction);
+
+		// the plate lands once per sample, it stays at the floor
+		float xVelPrev = 1.0f;
+		for (uint32_t sample = 0; sample < N_samples; sample++)
+		{
+			SCOPED_TRACE(sample);
+			EXPECT_GT(frictionlessCPU.xVel[sample], 0.98f);
+			EXPECT_GT(frictionlessGPU.xVel[sample], 0.98f);
+			EXPECT_NEAR(frictionCPU.yCM[sample], restHeight, 0.01f);
+			EXPECT_LT(frictionCPU.xVel[sample], xVelPrev - 0.05f);
+			EXPECT_NEAR(frictionGPU.xVel[sample], frictionCPU.xVel[sample], 1e-3f);
+			xVelPrev = frictionCPU.xVel[sample];
+		}
+
+		// the speed lost over all landings matches the Coulomb deceleration
+		const float coulombLoss = friction * -params_.gravity.y * params_.timeStep * static_cast<float>(N_samples * N_stepsPerSample);
+		EXPECT_NEAR(1.0f - frictionCPU.xVel[N_samples - 1], coulombLoss, 0.4f * coulombLoss);
+	}
+
+	// friction between two movable plates moves momentum from the faster one to the slower one without changing the sum,
+	// the same way on both backends
+	TEST_F(DistributedBackendGpuTests, KeepsMomentumOfRigidPlatesUnderFrictionLikeCpu)
+	{
+		params_.timeStep = 0.001f;
+		constexpr uint32_t N_steps = 5;
+		static constexpr float mass[2] = { 2.0f, 4.0f };
+		const auto run = [this]<typename Backend>(const float frictionCoeff, Sync::RigidBodies& bodies)
+		{
+			auto state = MakeRigidContactScene();
+			state.ResizeBoundary(0);
+			state.rigidBodies.mass[1] = mass[1];
+			state.rigidBodies.massInv[1] = 1.0f / mass[1];
 			state.rigidBodies.xVel[0] = 1.0f;
-			params_.rigidContactFriction = friction;
+			params_.rigidContactFriction = frictionCoeff;
 			auto backend = std::make_unique<Backend>(*benchmarks_);
 			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
 			backend->PullFromUniversalSimState(state, params_);
 			for (uint32_t step = 0; step < N_steps; step++) { backend->ExecuteFullSimStep(params_, 1); }
-			Sync::RigidBodies bodies;
 			backend->CopyRigidBodyStateTo(bodies);
-			return bodies.xVel[0];
 		};
 
-		const float frictionlessCPU = run.template operator()<Sim::SimBackend_CPU>(0.0f);
-		const float frictionlessGPU = run.template operator()<Sim::SimBackend_GPU>(0.0f);
-		const float frictionCPU = run.template operator()<Sim::SimBackend_CPU>(0.5f);
-		const float frictionGPU = run.template operator()<Sim::SimBackend_GPU>(0.5f);
-		EXPECT_NEAR(frictionlessCPU, 1.0f, 1e-3f);
-		EXPECT_NEAR(frictionlessGPU, 1.0f, 1e-3f);
-		EXPECT_LT(frictionCPU, 0.95f);
-		EXPECT_GE(frictionCPU, 0.0f);
-		EXPECT_NEAR(frictionGPU, frictionCPU, 1e-3f);
-	}
+		Sync::RigidBodies frictionlessCPU, frictionCPU, frictionGPU;
+		run.template operator()<Sim::SimBackend_CPU>(0.0f, frictionlessCPU);
+		run.template operator()<Sim::SimBackend_CPU>(0.5f, frictionCPU);
+		run.template operator()<Sim::SimBackend_GPU>(0.5f, frictionGPU);
 
+		// the lower plate starts with all of the momentum
+		const auto momentumX = [](const Sync::RigidBodies& bodies) { return mass[0] * bodies.xVel[0] + mass[1] * bodies.xVel[1]; };
+		EXPECT_NEAR(momentumX(frictionCPU), mass[0], 1e-4f);
+		EXPECT_NEAR(momentumX(frictionGPU), mass[0], 1e-4f);
+
+		// friction drags the upper plate along, the lower one stays the faster one
+		EXPECT_GT(frictionCPU.xVel[1], frictionlessCPU.xVel[1] + 0.02f);
+		EXPECT_GT(frictionCPU.xVel[0], frictionCPU.xVel[1]);
+		for (uint32_t bodyIdx = 0; bodyIdx < 2; bodyIdx++)
+		{
+			SCOPED_TRACE(bodyIdx);
+			EXPECT_NEAR(frictionGPU.xVel[bodyIdx], frictionCPU.xVel[bodyIdx], 1e-3f);
+		}
+	}
 	// with every particle owned, the finalized partial reproduces the record, which matches the CPU backend
 	TEST_F(DistributedBackendGpuTests, FinalizesStatisticsPartialLikeRecordAndCpu)
 	{

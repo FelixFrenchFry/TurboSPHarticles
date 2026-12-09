@@ -2800,12 +2800,15 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 		rigidContactReport_.N_solverIters++;
 	}
 
-	// add the friction forces of the final contact forces to the contact loads
+	// add the friction forces of the final contact pressures to the contact loads
 	if (params.rigidContactFriction > 0.0f)
 	{
 		GPU::Launch_RigidContactFrictionForces(
 			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
 			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+			d_volR_.Data(), d_volB_.Data(),
+			d_densityContactR_.Data(), d_densityContactB_.Data(),
+			d_pressureContactR_.Data(), d_pressureContactB_.Data(),
 			d_xVelPredR_.Data(), d_yVelPredR_.Data(), d_zVelPredR_.Data(),
 			d_xVelContactR_.Data(), d_yVelContactR_.Data(), d_zVelContactR_.Data(),
 			d_xPosRelWorldR_.Data(), d_yPosRelWorldR_.Data(), d_zPosRelWorldR_.Data(),

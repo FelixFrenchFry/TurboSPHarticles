@@ -684,6 +684,12 @@ void CPU::RigidContactFrictionForces(
 	const float* RESTRICT xPosB,
 	const float* RESTRICT yPosB,
 	const float* RESTRICT zPosB,
+	const float* RESTRICT volR,
+	const float* RESTRICT volB,
+	const float* RESTRICT densityContactR,
+	const float* RESTRICT densityContactB,
+	const float* RESTRICT pressureContactR,
+	const float* RESTRICT pressureContactB,
 	const float* RESTRICT xVelPredR,
 	const float* RESTRICT yVelPredR,
 	const float* RESTRICT zVelPredR,
@@ -718,76 +724,77 @@ void CPU::RigidContactFrictionForces(
 	float* RESTRICT yForceContactR,
 	float* RESTRICT zForceContactR)
 {
+	// inverse effective mass of a rigid particle's body at the particle along a unit direction
+	const auto massInvAlong = [&](const uint32_t k, const float ex, const float ey, const float ez)
+	{
+		const uint32_t b = bodyIdR[k];
+		const float rx = xPosRelWorldR[k], ry = yPosRelWorldR[k], rz = zPosRelWorldR[k];
+		const float tx = ry * ez - rz * ey, ty = rz * ex - rx * ez, tz = rx * ey - ry * ex;
+		const float wx = iWorldInv00RB[b] * tx + iWorldInv01RB[b] * ty + iWorldInv02RB[b] * tz;
+		const float wy = iWorldInv10RB[b] * tx + iWorldInv11RB[b] * ty + iWorldInv12RB[b] * tz;
+		const float wz = iWorldInv20RB[b] * tx + iWorldInv21RB[b] * ty + iWorldInv22RB[b] * tz;
+		return massInvRB[b] + tx * wx + ty * wy + tz * wz;
+	};
+
 	tbb::parallel_for(tbb::blocked_range<uint32_t>(0, N_R),
 		[&](const tbb::blocked_range<uint32_t>& r)
 		{
 			for (uint32_t i = r.begin(); i != r.end(); i++)
 			{
 				float fx = 0.0f, fy = 0.0f, fz = 0.0f;
-				const uint32_t b = bodyIdR[i];
-				if (jacobiOmegaContactR[i] > 0.0f && massInvRB[b] > 0.0f)
+				if (jacobiOmegaContactR[i] > 0.0f && massInvRB[bodyIdR[i]] > 0.0f)
 				{
-					// sum the kernel-weighted positions of the contact neighbors with their velocities
-					// (boundary particles rest)
-					float weightSum = 0.0f;
-					float cx = 0.0f, cy = 0.0f, cz = 0.0f;
-					float ux = 0.0f, uy = 0.0f, uz = 0.0f;
+					const float pi = pressureContactR[i] / (densityContactR[i] * densityContactR[i]);
+					const float volRest = RIGID_CONTACT_VOLUME_FACTOR * volR[i];
 					ForEachContactNeighbor(false, i, neighborList, contactNeighbors,
 						[&](const uint32_t j, const bool boundary)
 						{
 							const uint32_t nbrLocalIdx = boundary ? contactNeighbors.localIdxsB[j] : j;
-							const float xj = boundary ? xPosB[nbrLocalIdx] : xPosR[j];
-							const float yj = boundary ? yPosB[nbrLocalIdx] : yPosR[j];
-							const float zj = boundary ? zPosB[nbrLocalIdx] : zPosR[j];
+							const float dx = xPosR[i] - (boundary ? xPosB[nbrLocalIdx] : xPosR[j]);
+							const float dy = yPosR[i] - (boundary ? yPosB[nbrLocalIdx] : yPosR[j]);
+							const float dz = zPosR[i] - (boundary ? zPosB[nbrLocalIdx] : zPosR[j]);
 							float xkg, ykg, zkg;
-							const float weight = ContactKernel(xPosR[i] - xj, yPosR[i] - yj, zPosR[i] - zj,
+							const float weight = ContactKernel(dx, dy, dz,
 								particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, xkg, ykg, zkg);
 							if (!(weight > 0.0f)) { return; }
-							weightSum += weight;
-							cx += weight * xj; cy += weight * yj; cz += weight * zj;
-							if (!boundary)
-							{
-								ux += weight * (xVelPredR[j] + xVelContactR[j]);
-								uy += weight * (yVelPredR[j] + yVelContactR[j]);
-								uz += weight * (zVelPredR[j] + zVelContactR[j]);
-							}
-						});
 
-					// point the contact normal away from the neighbors
-					const float weightSumInv = weightSum > 0.0f ? 1.0f / weightSum : 0.0f;
-					float nx = xPosR[i] - cx * weightSumInv, ny = yPosR[i] - cy * weightSumInv, nz = zPosR[i] - cz * weightSumInv;
-					const float nLen = std::sqrt(nx * nx + ny * ny + nz * nz);
-					const float normalForce = nLen > 0.0f
-						? (xForceContactR[i] * nx + yForceContactR[i] * ny + zForceContactR[i] * nz) / nLen : 0.0f;
-					if (weightSum > 0.0f && normalForce > 0.0f)
-					{
-						nx /= nLen; ny /= nLen; nz /= nLen;
+							// take the pressure force of the pair as its normal load
+							const float rho = boundary ? densityContactB[j] : densityContactR[j];
+							const float pj = (boundary ? pressureContactB[j] : pressureContactR[j]) / (rho * rho);
+							const float neighborVolume = RIGID_CONTACT_VOLUME_FACTOR * (boundary ? volB[nbrLocalIdx] : volR[j]);
+							const float normalForce = volRest * neighborVolume * (pi + pj) * std::sqrt(xkg * xkg + ykg * ykg + zkg * zkg);
+							const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+							if (!(normalForce > 0.0f) || !(dist > 0.0f)) { return; }
 
-						// project the velocity relative to the neighbors onto the contact plane
-						const float vx = xVelPredR[i] + xVelContactR[i] - ux * weightSumInv;
-						const float vy = yVelPredR[i] + yVelContactR[i] - uy * weightSumInv;
-						const float vz = zVelPredR[i] + zVelContactR[i] - uz * weightSumInv;
-						const float vn = vx * nx + vy * ny + vz * nz;
-						const float vtx = vx - vn * nx, vty = vy - vn * ny, vtz = vz - vn * nz;
-						const float vt = std::sqrt(vtx * vtx + vty * vty + vtz * vtz);
-						if (vt > 0.0f)
-						{
-							// compute the inverse effective mass of the body at the particle along the tangent
+							// project the velocity relative to the neighbor onto the contact plane
+							// (boundary particles rest)
+							const float nx = dx / dist, ny = dy / dist, nz = dz / dist;
+							const float vx = xVelPredR[i] + xVelContactR[i] - (boundary ? 0.0f : xVelPredR[j] + xVelContactR[j]);
+							const float vy = yVelPredR[i] + yVelContactR[i] - (boundary ? 0.0f : yVelPredR[j] + yVelContactR[j]);
+							const float vz = zVelPredR[i] + zVelContactR[i] - (boundary ? 0.0f : zVelPredR[j] + zVelContactR[j]);
+							const float vn = vx * nx + vy * ny + vz * nz;
+							const float vtx = vx - vn * nx, vty = vy - vn * ny, vtz = vz - vn * nz;
+							const float vt = std::sqrt(vtx * vtx + vty * vty + vtz * vtz);
+							if (!(vt > 0.0f)) { return; }
 							const float ex = vtx / vt, ey = vty / vt, ez = vtz / vt;
-							const float rx = xPosRelWorldR[i], ry = yPosRelWorldR[i], rz = zPosRelWorldR[i];
-							const float tx = ry * ez - rz * ey, ty = rz * ex - rx * ez, tz = rx * ey - ry * ex;
-							const float wx = iWorldInv00RB[b] * tx + iWorldInv01RB[b] * ty + iWorldInv02RB[b] * tz;
-							const float wy = iWorldInv10RB[b] * tx + iWorldInv11RB[b] * ty + iWorldInv12RB[b] * tz;
-							const float wz = iWorldInv20RB[b] * tx + iWorldInv21RB[b] * ty + iWorldInv22RB[b] * tz;
-							const float massInvT = massInvRB[b] + tx * wx + ty * wy + tz * wz;
 
-							// cap the force where it stops the particle's share of the tangential velocity
-							// (twice the relaxation factor, 1 / contact particles of its body)
-							const float maxForce = 2.0f * jacobiOmegaContactR[i] * vt / (timeStep * massInvT);
-							const float force = std::min(frictionCoeff * normalForce, maxForce);
-							fx = -force * ex; fy = -force * ey; fz = -force * ez;
-						}
-					}
+							// split the particle's share 1 / contact particles of its body by the neighbor's part of its contact density
+							// (a movable neighbor limits the share to its own, adds the inverse effective mass of its body)
+							float share = 2.0f * jacobiOmegaContactR[i] * neighborVolume * weight
+								/ (densityContactR[i] - RIGID_CONTACT_VOLUME_FACTOR);
+							float massInvT = massInvAlong(i, ex, ey, ez);
+							if (!boundary && massInvRB[bodyIdR[j]] > 0.0f)
+							{
+								share = std::min(share, 2.0f * jacobiOmegaContactR[j] * volRest * weight
+									/ (densityContactR[j] - RIGID_CONTACT_VOLUME_FACTOR));
+								massInvT += massInvAlong(j, ex, ey, ez);
+							}
+
+							// cap the force where it stops the pair's share of the relative tangential velocity
+							// (both sides of a pair compute the same force size)
+							const float force = std::min(frictionCoeff * normalForce, share * vt / (timeStep * massInvT));
+							fx -= force * ex; fy -= force * ey; fz -= force * ez;
+						});
 				}
 				xForceContactR[i] = fx; yForceContactR[i] = fy; zForceContactR[i] = fz;
 			}
@@ -979,12 +986,15 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 		rigidContactReport_.N_solverIters++;
 	}
 
-	// add the friction forces of the final contact forces to the contact loads
+	// add the friction forces of the final contact pressures to the contact loads
 	if (params.rigidContactFriction > 0.0f)
 	{
 		CPU::RigidContactFrictionForces(
 			xPosR_.data(), yPosR_.data(), zPosR_.data(),
 			xPosB_.data(), yPosB_.data(), zPosB_.data(),
+			volR_.data(), volB_.data(),
+			densityContactR_.data(), densityContactB_.data(),
+			pressureContactR_.data(), pressureContactB_.data(),
 			xVelPredR_.data(), yVelPredR_.data(), zVelPredR_.data(),
 			xVelContactR_.data(), yVelContactR_.data(), zVelContactR_.data(),
 			xPosRelWorldR_.data(), yPosRelWorldR_.data(), zPosRelWorldR_.data(),

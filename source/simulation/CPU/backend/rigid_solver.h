@@ -248,8 +248,8 @@ namespace CPU
 		// destinations
 		float* RESTRICT pressureContact);
 
-	// turns the contact forces of rigid particles into Coulomb friction forces against their tangential motion
-	// (each friction force stops at most the share 1 / contacts of its body's relative tangential velocity)
+	// computes Coulomb friction forces of rigid particles per contact pair, from the pair's pressure force
+	// (both sides of a pair get the same force size, capped where it stops their share of the relative tangential velocity)
 	void RigidContactFrictionForces(
 		const float* RESTRICT xPosR,
 		const float* RESTRICT yPosR,
@@ -257,6 +257,12 @@ namespace CPU
 		const float* RESTRICT xPosB,
 		const float* RESTRICT yPosB,
 		const float* RESTRICT zPosB,
+		const float* RESTRICT volR,
+		const float* RESTRICT volB,
+		const float* RESTRICT densityContactR,
+		const float* RESTRICT densityContactB,
+		const float* RESTRICT pressureContactR,
+		const float* RESTRICT pressureContactB,
 		const float* RESTRICT xVelPredR,
 		const float* RESTRICT yVelPredR,
 		const float* RESTRICT zVelPredR,

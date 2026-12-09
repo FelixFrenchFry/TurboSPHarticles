@@ -322,11 +322,17 @@ namespace GPU
 		float* pressureContact,
 		uint32_t* errorFlags);
 
-	// turns the contact forces of rigid particles into Coulomb friction forces against their tangential motion
-	// (each friction force stops at most the share 1 / contacts of its body's relative tangential velocity)
+	// computes Coulomb friction forces of rigid particles per contact pair, from the pair's pressure force
+	// (both sides of a pair get the same force size, capped where it stops their share of the relative tangential velocity)
 	void Launch_RigidContactFrictionForces(
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const float* xPosB, const float* yPosB, const float* zPosB,
+		const float* volR,
+		const float* volB,
+		const float* densityContactR,
+		const float* densityContactB,
+		const float* pressureContactR,
+		const float* pressureContactB,
 		const float* xVelPredR, const float* yVelPredR, const float* zVelPredR,
 		const float* xVelContactR, const float* yVelContactR, const float* zVelContactR,
 		const float* xPosRelWorldR, const float* yPosRelWorldR, const float* zPosRelWorldR,
