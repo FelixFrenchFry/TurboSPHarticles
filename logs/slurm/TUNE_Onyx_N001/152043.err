@@ -1,0 +1,825 @@
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_vx=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for this output (/usr/share/lmod/lmod/init/bash)
+Shell debugging restarted
++ unset __lmod_vx
++ profile=horeka2/SS
++ sceneLength=1000
++ sceneHeight=250
++ maxSteps=200
++ halo=0
++ ranksPerNodeList=(8 12 16 24 32 48)
++ coresPerNode=192
++ runModes=(cores threads smt)
++ module purge
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ module load GCC/15.2.0
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ module load OpenMPI/5.0.10-GCC-15.2.0
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
++ export CC=gcc
++ CC=gcc
++ export CXX=g++
++ CXX=g++
++ export SLURM_EXPORT_ENV=ALL
++ SLURM_EXPORT_ENV=ALL
++ cd /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-x86
++ echo '--- [ slurm job information ] --------------------------------------------------'
++ echo 'job id               = 152043 (TUNE_Onyx_N001)'
++ echo 'partition            = cpu'
++ echo 'allocated nodes      = hk2n1050 (1 nodes)'
++ echo 'ranks per node       = 8 12 16 24 32 48 (192 cores per node)'
++ echo 'run modes            = cores threads smt'
++ echo 'config profile       = horeka2/SS'
++ echo 'scene                = length 1000, height 250, 200 steps, halo mode 0'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'start time           = 2026-12-09 16:58:42'
+++ pwd
++ echo 'working directory    = /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-x86'
++ echo ''
++ echo '--- [ loaded modules ] ---------------------------------------------------------'
++ module list
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+
+Currently Loaded Modules:
+  1) GCCcore/15.2.0                     9) OpenSSL/3
+  2) zlib/2.3.2-GCCcore-15.2.0         10) libevent/2.1.12-GCCcore-15.2.0
+  3) binutils/2.45-GCCcore-15.2.0      11) UCX/1.20.0-GCCcore-15.2.0
+  4) GCC/15.2.0                        12) libfabric/2.5.0-GCCcore-15.2.0
+  5) numactl/2.0.19-GCCcore-15.2.0     13) PMIx/6.1.0-GCCcore-15.2.0
+  6) libxml2/2.15.1-GCCcore-15.2.0     14) PRRTE/4.1.0-GCCcore-15.2.0
+  7) libpciaccess/0.19-GCCcore-15.2.0  15) UCC/1.7.0-GCCcore-15.2.0
+  8) hwloc/2.13.0-GCCcore-15.2.0       16) OpenMPI/5.0.10-GCC-15.2.0
+
+ 
+
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ echo ''
++ echo '--- [ node hardware snapshot ] -------------------------------------------------'
++ lscpu
++ grep -E 'Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3'
++ numactl --hardware
++ free -h
++ echo ''
++ n=1000
++ h=250
+++ awk -v n=1000 'BEGIN { printf "%.2f", n * 0.01 }'
++ length=10.00
+++ awk -v h=250 'BEGIN { printf "%.2f", h * 0.01 }'
++ height=2.50
+++ awk -v n=1000 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tankLength=20.00
+++ awk -v h=250 'BEGIN { printf "%.2f", 2 * h * 0.01 }'
++ tankHeight=5.00
+++ awk -v n=1000 'BEGIN { printf "%.2f", -n * 0.01 }'
+++ awk -v n=1000 'BEGIN { printf "%.2f", -0.5 * n * 0.01 }'
++ origin='[-10.00,0.0,-5.00]'
++ rcAll=0
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=8
++ coresPerRank=24
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=24
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 8 cores
++ exportDir=TUNE_Onyx_N001_R008_cores
++ echo '--- [ run TUNE_Onyx_N001_R008_cores: 8 ranks/node x 24 cores x 1 threads, cpu binding cores, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 16:58:42'
++ srun --nodes=1 --ntasks=8 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R008_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1202708]: mask 0xffffff000000000000000000000000000000000000000000ffffff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1202709]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1202710]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1202711]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1202712]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1202713]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1202714]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1202715]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=24
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 8 threads
++ exportDir=TUNE_Onyx_N001_R008_threads
++ echo '--- [ run TUNE_Onyx_N001_R008_threads: 8 ranks/node x 24 cores x 1 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:03:40'
++ srun --nodes=1 --ntasks=8 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R008_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1203643]: mask 0xffffff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1203644]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1203645]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1203646]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1203647]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1203648]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1203649]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1203650]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=48
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 8 smt
++ exportDir=TUNE_Onyx_N001_R008_smt
++ echo '--- [ run TUNE_Onyx_N001_R008_smt: 8 ranks/node x 24 cores x 2 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:08:40'
++ srun --nodes=1 --ntasks=8 --ntasks-per-node=8 --cpus-per-task=48 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=48 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R008_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1204598]: mask 0xffffff000000000000000000000000000000000000000000ffffff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1204599]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1204600]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1204601]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1204602]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1204603]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1204604]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1204605]: mask 0xffffff000000000000000000000000000000000000000000ffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=12
++ coresPerRank=16
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=16
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 12 cores
++ exportDir=TUNE_Onyx_N001_R012_cores
++ echo '--- [ run TUNE_Onyx_N001_R012_cores: 12 ranks/node x 16 cores x 1 threads, cpu binding cores, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:13:40'
++ srun --nodes=1 --ntasks=12 --ntasks-per-node=12 --cpus-per-task=16 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=16 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R012_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1205744]: mask 0xffff00000000000000000000000000000000000000000000ffff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1205745]: mask 0xffff00000000000000000000000000000000000000000000ffff0000 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1205746]: mask 0xffff00000000000000000000000000000000000000000000ffff00000000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1205747]: mask 0xffff00000000000000000000000000000000000000000000ffff000000000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1205748]: mask 0xffff00000000000000000000000000000000000000000000ffff0000000000000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1205749]: mask 0xffff00000000000000000000000000000000000000000000ffff00000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1205750]: mask 0xffff00000000000000000000000000000000000000000000ffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1205751]: mask 0xffff00000000000000000000000000000000000000000000ffff0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1205752]: mask 0xffff00000000000000000000000000000000000000000000ffff00000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1205753]: mask 0xffff00000000000000000000000000000000000000000000ffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1205754]: mask 0xffff00000000000000000000000000000000000000000000ffff0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1205755]: mask 0xffff00000000000000000000000000000000000000000000ffff00000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=16
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 12 threads
++ exportDir=TUNE_Onyx_N001_R012_threads
++ echo '--- [ run TUNE_Onyx_N001_R012_threads: 12 ranks/node x 16 cores x 1 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:18:50'
++ srun --nodes=1 --ntasks=12 --ntasks-per-node=12 --cpus-per-task=16 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=16 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R012_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1206757]: mask 0xffff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1206758]: mask 0xffff0000 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1206759]: mask 0xffff00000000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1206760]: mask 0xffff000000000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1206761]: mask 0xffff0000000000000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1206762]: mask 0xffff00000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1206763]: mask 0xffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1206764]: mask 0xffff0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1206765]: mask 0xffff00000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1206766]: mask 0xffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1206767]: mask 0xffff0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1206768]: mask 0xffff00000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=32
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 12 smt
++ exportDir=TUNE_Onyx_N001_R012_smt
++ echo '--- [ run TUNE_Onyx_N001_R012_smt: 12 ranks/node x 16 cores x 2 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:23:55'
++ srun --nodes=1 --ntasks=12 --ntasks-per-node=12 --cpus-per-task=32 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=32 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R012_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1207726]: mask 0xffff00000000000000000000000000000000000000000000ffff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1207727]: mask 0xffff00000000000000000000000000000000000000000000ffff0000 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1207728]: mask 0xffff00000000000000000000000000000000000000000000ffff00000000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1207729]: mask 0xffff00000000000000000000000000000000000000000000ffff000000000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1207730]: mask 0xffff00000000000000000000000000000000000000000000ffff0000000000000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1207731]: mask 0xffff00000000000000000000000000000000000000000000ffff00000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1207732]: mask 0xffff00000000000000000000000000000000000000000000ffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1207733]: mask 0xffff00000000000000000000000000000000000000000000ffff0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1207734]: mask 0xffff00000000000000000000000000000000000000000000ffff00000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1207735]: mask 0xffff00000000000000000000000000000000000000000000ffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1207736]: mask 0xffff00000000000000000000000000000000000000000000ffff0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1207737]: mask 0xffff00000000000000000000000000000000000000000000ffff00000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=16
++ coresPerRank=12
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=12
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 16 cores
++ exportDir=TUNE_Onyx_N001_R016_cores
++ echo '--- [ run TUNE_Onyx_N001_R016_cores: 16 ranks/node x 12 cores x 1 threads, cpu binding cores, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:29:00'
++ srun --nodes=1 --ntasks=16 --ntasks-per-node=16 --cpus-per-task=12 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=12 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R016_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1208888]: mask 0xfff000000000000000000000000000000000000000000000fff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1208889]: mask 0xfff000000000000000000000000000000000000000000000fff000 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1208890]: mask 0xfff000000000000000000000000000000000000000000000fff000000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1208891]: mask 0xfff000000000000000000000000000000000000000000000fff000000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1208892]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1208893]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1208894]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1208895]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1208896]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1208897]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1208898]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1208899]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1208900]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1208901]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1208902]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1208903]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=12
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 16 threads
++ exportDir=TUNE_Onyx_N001_R016_threads
++ echo '--- [ run TUNE_Onyx_N001_R016_threads: 16 ranks/node x 12 cores x 1 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:34:19'
++ srun --nodes=1 --ntasks=16 --ntasks-per-node=16 --cpus-per-task=12 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=12 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R016_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1209937]: mask 0xfff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1209938]: mask 0xfff000 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1209939]: mask 0xfff000000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1209940]: mask 0xfff000000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1209941]: mask 0xfff000000000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1209942]: mask 0xfff000000000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1209943]: mask 0xfff000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1209944]: mask 0xfff000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1209945]: mask 0xfff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1209946]: mask 0xfff000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1209947]: mask 0xfff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1209948]: mask 0xfff000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1209949]: mask 0xfff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1209950]: mask 0xfff000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1209951]: mask 0xfff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1209952]: mask 0xfff000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=24
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 16 smt
++ exportDir=TUNE_Onyx_N001_R016_smt
++ echo '--- [ run TUNE_Onyx_N001_R016_smt: 16 ranks/node x 12 cores x 2 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:39:18'
++ srun --nodes=1 --ntasks=16 --ntasks-per-node=16 --cpus-per-task=24 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R016_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1210916]: mask 0xfff000000000000000000000000000000000000000000000fff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1210917]: mask 0xfff000000000000000000000000000000000000000000000fff000 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1210918]: mask 0xfff000000000000000000000000000000000000000000000fff000000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1210919]: mask 0xfff000000000000000000000000000000000000000000000fff000000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1210920]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1210921]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1210922]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1210923]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1210924]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1210925]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1210926]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1210927]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1210928]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1210929]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1210930]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1210931]: mask 0xfff000000000000000000000000000000000000000000000fff000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=24
++ coresPerRank=8
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=8
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 24 cores
++ exportDir=TUNE_Onyx_N001_R024_cores
++ echo '--- [ run TUNE_Onyx_N001_R024_cores: 24 ranks/node x 8 cores x 1 threads, cpu binding cores, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:44:14'
++ srun --nodes=1 --ntasks=24 --ntasks-per-node=24 --cpus-per-task=8 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=8 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R024_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1212093]: mask 0xff0000000000000000000000000000000000000000000000ff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1212094]: mask 0xff0000000000000000000000000000000000000000000000ff00 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1212095]: mask 0xff0000000000000000000000000000000000000000000000ff0000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1212096]: mask 0xff0000000000000000000000000000000000000000000000ff000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1212097]: mask 0xff0000000000000000000000000000000000000000000000ff00000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1212098]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1212099]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1212100]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1212101]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1212102]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1212103]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1212104]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1212105]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1212106]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1212107]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1212108]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 16 16 [1212109]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 17 17 [1212110]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 18 18 [1212111]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 19 19 [1212112]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 20 20 [1212113]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 21 21 [1212114]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 22 22 [1212115]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 23 23 [1212116]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=8
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 24 threads
++ exportDir=TUNE_Onyx_N001_R024_threads
++ echo '--- [ run TUNE_Onyx_N001_R024_threads: 24 ranks/node x 8 cores x 1 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:49:10'
++ srun --nodes=1 --ntasks=24 --ntasks-per-node=24 --cpus-per-task=8 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=8 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R024_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1213079]: mask 0xff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1213080]: mask 0xff00 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1213081]: mask 0xff0000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1213082]: mask 0xff000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1213083]: mask 0xff00000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1213084]: mask 0xff0000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1213085]: mask 0xff000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1213086]: mask 0xff00000000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1213087]: mask 0xff0000000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1213088]: mask 0xff000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1213089]: mask 0xff00000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1213090]: mask 0xff0000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1213091]: mask 0xff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1213092]: mask 0xff00000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1213093]: mask 0xff0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1213094]: mask 0xff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 16 16 [1213095]: mask 0xff00000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 17 17 [1213096]: mask 0xff0000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 18 18 [1213097]: mask 0xff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 19 19 [1213098]: mask 0xff00000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 20 20 [1213099]: mask 0xff0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 21 21 [1213100]: mask 0xff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 22 22 [1213101]: mask 0xff00000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 23 23 [1213102]: mask 0xff0000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=16
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 24 smt
++ exportDir=TUNE_Onyx_N001_R024_smt
++ echo '--- [ run TUNE_Onyx_N001_R024_smt: 24 ranks/node x 8 cores x 2 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:54:07'
++ srun --nodes=1 --ntasks=24 --ntasks-per-node=24 --cpus-per-task=16 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=16 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R024_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1214092]: mask 0xff0000000000000000000000000000000000000000000000ff set
+cpu-bind=MASK - hk2n1050, task  1  1 [1214093]: mask 0xff0000000000000000000000000000000000000000000000ff00 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1214094]: mask 0xff0000000000000000000000000000000000000000000000ff0000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1214095]: mask 0xff0000000000000000000000000000000000000000000000ff000000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1214096]: mask 0xff0000000000000000000000000000000000000000000000ff00000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1214097]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1214098]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1214099]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1214100]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1214101]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1214102]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1214103]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1214104]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1214105]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1214106]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1214107]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 16 16 [1214108]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 17 17 [1214109]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 18 18 [1214110]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 19 19 [1214111]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 20 20 [1214112]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 21 21 [1214113]: mask 0xff0000000000000000000000000000000000000000000000ff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 22 22 [1214114]: mask 0xff0000000000000000000000000000000000000000000000ff00000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 23 23 [1214115]: mask 0xff0000000000000000000000000000000000000000000000ff0000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=32
++ coresPerRank=6
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=6
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 32 cores
++ exportDir=TUNE_Onyx_N001_R032_cores
++ echo '--- [ run TUNE_Onyx_N001_R032_cores: 32 ranks/node x 6 cores x 1 threads, cpu binding cores, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 17:59:01'
++ srun --nodes=1 --ntasks=32 --ntasks-per-node=32 --cpus-per-task=6 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=6 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R032_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1215297]: mask 0x3f00000000000000000000000000000000000000000000003f set
+cpu-bind=MASK - hk2n1050, task  1  1 [1215298]: mask 0xfc0000000000000000000000000000000000000000000000fc0 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1215299]: mask 0x3f00000000000000000000000000000000000000000000003f000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1215300]: mask 0xfc0000000000000000000000000000000000000000000000fc0000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1215301]: mask 0x3f00000000000000000000000000000000000000000000003f000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1215302]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1215303]: mask 0x3f00000000000000000000000000000000000000000000003f000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1215304]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1215305]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1215306]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1215307]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1215308]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1215309]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1215310]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1215311]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1215312]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 16 16 [1215313]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 17 17 [1215314]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 18 18 [1215315]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 19 19 [1215316]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 20 20 [1215317]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 21 21 [1215318]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 22 22 [1215319]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 23 23 [1215320]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 24 24 [1215321]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 25 25 [1215322]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 26 26 [1215323]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 27 27 [1215324]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 28 28 [1215325]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 29 29 [1215326]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 30 30 [1215327]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 31 31 [1215328]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=6
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 32 threads
++ exportDir=TUNE_Onyx_N001_R032_threads
++ echo '--- [ run TUNE_Onyx_N001_R032_threads: 32 ranks/node x 6 cores x 1 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 18:04:45'
++ srun --nodes=1 --ntasks=32 --ntasks-per-node=32 --cpus-per-task=6 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=6 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R032_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1216467]: mask 0x3f set
+cpu-bind=MASK - hk2n1050, task  1  1 [1216468]: mask 0xfc0 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1216469]: mask 0x3f000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1216470]: mask 0xfc0000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1216471]: mask 0x3f000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1216472]: mask 0xfc0000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1216473]: mask 0x3f000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1216474]: mask 0xfc0000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1216475]: mask 0x3f000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1216476]: mask 0xfc0000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1216477]: mask 0x3f000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1216478]: mask 0xfc0000000000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1216479]: mask 0x3f000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1216480]: mask 0xfc0000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1216481]: mask 0x3f000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1216482]: mask 0xfc0000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 16 16 [1216483]: mask 0x3f000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 17 17 [1216484]: mask 0xfc0000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 18 18 [1216485]: mask 0x3f000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 19 19 [1216486]: mask 0xfc0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 20 20 [1216487]: mask 0x3f000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 21 21 [1216488]: mask 0xfc0000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 22 22 [1216489]: mask 0x3f000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 23 23 [1216490]: mask 0xfc0000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 24 24 [1216491]: mask 0x3f000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 25 25 [1216492]: mask 0xfc0000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 26 26 [1216493]: mask 0x3f000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 27 27 [1216494]: mask 0xfc0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 28 28 [1216495]: mask 0x3f000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 29 29 [1216496]: mask 0xfc0000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 30 30 [1216497]: mask 0x3f000000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 31 31 [1216498]: mask 0xfc0000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=12
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 32 smt
++ exportDir=TUNE_Onyx_N001_R032_smt
++ echo '--- [ run TUNE_Onyx_N001_R032_smt: 32 ranks/node x 6 cores x 2 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 18:09:47'
++ srun --nodes=1 --ntasks=32 --ntasks-per-node=32 --cpus-per-task=12 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=12 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R032_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1217519]: mask 0x3f00000000000000000000000000000000000000000000003f set
+cpu-bind=MASK - hk2n1050, task  1  1 [1217520]: mask 0xfc0000000000000000000000000000000000000000000000fc0 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1217521]: mask 0x3f00000000000000000000000000000000000000000000003f000 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1217522]: mask 0xfc0000000000000000000000000000000000000000000000fc0000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1217523]: mask 0x3f00000000000000000000000000000000000000000000003f000000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1217524]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1217525]: mask 0x3f00000000000000000000000000000000000000000000003f000000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1217526]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1217527]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1217528]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1217529]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1217530]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1217531]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1217532]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1217533]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1217534]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 16 16 [1217535]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 17 17 [1217536]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 18 18 [1217537]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 19 19 [1217538]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 20 20 [1217539]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 21 21 [1217540]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 22 22 [1217541]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 23 23 [1217542]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 24 24 [1217543]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 25 25 [1217544]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 26 26 [1217545]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 27 27 [1217546]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 28 28 [1217547]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 29 29 [1217548]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 30 30 [1217549]: mask 0x3f00000000000000000000000000000000000000000000003f000000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 31 31 [1217550]: mask 0xfc0000000000000000000000000000000000000000000000fc0000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=48
++ coresPerRank=4
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=4
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 48 cores
++ exportDir=TUNE_Onyx_N001_R048_cores
++ echo '--- [ run TUNE_Onyx_N001_R048_cores: 48 ranks/node x 4 cores x 1 threads, cpu binding cores, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 18:14:44'
++ srun --nodes=1 --ntasks=48 --ntasks-per-node=48 --cpus-per-task=4 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=4 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R048_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1218725]: mask 0xf00000000000000000000000000000000000000000000000f set
+cpu-bind=MASK - hk2n1050, task  1  1 [1218726]: mask 0xf00000000000000000000000000000000000000000000000f0 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1218727]: mask 0xf00000000000000000000000000000000000000000000000f00 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1218728]: mask 0xf00000000000000000000000000000000000000000000000f000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1218729]: mask 0xf00000000000000000000000000000000000000000000000f0000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1218730]: mask 0xf00000000000000000000000000000000000000000000000f00000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1218731]: mask 0xf00000000000000000000000000000000000000000000000f000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1218732]: mask 0xf00000000000000000000000000000000000000000000000f0000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1218733]: mask 0xf00000000000000000000000000000000000000000000000f00000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1218734]: mask 0xf00000000000000000000000000000000000000000000000f000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1218735]: mask 0xf00000000000000000000000000000000000000000000000f0000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1218736]: mask 0xf00000000000000000000000000000000000000000000000f00000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1218737]: mask 0xf00000000000000000000000000000000000000000000000f000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1218738]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1218739]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1218740]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000 set
+cpu-bind=MASK - hk2n1050, task 16 16 [1218741]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000 set
+cpu-bind=MASK - hk2n1050, task 17 17 [1218742]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000 set
+cpu-bind=MASK - hk2n1050, task 18 18 [1218743]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 19 19 [1218744]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 20 20 [1218745]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 21 21 [1218746]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 22 22 [1218747]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 23 23 [1218748]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 24 24 [1218749]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 25 25 [1218750]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 26 26 [1218751]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 27 27 [1218752]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 28 28 [1218753]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 29 29 [1218754]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 30 30 [1218755]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 31 31 [1218756]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 32 32 [1218757]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 33 33 [1218758]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 34 34 [1218759]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 35 35 [1218760]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 36 36 [1218761]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 37 37 [1218762]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 38 38 [1218763]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 39 39 [1218764]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 40 40 [1218765]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 41 41 [1218766]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 42 42 [1218767]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 43 43 [1218768]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 44 44 [1218769]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 45 45 [1218770]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 46 46 [1218771]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 47 47 [1218772]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=4
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 48 threads
++ exportDir=TUNE_Onyx_N001_R048_threads
++ echo '--- [ run TUNE_Onyx_N001_R048_threads: 48 ranks/node x 4 cores x 1 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 18:19:53'
++ srun --nodes=1 --ntasks=48 --ntasks-per-node=48 --cpus-per-task=4 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=4 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R048_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1219895]: mask 0xf set
+cpu-bind=MASK - hk2n1050, task  1  1 [1219896]: mask 0xf0 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1219897]: mask 0xf00 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1219898]: mask 0xf000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1219899]: mask 0xf0000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1219900]: mask 0xf00000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1219901]: mask 0xf000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1219902]: mask 0xf0000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1219903]: mask 0xf00000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1219904]: mask 0xf000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1219905]: mask 0xf0000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1219906]: mask 0xf00000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1219907]: mask 0xf000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1219908]: mask 0xf0000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1219909]: mask 0xf00000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1219910]: mask 0xf000000000000000 set
+cpu-bind=MASK - hk2n1050, task 16 16 [1219911]: mask 0xf0000000000000000 set
+cpu-bind=MASK - hk2n1050, task 17 17 [1219912]: mask 0xf00000000000000000 set
+cpu-bind=MASK - hk2n1050, task 18 18 [1219913]: mask 0xf000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 19 19 [1219914]: mask 0xf0000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 20 20 [1219915]: mask 0xf00000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 21 21 [1219916]: mask 0xf000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 22 22 [1219917]: mask 0xf0000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 23 23 [1219918]: mask 0xf00000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 24 24 [1219919]: mask 0xf000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 25 25 [1219920]: mask 0xf0000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 26 26 [1219921]: mask 0xf00000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 27 27 [1219922]: mask 0xf000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 28 28 [1219923]: mask 0xf0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 29 29 [1219924]: mask 0xf00000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 30 30 [1219925]: mask 0xf000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 31 31 [1219926]: mask 0xf0000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 32 32 [1219927]: mask 0xf00000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 33 33 [1219928]: mask 0xf000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 34 34 [1219929]: mask 0xf0000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 35 35 [1219930]: mask 0xf00000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 36 36 [1219931]: mask 0xf000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 37 37 [1219932]: mask 0xf0000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 38 38 [1219933]: mask 0xf00000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 39 39 [1219934]: mask 0xf000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 40 40 [1219935]: mask 0xf0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 41 41 [1219936]: mask 0xf00000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 42 42 [1219937]: mask 0xf000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 43 43 [1219938]: mask 0xf0000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 44 44 [1219939]: mask 0xf00000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 45 45 [1219940]: mask 0xf000000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 46 46 [1219941]: mask 0xf0000000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 47 47 [1219942]: mask 0xf00000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=8
+++ printf TUNE_Onyx_N%03d_R%03d_%s 1 48 smt
++ exportDir=TUNE_Onyx_N001_R048_smt
++ echo '--- [ run TUNE_Onyx_N001_R048_smt: 48 ranks/node x 4 cores x 2 threads, cpu binding threads, fluid 10.00 x 2.50 x 10.00 m, tank 20.00 x 5.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 18:25:03'
++ srun --nodes=1 --ntasks=48 --ntasks-per-node=48 --cpus-per-task=8 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=8 --sim distHaloMode=0 --sim exportDir=TUNE_Onyx_N001_R048_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=2.50 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=5.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1050, task  0  0 [1221034]: mask 0xf00000000000000000000000000000000000000000000000f set
+cpu-bind=MASK - hk2n1050, task  1  1 [1221035]: mask 0xf00000000000000000000000000000000000000000000000f0 set
+cpu-bind=MASK - hk2n1050, task  2  2 [1221036]: mask 0xf00000000000000000000000000000000000000000000000f00 set
+cpu-bind=MASK - hk2n1050, task  3  3 [1221037]: mask 0xf00000000000000000000000000000000000000000000000f000 set
+cpu-bind=MASK - hk2n1050, task  4  4 [1221038]: mask 0xf00000000000000000000000000000000000000000000000f0000 set
+cpu-bind=MASK - hk2n1050, task  5  5 [1221039]: mask 0xf00000000000000000000000000000000000000000000000f00000 set
+cpu-bind=MASK - hk2n1050, task  6  6 [1221040]: mask 0xf00000000000000000000000000000000000000000000000f000000 set
+cpu-bind=MASK - hk2n1050, task  7  7 [1221041]: mask 0xf00000000000000000000000000000000000000000000000f0000000 set
+cpu-bind=MASK - hk2n1050, task  8  8 [1221042]: mask 0xf00000000000000000000000000000000000000000000000f00000000 set
+cpu-bind=MASK - hk2n1050, task  9  9 [1221043]: mask 0xf00000000000000000000000000000000000000000000000f000000000 set
+cpu-bind=MASK - hk2n1050, task 10 10 [1221044]: mask 0xf00000000000000000000000000000000000000000000000f0000000000 set
+cpu-bind=MASK - hk2n1050, task 11 11 [1221045]: mask 0xf00000000000000000000000000000000000000000000000f00000000000 set
+cpu-bind=MASK - hk2n1050, task 12 12 [1221046]: mask 0xf00000000000000000000000000000000000000000000000f000000000000 set
+cpu-bind=MASK - hk2n1050, task 13 13 [1221047]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000 set
+cpu-bind=MASK - hk2n1050, task 14 14 [1221048]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000 set
+cpu-bind=MASK - hk2n1050, task 15 15 [1221049]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000 set
+cpu-bind=MASK - hk2n1050, task 16 16 [1221050]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000 set
+cpu-bind=MASK - hk2n1050, task 17 17 [1221051]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000 set
+cpu-bind=MASK - hk2n1050, task 18 18 [1221052]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 19 19 [1221053]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 20 20 [1221054]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 21 21 [1221055]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 22 22 [1221056]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 23 23 [1221057]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 24 24 [1221058]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 25 25 [1221059]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 26 26 [1221060]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 27 27 [1221061]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 28 28 [1221062]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 29 29 [1221063]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 30 30 [1221064]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 31 31 [1221065]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 32 32 [1221066]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 33 33 [1221067]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 34 34 [1221068]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 35 35 [1221069]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 36 36 [1221070]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 37 37 [1221071]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 38 38 [1221072]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 39 39 [1221073]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 40 40 [1221074]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 41 41 [1221075]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 42 42 [1221076]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 43 43 [1221077]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 44 44 [1221078]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 45 45 [1221079]: mask 0xf00000000000000000000000000000000000000000000000f000000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 46 46 [1221080]: mask 0xf00000000000000000000000000000000000000000000000f0000000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1050, task 47 47 [1221081]: mask 0xf00000000000000000000000000000000000000000000000f00000000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ echo '--- [ job completion ] ---------------------------------------------------------'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'finish time          = 2026-12-09 18:30:07'
++ echo 'exit code            = 0'
++ exit 0
