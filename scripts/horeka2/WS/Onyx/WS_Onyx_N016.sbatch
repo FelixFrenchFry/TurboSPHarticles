@@ -8,7 +8,7 @@
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=03:00:00
+#SBATCH --time=01:00:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
