@@ -3,8 +3,8 @@
 #SBATCH --job-name=EEAAO25_Onyx_N096
 #SBATCH --partition=cpu
 #SBATCH --nodes=96
-#SBATCH --ntasks-per-node=12
-#SBATCH --cpus-per-task=16
+#SBATCH --ntasks-per-node=8
+#SBATCH --cpus-per-task=24
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
@@ -17,9 +17,9 @@
 profile="horeka2/EEAAO25"
 exportDir="EEAAO25_Onyx"
 
-# rank layout: 16 cores per rank (two 8-core CCDs)
-ranksPerNode=12
-coresPerRank=16
+# rank layout: 24 cores per rank (one NUMA domain)
+ranksPerNode=8
+coresPerRank=24
 
 # modules
 module purge
@@ -64,7 +64,7 @@ echo ""
 echo "--- [ run $exportDir: $N_ranks ranks, $ranksPerNode ranks/node x $cpusPerRank cpus ] ---"
 echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
-	--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix \
+	--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix \
 	./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
 	-p "$profile" \
 	--sim maxThreadsSim="$cpusPerRank" \

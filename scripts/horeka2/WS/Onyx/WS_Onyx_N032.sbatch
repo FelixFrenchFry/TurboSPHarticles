@@ -3,8 +3,8 @@
 #SBATCH --job-name=WS_Onyx_N032
 #SBATCH --partition=cpu
 #SBATCH --nodes=32
-#SBATCH --ntasks-per-node=2
-#SBATCH --cpus-per-task=96
+#SBATCH --ntasks-per-node=8
+#SBATCH --cpus-per-task=24
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
@@ -22,7 +22,7 @@ reps=2
 haloModes=(0 1)
 
 # rank layouts: each run as its own job step on the same nodes (cores per node split evenly)
-ranksPerNodeList=(2 4 8)
+ranksPerNodeList=(8)
 coresPerNode=192
 
 # modules
@@ -82,7 +82,7 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $edge x $edge x $width m, tank $tank x $tank x $width m ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
-					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 \
+					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 \
 					./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
 					-p "$profile" \
 					--sim maxThreadsSim="$cpusPerRank" \
