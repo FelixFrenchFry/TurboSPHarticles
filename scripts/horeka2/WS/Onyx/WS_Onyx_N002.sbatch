@@ -19,7 +19,10 @@ blockEdges=(100 200 400)
 reps=2
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
-haloModes=(0 1)
+halo=0
+
+# loadBalanceWeightModel: MemoryWeighted (estimated memory per particle type), ComputeTimeCalibrated (scaled by the measured compute time per rank)
+weightModels=(MemoryWeighted ComputeTimeCalibrated)
 
 # rank layouts: each run as its own job step on the same nodes (cores per node split evenly)
 ranksPerNodeList=(8)
@@ -49,7 +52,8 @@ echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
 echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerNode cores per node)"
 echo "config profile       = $profile"
 echo "block edges          = ${blockEdges[*]} (one block per rank, $reps repetitions)"
-echo "halo modes           = ${haloModes[*]}"
+echo "halo mode            = $halo"
+echo "weight models        = ${weightModels[*]}"
 echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
 echo "working directory    = $(pwd)"
 echo ""
@@ -62,7 +66,7 @@ numactl --hardware
 free -h
 echo ""
 
-# run (rank layouts outermost, repetitions interleaved over the block sizes, halo modes innermost)
+# run (rank layouts outermost, repetitions interleaved over the block sizes, weight models innermost)
 rcAll=0
 for ranksPerNode in "${ranksPerNodeList[@]}"; do
 	N_ranks=$(( SLURM_NNODES * ranksPerNode ))
@@ -76,10 +80,10 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 			width=$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", b * n * 0.01 }')
 			origin="[0.0,0.0,$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }')]"
 
-			for halo in "${haloModes[@]}"; do
-				exportDir=$(printf "WS_Onyx_N%03d_R%03d_B%d_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$n" "$halo" "$rep")
+			for weightModel in "${weightModels[@]}"; do
+				exportDir=$(printf "WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d" "$SLURM_NNODES" "$N_ranks" "$n" "$halo" "$weightModel" "$rep")
 
-				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $edge x $edge x $width m, tank $tank x $tank x $width m ] ---"
+				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, weight model $weightModel, fluid $edge x $edge x $width m, tank $tank x $tank x $width m ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
 					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 \
@@ -87,6 +91,7 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 					-p "$profile" \
 					--sim maxThreadsSim="$cpusPerRank" \
 					--sim distHaloMode="$halo" \
+					--sim loadBalanceWeightModel="$weightModel" \
 					--sim exportDir="$exportDir" \
 					--scene BreakingDam.fluid.origin="$origin" \
 					--scene BreakingDam.fluid.uLen="$edge" \
