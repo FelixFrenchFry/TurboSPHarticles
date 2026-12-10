@@ -17,7 +17,7 @@
 #include "source/simulation/distributed/load_balance.h"
 #include "source/simulation/distributed/repartition_profile_accumulation.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
-#include "source/simulation/GPU/backend/distributed_kernels.cuh"
+#include "source/simulation/GPU/backend/distributed/dist_kernels.cuh"
 #include "source/simulation/GPU/backend/gpu_backend.h"
 #include "source/simulation/GPU/gpu_utils.h"
 #endif

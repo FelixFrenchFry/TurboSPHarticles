@@ -12,7 +12,7 @@
 #include "source/eval/bench/benchmarks.h"
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/parameters_sim.h"
-#include "source/simulation/distributed/fluid_solver_sync_lists.h"
+#include "source/simulation/CPU/backend/distributed/fluid_solver_sync_lists.h"
 #include "neighbor_lists.h"
 #include "rigid_solver.h"
 

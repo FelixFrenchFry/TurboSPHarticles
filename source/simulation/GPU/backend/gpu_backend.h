@@ -14,7 +14,7 @@
 
 // internal
 #include "common.cuh"
-#include "distributed_kernels.cuh"
+#include "distributed/dist_kernels.cuh"
 #include "source/base/helpers.h"
 #include "source/eval/bench/benchmarks.h"
 #include "source/simulation/core/backend_sim.h"
@@ -730,8 +730,7 @@ namespace Sim
 			(void)CheckedLocalParticleCount(N_newF, "GPU fluid capacity");
 			(void)CheckedLocalParticleCount(N_newB, "GPU boundary capacity");
 
-			const uint32_t N_newChunks = (N_newF == 0u)
-				? 0u : ((N_newF - 1u) / GPU::N_SELL_WIDTH) + 1u;
+			const uint32_t N_newChunks = GPU::SellChunkNumTotal(N_newF);
 			const bool needOverflow = d_nbrOverflowFlag_.Size() != 1;
 			const bool needParticlesF = force || N_newF != N_F_ ||
 				d_idF_.Size() != N_newF ||

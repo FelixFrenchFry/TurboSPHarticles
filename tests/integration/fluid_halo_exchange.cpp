@@ -14,6 +14,7 @@
 
 // internal
 #include "source/simulation/CPU/backend/cpu_backend.h"
+#include "source/simulation/CPU/backend/distributed/particle_routing.h"
 #include "source/simulation/distributed/dist_device.h"
 #include "source/simulation/distributed/fluid_solver_sync.h"
 #include "source/simulation/distributed/particle_redistribution.h"

@@ -23,7 +23,7 @@
 
 // internal
 #include "common.cuh"
-#include "distributed_kernels.cuh"
+#include "distributed/dist_kernels.cuh"
 #include "neighbor_search.cuh"
 #include "neighbor_search_kernels.cuh"
 #include "source/base/helpers.h"
@@ -58,11 +58,6 @@ namespace
 
 		uint8_t targetFormat_;
 	};
-
-	__host__ __device__ inline uint32_t SellChunkNumTotal(const uint32_t N_F) noexcept
-	{
-		return (N_F == 0u) ? 0u : ((N_F - 1u) / GPU::N_SELL_WIDTH) + 1u;
-	}
 
 	inline uint32_t QueryCellSlotCount(const uint32_t cellQueryReach)
 	{
@@ -225,7 +220,7 @@ namespace
 	{
 		NeighborSearch_FinalizeScratchLayout layout{};
 		uint64_t cursor = 0;
-		const uint32_t N_chunks = SellChunkNumTotal(N_F);
+		const uint32_t N_chunks = GPU::SellChunkNumTotal(N_F);
 
 		layout.chunkOffsetsScratch = ReserveScratchElems<uint64_t>(
 			cursor, static_cast<uint64_t>(N_chunks) + 1ull);
@@ -503,7 +498,7 @@ namespace
 
 void SimBackend_GPU::FinalizeNeighborLists_Count()
 {
-	const uint32_t N_chunks = SellChunkNumTotal(N_F_);
+	const uint32_t N_chunks = GPU::SellChunkNumTotal(N_F_);
 	const NeighborSearch_FinalizeScratchLayout scratchLayout = BuildFinalizeScratchLayout(N_F_);
 	EnsureNsSharedScratchCapacity(scratchLayout.N_totalBytes);
 	uint64_t* const d_nbrChunkOffsetsScratch = ScratchPtr<uint64_t>(d_nsSharedScratch_, scratchLayout.chunkOffsetsScratch);

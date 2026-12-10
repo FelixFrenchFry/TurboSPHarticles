@@ -1,4 +1,4 @@
-// distributed_kernels.cu
+// dist_kernels.cu
 
 // external
 #include <cuda_runtime.h>
@@ -16,9 +16,9 @@
 #include <thrust/tuple.h>
 
 // internal
-#include "common.cuh"
-#include "distributed_kernels.cuh"
+#include "source/simulation/GPU/backend/common.cuh"
 #include "source/simulation/GPU/gpu_utils.h"
+#include "dist_kernels.cuh"
 
 
 

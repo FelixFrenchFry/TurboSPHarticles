@@ -11,6 +11,12 @@ namespace GPU
 {
 	static constexpr uint32_t N_SELL_WIDTH = 32u;
 
+	// SELL32 chunks holding the given number of fluid particles
+	__host__ __device__ inline uint32_t SellChunkNumTotal(const uint32_t N_F) noexcept
+	{
+		return (N_F == 0u) ? 0u : ((N_F - 1u) / N_SELL_WIDTH) + 1u;
+	}
+
 	// rows of a lane stored next to each other in a SELL32 chunk
 	static constexpr uint32_t N_SELL_ROW_GROUP_SIZE = 4u;
 

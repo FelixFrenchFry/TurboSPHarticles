@@ -1,4 +1,4 @@
-// distributed_kernels.cuh
+// dist_kernels.cuh
 #pragma once
 
 // external
