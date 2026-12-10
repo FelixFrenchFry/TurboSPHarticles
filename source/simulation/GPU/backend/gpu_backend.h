@@ -255,6 +255,10 @@ namespace Sim
 			const Dist::DomainDecompProfileBinning& binning,
 			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
 			Dist::DomainDecompRepartitionProfile& profile) override;
+		void AccumulateOrbLevelProfile(
+			const Dist::OrbLevelProfileQuery& query,
+			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
+			std::vector<uint64_t>& weightBySlotAxisBin) override;
 
 		void ApplyParticleRedistribution(
 			const FluidRedistributionMutation& mutationF,
@@ -520,8 +524,16 @@ namespace Sim
 		PayloadSegmentDeviceStorage redistPayloadsF_{ N_FLUID_PAYLOAD_FIELDS };
 		PayloadSegmentDeviceStorage redistPayloadsB_{ N_BOUNDARY_PAYLOAD_FIELDS };
 		PayloadSegmentDeviceStorage redistPayloadsR_{ N_RIGID_PAYLOAD_FIELDS };
-		// load balancing repartition profile bins of one particle type at a time
+		// load balancing repartition profile bins of one particle type at a time, or the node histograms of one ORB level
 		DeviceBuffer<uint64_t> d_repartitionProfileScratch_;
+		// load balancing ORB level query arrays, indexed like Dist::OrbLevelProfileQuery
+		DeviceBuffer<Dist::DomainDecompLookupOrbNode> d_orbLevelNodes_;
+		DeviceBuffer<uint8_t> d_orbLevelDepth_ByNode_;
+		DeviceBuffer<int32_t> d_orbLevelSlot_ByNode_;
+		DeviceBuffer<float> d_orbLevelBinMin_BySlotAxis_;
+		DeviceBuffer<float> d_orbLevelBinWidthInv_BySlotAxis_;
+		// downloaded node histograms of one ORB level
+		std::vector<uint64_t> h_orbLevelWeightBySlotAxisBin_;
 		// solver sync list build: peer data and the (bucket, global ID, local index) entries of one side at a time
 		// (the per-particle entry counts and ends use the shared particle count scratch)
 		DeviceBuffer<int> d_syncPeerIdx_ByRank_;

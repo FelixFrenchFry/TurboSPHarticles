@@ -34,6 +34,7 @@ namespace Dist
 			const DomainDecompRepartitionProfile& profile,
 			std::span<const double> loadByRank,
 			Base::LoadBalanceWeightModel weightModel) override;
+		bool RepartitionByLevels(const LevelProfileFn& levelProfile) override;
 		void FillLookupData(DomainDecompLookupData& data) const override;
 
 	private:
@@ -45,6 +46,11 @@ namespace Dist
 
 		// cut halo weight ratio required to switch between viable split axes
 		static constexpr float SPLIT_AXIS_SWITCH_RATIO = 1.25f;
+
+		// bins per node axis of the level repartition histograms, halved while a level's bins exceed the budget
+		static constexpr uint32_t LEVEL_BINS_PER_AXIS_MAX = 256;
+		static constexpr uint32_t LEVEL_BINS_PER_AXIS_MIN = 16;
+		static constexpr uint64_t LEVEL_BIN_BUDGET = 3ull * 256ull * 4096ull;
 
 		AABBOrbLayout orbLayout_;
 	};

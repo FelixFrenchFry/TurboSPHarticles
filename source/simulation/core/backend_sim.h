@@ -43,6 +43,7 @@ namespace Dist
 	struct FluidSolverSyncListOutput;
 	struct DomainDecompProfileBinning;
 	struct DomainDecompRepartitionProfile;
+	struct OrbLevelProfileQuery;
 
 } // namespace Dist
 
@@ -224,6 +225,13 @@ namespace Sim
 			const Dist::DomainDecompProfileBinning& binning,
 			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
 			Dist::DomainDecompRepartitionProfile& profile) = 0;
+
+		// adds the owned particles of every particle type to the node histograms of one ORB level query
+		// (rigid particles by their world positions, failures throw)
+		virtual void AccumulateOrbLevelProfile(
+			const Dist::OrbLevelProfileQuery& query,
+			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
+			std::vector<uint64_t>& weightBySlotAxisBin) = 0;
 
 		// compacts retained particles in place through the compaction moves of the latest routing, appends migration + halo particles
 		// (appended fluid particles carry only id, positions, velocities, and pressure, boundary particles stay put without mutationB)

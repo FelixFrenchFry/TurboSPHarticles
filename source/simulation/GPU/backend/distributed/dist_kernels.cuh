@@ -87,6 +87,23 @@ namespace GPU
 		// destinations
 		uint64_t* profileByUnit);
 
+	// adds the particles to the node histograms of one ORB level query, matching Dist::AccumulateOrbLevelProfile
+	// (the query arrays on the device, indexed like Dist::OrbLevelProfileQuery)
+	void Launch_AccumulateOrbLevelProfile(
+		const float* xPos, const float* yPos, const float* zPos,
+		uint32_t N,
+		const Dist::DomainDecompLookupOrbNode* nodes,
+		const uint8_t* depth_ByNode,
+		uint32_t level,
+		const int32_t* slot_ByNode,
+		const float* binMin_BySlotAxis,
+		const float* binWidthInv_BySlotAxis,
+		uint32_t N_binsPerAxis,
+		uint64_t weight,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* weightBySlotAxisBin);
+
 	// lists the owned particles leaving this rank with their new owner, and the outer owned particles, both ascending
 	void Launch_CollectOwnedParticleRoutes(
 		const int* ownerRank_ByOwnedIdx,

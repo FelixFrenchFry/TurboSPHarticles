@@ -951,6 +951,7 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		}
 		Add(usage, MemUsageOf_Vector(h_syncBounds_));
 		Add(usage, MemUsageOf_Vector(h_syncBucketCounts_));
+		Add(usage, MemUsageOf_Vector(h_orbLevelWeightBySlotAxisBin_));
 
 		// finalize
 		Set(record, memSpaceRAM, MemBucket::Misc, usage);
@@ -1134,6 +1135,11 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 			Add(usage, MemUsageOf_DeviceBuffer(payloads->recvFields));
 		}
 		Add(usage, MemUsageOf_DeviceBuffer(d_repartitionProfileScratch_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_orbLevelNodes_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_orbLevelDepth_ByNode_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_orbLevelSlot_ByNode_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_orbLevelBinMin_BySlotAxis_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_orbLevelBinWidthInv_BySlotAxis_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_syncPeerIdx_ByRank_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_syncSendSingleBounds_ByPeer_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_syncSendDoubleBounds_ByPeer_));

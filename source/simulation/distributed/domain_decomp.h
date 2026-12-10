@@ -3,6 +3,7 @@
 
 // external
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -24,6 +25,30 @@ namespace Dist
 		AABB globalBounds;
 		float haloRadius = 0.0f; // complete stored halo extent
 		int N_ranks = 1;
+	};
+
+	// one tree level of a recursive bisection repartition, the owned particles that reach an active node of the level
+	// add their weight to that node's per-axis histograms at [ (slot * 3 + axis) * N_binsPerAxis + bin ]
+	struct OrbLevelProfileQuery
+	{
+		// bisection tree whose cuts above the level are final, root first
+		std::span<const DomainDecompLookupOrbNode> nodes;
+		std::span<const uint8_t> depth_ByNode;
+		uint32_t level = 0;
+
+		// histogram slot of every active node of the level, -1 for every other node
+		std::span<const int32_t> slot_ByNode;
+		uint32_t N_slots = 0;
+		uint32_t N_binsPerAxis = 0;
+
+		// first bin position plus inverse bin width of every slot axis, indexed by [ slot * 3 + axis ]
+		std::span<const float> binMin_BySlotAxis;
+		std::span<const float> binWidthInv_BySlotAxis;
+
+		// particle weight per particle type, scaled by the measured time factor of this rank
+		uint64_t weightF = 0;
+		uint64_t weightB = 0;
+		uint64_t weightR = 0;
 	};
 
 	// interface for domain decomp strategies
@@ -56,6 +81,17 @@ namespace Dist
 			const DomainDecompRepartitionProfile& profile,
 			std::span<const double> loadByRank,
 			Base::LoadBalanceWeightModel weightModel) = 0;
+
+		// fills the globally reduced histograms of one level query, the same on every rank
+		using LevelProfileFn = std::function<void(const OrbLevelProfileQuery& query, std::vector<uint64_t>& weightBySlotAxisBin)>;
+
+		// re-derives the rank subdomains by recursive bisection one tree level at a time, placing each cut
+		// on histograms over its own node (false for strategies without levels, which take the profile instead)
+		virtual bool RepartitionByLevels(const LevelProfileFn& levelProfile)
+		{
+			(void)levelProfile;
+			return false;
+		}
 
 		// copies the owner lookup, halo extents, and neighbor ranks into plain arrays
 		virtual void FillLookupData(DomainDecompLookupData& data) const = 0;

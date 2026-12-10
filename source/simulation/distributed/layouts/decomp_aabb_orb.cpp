@@ -141,6 +141,85 @@ namespace
 		return weight;
 	}
 
+	// split axis plus position of one node from its per-axis weight histograms, axis a binned over [ axisMin[a], axisMax[a] ),
+	// false when no axis has room for two sections of the minimum extent next to the split
+	bool ChooseOrbSplit(
+		const std::array<std::vector<uint64_t>, 3>& axisWeightByBin,
+		const std::array<float, 3>& axisMin,
+		const std::array<float, 3>& axisMax,
+		const AABB& bounds,
+		const int currentAxis,
+		const int N_lowerRanks,
+		const int N_nodeRanks,
+		const float minSectionExtent,
+		const float haloRadius,
+		const float splitAxisSwitchRatio,
+		int& splitAxis,
+		float& splitPosition)
+	{
+		// axes too short for two sections at the minimum extent cannot be split
+		std::array<float, 3> weightedExtents{};
+		std::array<bool, 3> splittableAxes{};
+		std::array<float, 3> splitPositions{};
+		std::array<double, 3> cutHaloWeights{};
+		int widestAxis = -1;
+		for (int axis = 0; axis < 3; axis++)
+		{
+			weightedExtents[axis] = WeightedAxisSpread(
+				axisWeightByBin[axis],
+				(axisMax[axis] - axisMin[axis]) / static_cast<float>(axisWeightByBin[axis].size()));
+			const float lowerLimit = bounds.min[axis] + minSectionExtent;
+			const float upperLimit = bounds.max[axis] - minSectionExtent;
+			splittableAxes[axis] = lowerLimit <= upperLimit;
+			if (!splittableAxes[axis]) { continue; }
+
+			// balanced cut along this axis and the halo weight it creates
+			splitPositions[axis] = MakeBalancedOrbSplitPosition(
+				axisWeightByBin[axis],
+				axisMin[axis], axisMax[axis],
+				bounds.min[axis], bounds.max[axis],
+				N_lowerRanks,
+				N_nodeRanks,
+				minSectionExtent);
+			cutHaloWeights[axis] = CutHaloWeight(
+				axisWeightByBin[axis],
+				axisMin[axis], axisMax[axis],
+				bounds.min[axis], bounds.max[axis],
+				splitPositions[axis],
+				haloRadius);
+
+			if (widestAxis < 0 || weightedExtents[axis] > weightedExtents[widestAxis])
+			{
+				widestAxis = axis;
+			}
+		}
+		if (widestAxis < 0) { return false; }
+
+		// the cut with the least halo weight, ties go to the widest weighted spread
+		int cheapestAxis = widestAxis;
+		for (int axis = 0; axis < 3; axis++)
+		{
+			if (!splittableAxes[axis]) { continue; }
+
+			if (cutHaloWeights[axis] < cutHaloWeights[cheapestAxis] ||
+				(cutHaloWeights[axis] == cutHaloWeights[cheapestAxis] &&
+					weightedExtents[axis] > weightedExtents[cheapestAxis]))
+			{
+				cheapestAxis = axis;
+			}
+		}
+
+		// prefer the current axis to limit particle migration
+		splitAxis = currentAxis;
+		if (!splittableAxes[splitAxis] ||
+			splitAxisSwitchRatio * cutHaloWeights[cheapestAxis] < cutHaloWeights[splitAxis])
+		{
+			splitAxis = cheapestAxis;
+		}
+		splitPosition = splitPositions[splitAxis];
+		return true;
+	}
+
 } // namespace anonymous
 
 void Decomp_AABB_Orb::Build(const DomainDecompInput& input)
@@ -257,7 +336,6 @@ void Decomp_AABB_Orb::Repartition(
 	}
 
 	const AABB globalBounds = orbLayout_.GlobalExtentAABB();
-	const glm::vec3 extents = globalBounds.Extents();
 	const float minSectionExtent = orbLayout_.HaloRadius();
 
 	// fluid, boundary, and rigid particles weighted by the load balance weight model
@@ -294,69 +372,28 @@ void Decomp_AABB_Orb::Repartition(
 		FillBinCoverage(bounds, globalBounds, PROFILE_BIN_COUNT_PER_AXIS, nodeRegion, coverageByBin);
 		AccumulateAxisWeights(weightByBin, PROFILE_BIN_COUNT_PER_AXIS, nodeRegion, coverageByBin, axisWeightByBin);
 
-		// axes too short for two sections at the minimum extent cannot be split
-		std::array<float, 3> weightedExtents{};
-		std::array<bool, 3> splittableAxes{};
-		std::array<float, 3> splitPositions{};
-		std::array<double, 3> cutHaloWeights{};
-		int widestAxis = -1;
-		for (int axis = 0; axis < 3; axis++)
-		{
-			weightedExtents[axis] = WeightedAxisSpread(
-				axisWeightByBin[axis],
-				extents[axis] / static_cast<float>(PROFILE_BIN_COUNT_PER_AXIS));
-			const float lowerLimit = bounds.min[axis] + minSectionExtent;
-			const float upperLimit = bounds.max[axis] - minSectionExtent;
-			splittableAxes[axis] = lowerLimit <= upperLimit;
-			if (!splittableAxes[axis]) { continue; }
-
-			// balanced cut along this axis and the halo weight it creates
-			splitPositions[axis] = MakeBalancedOrbSplitPosition(
-				axisWeightByBin[axis],
-				globalBounds.min[axis], globalBounds.max[axis],
-				bounds.min[axis], bounds.max[axis],
-				nodes[node.lowerNode].rankEnd - node.rankBegin,
-				node.rankEnd - node.rankBegin,
-				minSectionExtent);
-			cutHaloWeights[axis] = CutHaloWeight(
-				axisWeightByBin[axis],
-				globalBounds.min[axis], globalBounds.max[axis],
-				bounds.min[axis], bounds.max[axis],
-				splitPositions[axis],
-				orbLayout_.HaloRadius());
-
-			if (widestAxis < 0 || weightedExtents[axis] > weightedExtents[widestAxis])
-			{
-				widestAxis = axis;
-			}
-		}
 		// keep the current layout if a candidate node has no room for its split
-		if (widestAxis < 0) { return; }
-
-		// the cut with the least halo weight, ties go to the widest weighted spread
-		int cheapestAxis = widestAxis;
-		for (int axis = 0; axis < 3; axis++)
+		int splitAxis = 0;
+		float splitPosition = 0.0f;
+		if (!ChooseOrbSplit(
+			axisWeightByBin,
+			{ globalBounds.min.x, globalBounds.min.y, globalBounds.min.z },
+			{ globalBounds.max.x, globalBounds.max.y, globalBounds.max.z },
+			bounds,
+			node.splitAxis,
+			nodes[node.lowerNode].rankEnd - node.rankBegin,
+			node.rankEnd - node.rankBegin,
+			minSectionExtent,
+			orbLayout_.HaloRadius(),
+			SPLIT_AXIS_SWITCH_RATIO,
+			splitAxis,
+			splitPosition))
 		{
-			if (!splittableAxes[axis]) { continue; }
-
-			if (cutHaloWeights[axis] < cutHaloWeights[cheapestAxis] ||
-				(cutHaloWeights[axis] == cutHaloWeights[cheapestAxis] &&
-					weightedExtents[axis] > weightedExtents[cheapestAxis]))
-			{
-				cheapestAxis = axis;
-			}
-		}
-
-		// prefer the current axis to limit particle migration
-		int splitAxis = node.splitAxis;
-		if (!splittableAxes[splitAxis] ||
-			SPLIT_AXIS_SWITCH_RATIO * cutHaloWeights[cheapestAxis] < cutHaloWeights[splitAxis])
-		{
-			splitAxis = cheapestAxis;
+			return;
 		}
 
 		node.splitAxis = splitAxis;
-		node.splitPosition = splitPositions[splitAxis];
+		node.splitPosition = splitPosition;
 
 		// the minimum extent can round away when added to a node boundary
 		if (!(node.splitPosition > bounds.min[splitAxis] &&
@@ -373,6 +410,165 @@ void Decomp_AABB_Orb::Repartition(
 
 	// rebuild owned and halo extents from new splits
 	orbLayout_.Rebuild(nodes);
+}
+
+bool Decomp_AABB_Orb::RepartitionByLevels(const LevelProfileFn& levelProfile)
+{
+	if (orbLayout_.RankCount() == 0)
+	{
+		throw std::runtime_error(
+			"Cannot repartition Decomp_AABB_Orb before it was built.");
+	}
+
+	const AABB globalBounds = orbLayout_.GlobalExtentAABB();
+	const float minSectionExtent = orbLayout_.HaloRadius();
+
+	// reuse the tree topology, children always follow their parent
+	std::vector<AABBOrbNode> nodes = orbLayout_.Nodes();
+	const uint64_t N_nodes = nodes.size();
+	std::vector<uint8_t> depth_ByNode(N_nodes, 0);
+	uint32_t N_levels = 0;
+	for (uint64_t nodeIdx = 0; nodeIdx != N_nodes; nodeIdx++)
+	{
+		const AABBOrbNode& node = nodes[nodeIdx];
+		if (node.lowerNode < 0) { continue; }
+		depth_ByNode[node.lowerNode] = static_cast<uint8_t>(depth_ByNode[nodeIdx] + 1);
+		depth_ByNode[node.upperNode] = static_cast<uint8_t>(depth_ByNode[nodeIdx] + 1);
+		N_levels = std::max(N_levels, static_cast<uint32_t>(depth_ByNode[nodeIdx]) + 1);
+	}
+
+	std::vector<DomainDecompLookupOrbNode> lookupNodes(N_nodes);
+	for (uint64_t nodeIdx = 0; nodeIdx != N_nodes; nodeIdx++)
+	{
+		const AABBOrbNode& node = nodes[nodeIdx];
+		lookupNodes[nodeIdx] = { node.rankBegin, node.lowerNode, node.upperNode, node.splitAxis, node.splitPosition };
+	}
+	std::vector<AABB> nodeBounds(N_nodes);
+	nodeBounds.front() = globalBounds;
+
+	std::vector<int32_t> slot_ByNode(N_nodes, -1);
+	std::vector<uint64_t> activeNodes;
+	std::vector<float> binMin_BySlotAxis;
+	std::vector<float> binWidthInv_BySlotAxis;
+	std::vector<uint64_t> weightBySlotAxisBin;
+	std::array<std::vector<uint64_t>, 3> axisWeightByBin{};
+
+	// cut of every active node of the current level
+	struct LevelSplit
+	{
+		int axis = 0;
+		float position = 0.0f;
+	};
+	std::vector<LevelSplit> splits;
+
+	for (uint32_t level = 0; level < N_levels; level++)
+	{
+		// the internal nodes of this level, whose bounds follow from the cuts above
+		for (const uint64_t nodeIdx : activeNodes) { slot_ByNode[nodeIdx] = -1; }
+		activeNodes.clear();
+		for (uint64_t nodeIdx = 0; nodeIdx != N_nodes; nodeIdx++)
+		{
+			if (depth_ByNode[nodeIdx] == level && nodes[nodeIdx].lowerNode >= 0) { activeNodes.push_back(nodeIdx); }
+		}
+		if (activeNodes.empty()) { continue; }
+
+		const uint32_t N_slots = static_cast<uint32_t>(activeNodes.size());
+		uint32_t N_bins = LEVEL_BINS_PER_AXIS_MAX;
+		while (N_bins > LEVEL_BINS_PER_AXIS_MIN && 3ull * N_slots * N_bins > LEVEL_BIN_BUDGET) { N_bins /= 2; }
+
+		binMin_BySlotAxis.assign(3ull * N_slots, 0.0f);
+		binWidthInv_BySlotAxis.assign(3ull * N_slots, 0.0f);
+		for (uint32_t slot = 0; slot != N_slots; slot++)
+		{
+			const uint64_t nodeIdx = activeNodes[slot];
+			slot_ByNode[nodeIdx] = static_cast<int32_t>(slot);
+			for (int axis = 0; axis < 3; axis++)
+			{
+				const AABB& bounds = nodeBounds[nodeIdx];
+				binMin_BySlotAxis[3ull * slot + axis] = bounds.min[axis];
+				binWidthInv_BySlotAxis[3ull * slot + axis] =
+					static_cast<float>(N_bins) / (bounds.max[axis] - bounds.min[axis]);
+			}
+		}
+
+		OrbLevelProfileQuery query{};
+		query.nodes = lookupNodes;
+		query.depth_ByNode = depth_ByNode;
+		query.level = level;
+		query.slot_ByNode = slot_ByNode;
+		query.N_slots = N_slots;
+		query.N_binsPerAxis = N_bins;
+		query.binMin_BySlotAxis = binMin_BySlotAxis;
+		query.binWidthInv_BySlotAxis = binWidthInv_BySlotAxis;
+		weightBySlotAxisBin.assign(3ull * N_slots * N_bins, 0);
+		levelProfile(query, weightBySlotAxisBin);
+
+		// keep the current layout when the profile has no weight to balance
+		if (level == 0)
+		{
+			uint64_t totalWeight = 0;
+			for (uint32_t bin = 0; bin != N_bins; bin++) { totalWeight += weightBySlotAxisBin[bin]; }
+			if (totalWeight == 0) { return true; }
+		}
+
+		// cut of every active node from its histograms
+		splits.assign(N_slots, LevelSplit{});
+		for (uint32_t slot = 0; slot != N_slots; slot++)
+		{
+			const uint64_t nodeIdx = activeNodes[slot];
+			const AABBOrbNode& node = nodes[nodeIdx];
+			const AABB& bounds = nodeBounds[nodeIdx];
+			for (int axis = 0; axis < 3; axis++)
+			{
+				const auto first = weightBySlotAxisBin.begin() + static_cast<int64_t>((3ull * slot + axis) * N_bins);
+				axisWeightByBin[axis].assign(first, first + N_bins);
+			}
+
+			// keep the current layout if a node has no room for its split
+			LevelSplit& split = splits[slot];
+			if (!ChooseOrbSplit(
+				axisWeightByBin,
+				{ bounds.min.x, bounds.min.y, bounds.min.z },
+				{ bounds.max.x, bounds.max.y, bounds.max.z },
+				bounds,
+				node.splitAxis,
+				nodes[node.lowerNode].rankEnd - node.rankBegin,
+				node.rankEnd - node.rankBegin,
+				minSectionExtent,
+				orbLayout_.HaloRadius(),
+				SPLIT_AXIS_SWITCH_RATIO,
+				split.axis,
+				split.position))
+			{
+				return true;
+			}
+		}
+
+		// commit the cuts of this level, which the next level's histograms route through
+		for (uint32_t slot = 0; slot != N_slots; slot++)
+		{
+			const uint64_t nodeIdx = activeNodes[slot];
+			AABBOrbNode& node = nodes[nodeIdx];
+			const LevelSplit& split = splits[slot];
+			const AABB bounds = nodeBounds[nodeIdx];
+
+			// the minimum extent can round away when added to a node boundary
+			if (!(split.position > bounds.min[split.axis] && split.position < bounds.max[split.axis])) { return true; }
+
+			node.splitAxis = split.axis;
+			node.splitPosition = split.position;
+			lookupNodes[nodeIdx].splitAxis = split.axis;
+			lookupNodes[nodeIdx].splitPosition = split.position;
+			nodeBounds[node.lowerNode] = bounds;
+			nodeBounds[node.lowerNode].max[split.axis] = split.position;
+			nodeBounds[node.upperNode] = bounds;
+			nodeBounds[node.upperNode].min[split.axis] = split.position;
+		}
+	}
+
+	// rebuild owned and halo extents from new splits
+	orbLayout_.Rebuild(nodes);
+	return true;
 }
 
 void Decomp_AABB_Orb::FillLookupData(DomainDecompLookupData& data) const

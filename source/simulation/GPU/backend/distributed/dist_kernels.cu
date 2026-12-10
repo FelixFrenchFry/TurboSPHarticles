@@ -627,6 +627,40 @@ namespace GPU
 		atomicAdd(&profileByUnit[(static_cast<uint64_t>(binX) * binCountY + binY) * binCountZ + binZ], 1ull);
 	}
 
+	__global__
+	void K_AccumulateOrbLevelProfile(
+		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
+		const uint32_t N,
+		const Dist::DomainDecompLookupOrbNode* __restrict__ nodes,
+		const uint8_t* __restrict__ depth_ByNode,
+		const uint32_t level,
+		const int32_t* __restrict__ slot_ByNode,
+		const float* __restrict__ binMin_BySlotAxis,
+		const float* __restrict__ binWidthInv_BySlotAxis,
+		const uint32_t N_binsPerAxis,
+		const unsigned long long weight,
+		// destinations
+		unsigned long long* __restrict__ weightBySlotAxisBin)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N) { return; }
+
+		const float coordinates[3] = { xPos[i], yPos[i], zPos[i] };
+		const int nodeIdx = Dist::OrbLevelNodeAtPosition(
+			nodes, depth_ByNode, level, coordinates[0], coordinates[1], coordinates[2]);
+		if (nodeIdx < 0) { return; }
+		const int32_t slot = slot_ByNode[nodeIdx];
+		if (slot < 0) { return; }
+
+		for (uint32_t axis = 0; axis < 3; axis++)
+		{
+			const uint32_t slotAxis = 3u * static_cast<uint32_t>(slot) + axis;
+			const uint32_t bin = Dist::OrbLevelBinAtCoordinate(
+				coordinates[axis], binMin_BySlotAxis[slotAxis], binWidthInv_BySlotAxis[slotAxis], N_binsPerAxis);
+			atomicAdd(&weightBySlotAxisBin[static_cast<uint64_t>(slotAxis) * N_binsPerAxis + bin], weight);
+		}
+	}
+
 	// ------------------------------------------------------------------------------------------------
 	// --- [ redistribution payloads ] ----------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
@@ -1421,6 +1455,35 @@ namespace GPU
 			reinterpret_cast<unsigned long long*>(profileByUnit));
 
 		GPU::CheckLastKernel("K_AccumulateRepartitionProfile()");
+	}
+
+	void Launch_AccumulateOrbLevelProfile(
+		const float* xPos, const float* yPos, const float* zPos,
+		const uint32_t N,
+		const Dist::DomainDecompLookupOrbNode* nodes,
+		const uint8_t* depth_ByNode,
+		const uint32_t level,
+		const int32_t* slot_ByNode,
+		const float* binMin_BySlotAxis,
+		const float* binWidthInv_BySlotAxis,
+		const uint32_t N_binsPerAxis,
+		const uint64_t weight,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* weightBySlotAxisBin)
+	{
+		if (N == 0 || weight == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		K_AccumulateOrbLevelProfile<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			xPos, yPos, zPos, N,
+			nodes, depth_ByNode, level, slot_ByNode,
+			binMin_BySlotAxis, binWidthInv_BySlotAxis, N_binsPerAxis,
+			static_cast<unsigned long long>(weight),
+			reinterpret_cast<unsigned long long*>(weightBySlotAxisBin));
+
+		GPU::CheckLastKernel("K_AccumulateOrbLevelProfile()");
 	}
 
 	void Launch_CollectOwnedParticleRoutes(

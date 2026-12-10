@@ -108,6 +108,10 @@ namespace Sim
 			const Dist::DomainDecompProfileBinning& binning,
 			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
 			Dist::DomainDecompRepartitionProfile& profile) override;
+		void AccumulateOrbLevelProfile(
+			const Dist::OrbLevelProfileQuery& query,
+			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
+			std::vector<uint64_t>& weightBySlotAxisBin) override;
 
 		void ApplyParticleRedistribution(
 			const FluidRedistributionMutation& mutationF,

@@ -389,6 +389,81 @@ bool LoadBalanceMgr::Rebalance(
 	const std::vector<double>& loadByRank = loadByRank_;
 	const auto rebalanceStart = std::chrono::steady_clock::now();
 
+	// reduces the domain repartition result across ranks, recording the rebalance time
+	const auto FinishRebalance = [&](const bool repartitionOk)
+	{
+		const bool ok = mpiContext.AllTrue(repartitionOk);
+		lastRebalanceNs_ = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now() - rebalanceStart).count());
+		evaluationsUntilFollowUp_ = REBALANCE_FOLLOW_UP_EVALUATION;
+		return ok;
+	};
+
+	// time measured scales each rank's particle weights by its compute time per weighted load
+	uint64_t timeScale = 1;
+	if (weightModel_ == Base::LoadBalanceWeightModel::ComputeTimeCalibrated)
+	{
+		std::array<double, 2> globalSums{ computeTimeAvgNs_, weightedLoadAvg_ };
+		mpiContext.AllReduceSumDoubles(globalSums);
+		timeScale = ComputeTimeCalibratedProfileScale(
+			computeTimeAvgNs_, weightedLoadAvg_, globalSums[0], globalSums[1]);
+
+		std::vector<double> scaleByRank;
+		mpiContext.AllGatherDouble(static_cast<double>(timeScale), scaleByRank);
+		if (mpiContext.IsRoot())
+		{
+			const auto [minScale, maxScale] = std::minmax_element(scaleByRank.begin(), scaleByRank.end());
+			SPDLOG_INFO("Load balance time factors min/max = {:.2f}/{:.2f}.",
+				*minScale / TIME_PROFILE_SCALE_ONE, *maxScale / TIME_PROFILE_SCALE_ONE);
+		}
+	}
+
+	// strategies with levels place every cut on histograms over its own node, summed across ranks level by level
+	bool repartitionedByLevels = false;
+	try
+	{
+		const ParticleTypeWeights weights = ParticleTypeWeightsOf(weightModel_);
+		repartitionedByLevels = domainDecomp.RepartitionByLevels(
+			[&](const OrbLevelProfileQuery& query, std::vector<uint64_t>& weightBySlotAxisBin)
+		{
+			OrbLevelProfileQuery weightedQuery = query;
+			weightedQuery.weightF = weights.weightF * timeScale;
+			weightedQuery.weightB = weights.weightB * timeScale;
+			weightedQuery.weightR = weights.weightR * timeScale;
+
+			bool levelOk = true;
+			try
+			{
+				distParticleBackend.AccumulateOrbLevelProfile(
+					weightedQuery, N_ownedF, N_ownedB, N_ownedR, weightBySlotAxisBin);
+			}
+			catch (const std::exception& ex)
+			{
+				if (failMsg) { *failMsg = ex.what(); }
+				levelOk = false;
+			}
+			if (!mpiContext.AllTrue(levelOk))
+			{
+				throw std::runtime_error("Load balancing level profile failed on a rank.");
+			}
+			mpiContext.AllReduceSumUint64s(weightBySlotAxisBin);
+		});
+		if (repartitionedByLevels)
+		{
+			if (!domainDecomp.IsValidForRankCount(mpiContext.Size()))
+			{
+				throw std::runtime_error("Load balancing produced an invalid domain decomposition.");
+			}
+			distParticleBackend.SetDomainDecomp(domainDecomp, mpiContext.Rank(), mpiContext.Size());
+		}
+	}
+	catch (const std::exception& ex)
+	{
+		if (failMsg && failMsg->empty()) { *failMsg = ex.what(); }
+		localOk = false;
+	}
+	if (repartitionedByLevels || !localOk) { return FinishRebalance(localOk); }
+
 	// build and combine the strategy-defined spatial particle profile
 	DomainDecompRepartitionProfile& profile = repartitionProfile_;
 	try
@@ -409,24 +484,10 @@ bool LoadBalanceMgr::Rebalance(
 		// time measured scales each rank's bins by its compute time per weighted load
 		if (weightModel_ == Base::LoadBalanceWeightModel::ComputeTimeCalibrated)
 		{
-			std::array<double, 2> globalSums{ computeTimeAvgNs_, weightedLoadAvg_ };
-			mpiContext.AllReduceSumDoubles(globalSums);
-
-			const uint64_t scale = ComputeTimeCalibratedProfileScale(
-				computeTimeAvgNs_, weightedLoadAvg_, globalSums[0], globalSums[1]);
 			for (std::vector<uint64_t>* bins :
 				{ &profile.ownedFluidByUnit, &profile.ownedBoundaryByUnit, &profile.ownedRigidByUnit })
 			{
-				for (uint64_t& bin : *bins) { bin *= scale; }
-			}
-
-			std::vector<double> scaleByRank;
-			mpiContext.AllGatherDouble(static_cast<double>(scale), scaleByRank);
-			if (mpiContext.IsRoot())
-			{
-				const auto [minScale, maxScale] = std::minmax_element(scaleByRank.begin(), scaleByRank.end());
-				SPDLOG_INFO("Load balance time factors min/max = {:.2f}/{:.2f}.",
-					*minScale / TIME_PROFILE_SCALE_ONE, *maxScale / TIME_PROFILE_SCALE_ONE);
+				for (uint64_t& bin : *bins) { bin *= timeScale; }
 			}
 		}
 
@@ -447,12 +508,7 @@ bool LoadBalanceMgr::Rebalance(
 		localOk = false;
 	}
 
-	// reduce the domain repartition result across ranks
-	const bool ok = mpiContext.AllTrue(localOk);
-	lastRebalanceNs_ = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-		std::chrono::steady_clock::now() - rebalanceStart).count());
-	evaluationsUntilFollowUp_ = REBALANCE_FOLLOW_UP_EVALUATION;
-	return ok;
+	return FinishRebalance(localOk);
 }
 
 Mem::MemUsage LoadBalanceMgr::GetScratchMemoryUsage() const

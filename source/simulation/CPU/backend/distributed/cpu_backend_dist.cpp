@@ -18,6 +18,7 @@
 #include "source/simulation/CPU/backend/neighbor_lists.h"
 #include "source/simulation/CPU/backend/neighbor_search.h"
 #include "source/simulation/distributed/repartition_profile_accumulation.h"
+#include "orb_level_profile_accumulation.h"
 #include "particle_routing.h"
 
 
@@ -501,6 +502,41 @@ void SimBackend_CPU::BuildOwnedRepartitionProfile(
 			.z = std::span<const float>(zPosR_.data(), N_ownedR)
 		},
 		binning, profile.ownedRigidByUnit, "rigid");
+}
+
+void SimBackend_CPU::AccumulateOrbLevelProfile(
+	const Dist::OrbLevelProfileQuery& query,
+	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
+	std::vector<uint64_t>& weightBySlotAxisBin)
+{
+	if (N_ownedF > N_F_ || N_ownedB > N_B_ || N_ownedR > N_R_)
+	{
+		throw std::runtime_error("Owned particle counts exceed the backend particle counts.");
+	}
+	if (weightBySlotAxisBin.size() != 3ull * query.N_slots * query.N_binsPerAxis)
+	{
+		throw std::runtime_error("ORB level profile bins do not match the level query.");
+	}
+
+	// bin the owned particles of every particle type, the rigid ones by their world positions
+	Dist::AccumulateOrbLevelProfile(
+		query,
+		std::span<const float>(xPosF_.data(), N_ownedF),
+		std::span<const float>(yPosF_.data(), N_ownedF),
+		std::span<const float>(zPosF_.data(), N_ownedF),
+		query.weightF, weightBySlotAxisBin, "fluid");
+	Dist::AccumulateOrbLevelProfile(
+		query,
+		std::span<const float>(xPosB_.data(), N_ownedB),
+		std::span<const float>(yPosB_.data(), N_ownedB),
+		std::span<const float>(zPosB_.data(), N_ownedB),
+		query.weightB, weightBySlotAxisBin, "boundary");
+	Dist::AccumulateOrbLevelProfile(
+		query,
+		std::span<const float>(xPosR_.data(), N_ownedR),
+		std::span<const float>(yPosR_.data(), N_ownedR),
+		std::span<const float>(zPosR_.data(), N_ownedR),
+		query.weightR, weightBySlotAxisBin, "rigid");
 }
 
 void SimBackend_CPU::ApplyParticleRedistribution(

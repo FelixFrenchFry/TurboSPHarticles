@@ -589,6 +589,77 @@ void SimBackend_GPU::AccumulateRepartitionProfileOnDevice(
 	GPU::StreamSync(stream_);
 }
 
+void SimBackend_GPU::AccumulateOrbLevelProfile(
+	const Dist::OrbLevelProfileQuery& query,
+	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
+	std::vector<uint64_t>& weightBySlotAxisBin)
+{
+	if (N_ownedF > N_F_ || N_ownedB > N_B_ || N_ownedR > N_R_)
+	{
+		throw std::runtime_error("Owned particle counts exceed the backend particle counts.");
+	}
+	if (weightBySlotAxisBin.size() != 3ull * query.N_slots * query.N_binsPerAxis)
+	{
+		throw std::runtime_error("ORB level profile bins do not match the level query.");
+	}
+
+	// positions are checked once per repartition, at the root level
+	if (query.level == 0)
+	{
+		if (GPU::Launch_CountNonFinitePositions(d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), N_ownedF, stream_) > 0)
+		{
+			throw std::runtime_error("Cannot build an ORB level profile from an invalid fluid particle position.");
+		}
+		if (GPU::Launch_CountNonFinitePositions(d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(), N_ownedB, stream_) > 0)
+		{
+			throw std::runtime_error("Cannot build an ORB level profile from an invalid boundary particle position.");
+		}
+		if (GPU::Launch_CountNonFinitePositions(d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(), N_ownedR, stream_) > 0)
+		{
+			throw std::runtime_error("Cannot build an ORB level profile from an invalid rigid particle position.");
+		}
+	}
+
+	// upload the query arrays, then bin the owned particles of every particle type, the rigid ones by their world positions
+	d_orbLevelNodes_.Resize(query.nodes.size());
+	d_orbLevelDepth_ByNode_.Resize(query.depth_ByNode.size());
+	d_orbLevelSlot_ByNode_.Resize(query.slot_ByNode.size());
+	d_orbLevelBinMin_BySlotAxis_.Resize(query.binMin_BySlotAxis.size());
+	d_orbLevelBinWidthInv_BySlotAxis_.Resize(query.binWidthInv_BySlotAxis.size());
+	GPU::Copy_HostToDevice(d_orbLevelNodes_.Data(), query.nodes.data(), query.nodes.size(), stream_);
+	GPU::Copy_HostToDevice(d_orbLevelDepth_ByNode_.Data(), query.depth_ByNode.data(), query.depth_ByNode.size(), stream_);
+	GPU::Copy_HostToDevice(d_orbLevelSlot_ByNode_.Data(), query.slot_ByNode.data(), query.slot_ByNode.size(), stream_);
+	GPU::Copy_HostToDevice(
+		d_orbLevelBinMin_BySlotAxis_.Data(), query.binMin_BySlotAxis.data(), query.binMin_BySlotAxis.size(), stream_);
+	GPU::Copy_HostToDevice(
+		d_orbLevelBinWidthInv_BySlotAxis_.Data(), query.binWidthInv_BySlotAxis.data(), query.binWidthInv_BySlotAxis.size(), stream_);
+
+	const uint64_t N_bins = weightBySlotAxisBin.size();
+	d_repartitionProfileScratch_.Resize(N_bins);
+	GPU::MemsetZero(d_repartitionProfileScratch_.Data(), N_bins, stream_);
+	GPU::Launch_AccumulateOrbLevelProfile(
+		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), N_ownedF,
+		d_orbLevelNodes_.Data(), d_orbLevelDepth_ByNode_.Data(), query.level, d_orbLevelSlot_ByNode_.Data(),
+		d_orbLevelBinMin_BySlotAxis_.Data(), d_orbLevelBinWidthInv_BySlotAxis_.Data(), query.N_binsPerAxis,
+		query.weightF, stream_, d_repartitionProfileScratch_.Data());
+	GPU::Launch_AccumulateOrbLevelProfile(
+		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(), N_ownedB,
+		d_orbLevelNodes_.Data(), d_orbLevelDepth_ByNode_.Data(), query.level, d_orbLevelSlot_ByNode_.Data(),
+		d_orbLevelBinMin_BySlotAxis_.Data(), d_orbLevelBinWidthInv_BySlotAxis_.Data(), query.N_binsPerAxis,
+		query.weightB, stream_, d_repartitionProfileScratch_.Data());
+	GPU::Launch_AccumulateOrbLevelProfile(
+		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(), N_ownedR,
+		d_orbLevelNodes_.Data(), d_orbLevelDepth_ByNode_.Data(), query.level, d_orbLevelSlot_ByNode_.Data(),
+		d_orbLevelBinMin_BySlotAxis_.Data(), d_orbLevelBinWidthInv_BySlotAxis_.Data(), query.N_binsPerAxis,
+		query.weightR, stream_, d_repartitionProfileScratch_.Data());
+
+	// add the device bins to the level bins
+	h_orbLevelWeightBySlotAxisBin_.resize(N_bins);
+	GPU::Copy_DeviceToHost(h_orbLevelWeightBySlotAxisBin_.data(), d_repartitionProfileScratch_.Data(), N_bins, stream_);
+	GPU::StreamSync(stream_);
+	for (uint64_t bin = 0; bin != N_bins; bin++) { weightBySlotAxisBin[bin] += h_orbLevelWeightBySlotAxisBin_[bin]; }
+}
+
 void SimBackend_GPU::ApplyParticleRedistribution(
 	const FluidRedistributionMutation& mutationF,
 	const BoundaryRedistributionMutation* mutationB,

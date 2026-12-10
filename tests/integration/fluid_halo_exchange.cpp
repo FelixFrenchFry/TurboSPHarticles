@@ -504,6 +504,9 @@ namespace
 		void BuildOwnedRepartitionProfile(
 			const Dist::DomainDecompProfileBinning&, uint32_t, uint32_t, uint32_t,
 			Dist::DomainDecompRepartitionProfile&) override {}
+		void AccumulateOrbLevelProfile(
+			const Dist::OrbLevelProfileQuery&, uint32_t, uint32_t, uint32_t,
+			std::vector<uint64_t>&) override {}
 		void ApplyParticleRedistribution(
 			const Sim::FluidRedistributionMutation&,
 			const Sim::BoundaryRedistributionMutation*,

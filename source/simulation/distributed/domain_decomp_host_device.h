@@ -78,6 +78,37 @@ namespace Dist
 		return nodes[nodeIdx].rankBegin;
 	}
 
+	// node of an ORB tree level holding the position, -1 when it ends in a leaf above the level
+	template <typename OrbNode>
+	TSP_HOST_DEVICE inline int OrbLevelNodeAtPosition(
+		const OrbNode* nodes,
+		const uint8_t* depth_ByNode,
+		const uint32_t level,
+		const float x, const float y, const float z)
+	{
+		int nodeIdx = 0;
+		while (depth_ByNode[nodeIdx] < level)
+		{
+			const OrbNode& node = nodes[nodeIdx];
+			if (node.lowerNode < 0) { return -1; }
+
+			nodeIdx = AxisCoordinate(x, y, z, node.splitAxis) < node.splitPosition ? node.lowerNode : node.upperNode;
+		}
+		return nodeIdx;
+	}
+
+	// bin of a coordinate in one axis histogram of an ORB tree level node, positions outside the node in its edge bins
+	TSP_HOST_DEVICE inline uint32_t OrbLevelBinAtCoordinate(
+		const float coordinate,
+		const float binMin,
+		const float binWidthInv,
+		const uint32_t N_binsPerAxis)
+	{
+		const float binPosition = (coordinate - binMin) * binWidthInv;
+		if (!(binPosition > 0.0f)) { return 0; }
+		return binPosition < static_cast<float>(N_binsPerAxis - 1) ? static_cast<uint32_t>(binPosition) : N_binsPerAxis - 1;
+	}
+
 	// Skilling 2004, axes to the transposed Hilbert index, interleaved into one key
 	TSP_HOST_DEVICE inline uint64_t SfcHilbertKey(const uint32_t cellX, const uint32_t cellY, const uint32_t cellZ, const uint32_t keyBits)
 	{
