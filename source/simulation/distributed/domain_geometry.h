@@ -2,6 +2,7 @@
 #pragma once
 
 // external
+#include <algorithm>
 #include <glm/vec3.hpp>
 
 
@@ -23,7 +24,25 @@ namespace Dist
 		[[nodiscard]] AABB ExtendedAtGlobalBounds(const AABB& globalBounds) const;
 
 		// shrinks one face past the other box, along the axis and side that removes the least
-		[[nodiscard]] AABB ClippedOff(const AABB& other) const;
+		// (inline for the backends, which build without the distributed sources when MPI is off)
+		[[nodiscard]] AABB ClippedOff(const AABB& other) const
+		{
+			int clipAxis = 0;
+			bool clipLower = true;
+			float minRemoved = other.max[0] - min[0];
+			for (int axis = 0; axis != 3; axis++)
+			{
+				const float removedLower = other.max[axis] - min[axis];
+				const float removedUpper = max[axis] - other.min[axis];
+				if (removedLower < minRemoved) { minRemoved = removedLower; clipAxis = axis; clipLower = true; }
+				if (removedUpper < minRemoved) { minRemoved = removedUpper; clipAxis = axis; clipLower = false; }
+			}
+
+			AABB bounds = *this;
+			if (clipLower) { bounds.min[clipAxis] = std::max(min[clipAxis], other.max[clipAxis]); }
+			else { bounds.max[clipAxis] = std::min(max[clipAxis], other.min[clipAxis]); }
+			return bounds;
+		}
 
 		// called per particle and halo destination by the particle routing
 		// (link-time optimization is off in CUDA builds)

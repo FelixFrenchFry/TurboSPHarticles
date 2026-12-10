@@ -51,22 +51,3 @@ AABB AABB::ExtendedAtGlobalBounds(const AABB& globalBounds) const
 	}
 	return bounds;
 }
-
-AABB AABB::ClippedOff(const AABB& other) const
-{
-	int clipAxis = 0;
-	bool clipLower = true;
-	float minRemoved = other.max[0] - min[0];
-	for (int axis = 0; axis != 3; axis++)
-	{
-		const float removedLower = other.max[axis] - min[axis];
-		const float removedUpper = max[axis] - other.min[axis];
-		if (removedLower < minRemoved) { minRemoved = removedLower; clipAxis = axis; clipLower = true; }
-		if (removedUpper < minRemoved) { minRemoved = removedUpper; clipAxis = axis; clipLower = false; }
-	}
-
-	AABB bounds = *this;
-	if (clipLower) { bounds.min[clipAxis] = std::max(min[clipAxis], other.max[clipAxis]); }
-	else { bounds.max[clipAxis] = std::min(max[clipAxis], other.min[clipAxis]); }
-	return bounds;
-}
