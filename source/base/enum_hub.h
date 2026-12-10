@@ -159,7 +159,8 @@ namespace Base
 	enum class LoadBalanceTrigger : uint8_t
 	{
 		Periodic,               // 0
-		SustainedImbalance      // 1
+		SustainedImbalance,     // 1
+		CostBenefit             // 2
 		// TODO: separate between periodic with and without threshold checked at each period?
 	};
 	constexpr const char* ToCString(const LoadBalanceTrigger v) noexcept
@@ -170,6 +171,8 @@ namespace Base
 			return "Periodic";
 		case LoadBalanceTrigger::SustainedImbalance:
 			return "SustainedImbalance";
+		case LoadBalanceTrigger::CostBenefit:
+			return "CostBenefit";
 		}
 		return "LoadBalanceTrigger::<unknown>";
 	}

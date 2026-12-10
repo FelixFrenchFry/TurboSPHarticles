@@ -3,6 +3,7 @@
 // external
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
@@ -115,6 +116,51 @@ bool SustainedImbalanceTrigger::ShouldRebalance(const LoadBalanceSnapshot& snaps
 	return true;
 }
 
+CostBenefitTrigger::CostBenefitTrigger(
+	const double imbalanceThreshold,
+	const uint32_t cooldownSteps)
+	: imbalanceThreshold_(imbalanceThreshold)
+	, cooldownSteps_(cooldownSteps)
+{
+	if (!std::isfinite(imbalanceThreshold_) || imbalanceThreshold_ < 0.0)
+	{
+		throw std::runtime_error(
+			"Cost-benefit load balance threshold must be finite and non-negative.");
+	}
+}
+
+const char* CostBenefitTrigger::Name() const
+{
+	return "CostBenefit";
+}
+
+bool CostBenefitTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
+{
+	stepsSinceRebalance_ += 1;
+
+	// a step without measured compute times has no lost time to weigh against a cost
+	if (!(snapshot.meanComputeTimeNs > 0.0)) { return false; }
+
+	// imbalance above the threshold costs its share of every mean step
+	const double excessImbalance = std::max(snapshot.relativeImbalance - imbalanceThreshold_, 0.0);
+	lostTimeNs_ += excessImbalance * snapshot.meanComputeTimeNs;
+
+	// one mean step stands in for the cost before the first measured rebalance
+	const double rebalanceCostNs = snapshot.rebalanceCostNs > 0.0
+		? snapshot.rebalanceCostNs
+		: snapshot.meanComputeTimeNs;
+	if (stepsSinceRebalance_ <= cooldownSteps_ ||
+		excessImbalance <= 0.0 ||
+		lostTimeNs_ < rebalanceCostNs)
+	{
+		return false;
+	}
+
+	lostTimeNs_ = 0.0;
+	stepsSinceRebalance_ = 0;
+	return true;
+}
+
 std::unique_ptr<IRebalanceTrigger> Dist::MakeRebalanceTrigger(
 	const Base::LoadBalanceTrigger method,
 	const uint32_t intervalSteps,
@@ -130,6 +176,10 @@ std::unique_ptr<IRebalanceTrigger> Dist::MakeRebalanceTrigger(
 		return std::make_unique<SustainedImbalanceTrigger>(
 			imbalanceThreshold,
 			sustainSteps,
+			cooldownSteps);
+	case Base::LoadBalanceTrigger::CostBenefit:
+		return std::make_unique<CostBenefitTrigger>(
+			imbalanceThreshold,
 			cooldownSteps);
 	}
 
@@ -149,6 +199,7 @@ bool LoadBalanceMgr::Configure(
 	weightedLoadAvg_ = 0.0;
 	N_computeTimeSamples_ = 0;
 	prevWeightedLoad_ = 0.0;
+	lastRebalanceNs_ = 0;
 	if (!Enabled()) { return true; }
 
 	try
@@ -231,16 +282,21 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	{
 		*failMsg = "Load balance manager has no rebalance trigger.";
 	}
-	// integer loads reduce exactly in any order, identical on every rank
+	// integer loads plus times reduce exactly in any order, identical on every rank
 	// (the last maximum flags a failed evaluation on any rank)
-	std::array<uint64_t, 2> maxValues
+	std::array<uint64_t, 3> maxValues
 	{
 		localOk ? static_cast<uint64_t>(std::llround(localLoad)) : 0,
+		lastRebalanceNs_,
 		localOk ? 0u : 1u
 	};
-	std::array<uint64_t, 1> sumValues{ maxValues[0] };
+	std::array<uint64_t, 2> sumValues
+	{
+		maxValues[0],
+		localSample.computeTimeNs
+	};
 	mpiContext.AllReduceMaxSumUint64s(maxValues, sumValues);
-	if (maxValues[1] != 0)
+	if (maxValues[2] != 0)
 	{
 		if (failMsg && failMsg->empty())
 		{
@@ -249,8 +305,9 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 		return false;
 	}
 
-	// build trigger inputs from the reduced loads
-	const double meanLoad = static_cast<double>(sumValues[0]) / static_cast<double>(mpiContext.Size());
+	// build trigger inputs from the reduced loads plus times
+	const double N_ranks = static_cast<double>(mpiContext.Size());
+	const double meanLoad = static_cast<double>(sumValues[0]) / N_ranks;
 	const double maxLoad = static_cast<double>(maxValues[0]);
 	const double relativeImbalance = meanLoad > 0.0
 		? maxLoad / meanLoad - 1.0
@@ -262,7 +319,9 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 		.step = localSample.step,
 		.meanLoad = meanLoad,
 		.maxLoad = maxLoad,
-		.relativeImbalance = relativeImbalance
+		.relativeImbalance = relativeImbalance,
+		.meanComputeTimeNs = static_cast<double>(sumValues[1]) / N_ranks,
+		.rebalanceCostNs = static_cast<double>(maxValues[1])
 	};
 
 	// every rank evaluates the trigger on the same reduced values, without a broadcast
@@ -288,6 +347,7 @@ bool LoadBalanceMgr::Rebalance(
 	if (failMsg) { failMsg->clear(); }
 	bool localOk = true;
 	const std::vector<double>& loadByRank = loadByRank_;
+	const auto rebalanceStart = std::chrono::steady_clock::now();
 
 	// build and combine the strategy-defined spatial particle profile
 	DomainDecompRepartitionProfile& profile = repartitionProfile_;
@@ -348,7 +408,10 @@ bool LoadBalanceMgr::Rebalance(
 	}
 
 	// reduce the domain repartition result across ranks
-	return mpiContext.AllTrue(localOk);
+	const bool ok = mpiContext.AllTrue(localOk);
+	lastRebalanceNs_ = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now() - rebalanceStart).count());
+	return ok;
 }
 
 Mem::MemUsage LoadBalanceMgr::GetScratchMemoryUsage() const

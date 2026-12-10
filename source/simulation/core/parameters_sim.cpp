@@ -255,6 +255,8 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 					{ out = Base::LoadBalanceTrigger::Periodic; return true; }
 				if (s == "SustainedImbalance")
 					{ out = Base::LoadBalanceTrigger::SustainedImbalance; return true; }
+				if (s == "CostBenefit")
+					{ out = Base::LoadBalanceTrigger::CostBenefit; return true; }
 				return false;
 			}
 			else if (v.is_number_integer())
@@ -267,6 +269,9 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 					return true;
 				case 1:
 					out = Base::LoadBalanceTrigger::SustainedImbalance;
+					return true;
+				case 2:
+					out = Base::LoadBalanceTrigger::CostBenefit;
 					return true;
 				default:
 					return false;

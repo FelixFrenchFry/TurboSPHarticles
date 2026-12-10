@@ -57,6 +57,10 @@ namespace Dist
 		double meanLoad = 0.0;
 		double maxLoad = 0.0;
 		double relativeImbalance = 0.0;
+
+		// mean rank compute time of the previous step, plus the wall time of the latest rebalance
+		double meanComputeTimeNs = 0.0;
+		double rebalanceCostNs = 0.0;
 	};
 
 	class IRebalanceTrigger
@@ -106,6 +110,27 @@ namespace Dist
 		uint32_t cooldownRemaining_ = 0;
 	};
 
+	// decides to rebalance once the time lost to imbalance above the threshold since the last rebalance exceeds its cost
+	class CostBenefitTrigger final : public IRebalanceTrigger
+	{
+	public:
+
+		CostBenefitTrigger(
+			double imbalanceThreshold,
+			uint32_t cooldownSteps);
+
+		const char* Name() const override;
+		bool ShouldRebalance(const LoadBalanceSnapshot& snapshot) override;
+
+	private:
+
+		double imbalanceThreshold_ = 0.0;
+		uint32_t cooldownSteps_ = 0;
+
+		double lostTimeNs_ = 0.0; // time lost to imbalance above the threshold since the last rebalance
+		uint32_t stepsSinceRebalance_ = 0;
+	};
+
 	std::unique_ptr<IRebalanceTrigger> MakeRebalanceTrigger(
 		Base::LoadBalanceTrigger method,
 		uint32_t intervalSteps,
@@ -146,6 +171,8 @@ namespace Dist
 		std::unique_ptr<IRebalanceTrigger> rebalanceTrigger_{ nullptr };
 		Base::LoadBalanceWeightModel weightModel_ =
 			Base::LoadBalanceWeightModel::Disabled;
+
+		uint64_t lastRebalanceNs_ = 0; // wall time of the latest rebalance on this rank
 
 		// moving averages of the compute time and the weighted load of the same steps
 		double computeTimeAvgNs_ = 0.0;
