@@ -224,11 +224,6 @@ namespace GPU
 		__host__ __device__ bool operator()(const uint8_t chunkFlag) const { return chunkFlag == 0u; }
 	};
 
-	struct IsRemainingTailParticle
-	{
-		__host__ __device__ bool operator()(const uint8_t tailFlag) const { return tailFlag == 0u; }
-	};
-
 	// ------------------------------------------------------------------------------------------------
 	// --- [ domain decomp lookups ] ------------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
@@ -553,39 +548,42 @@ namespace GPU
 		segmentLocalIdxs[routeIdx] = haloLocalIdxs[haloRouteIdx];
 	}
 
-	// flags the departing particles of the old tail [ N_retained, N_oldOwned ), the ones after the holes
+	// holes in order take the retained particles of the old tail from the top down, skipping its departing particles
+	// (the holes lead the ascending departing local indices, the last hole writes the move count)
 	__global__
-	void K_FlagDepartingTailParticles(
+	void K_BuildCompactionMoves(
 		const uint32_t* __restrict__ departingLocalIdxs,
-		const uint32_t N_holes,
 		const uint32_t N_departing,
 		const uint32_t N_retained,
+		const uint32_t N_oldOwned,
 		// destinations
-		uint8_t* __restrict__ tailFlags)
+		Sync::ParticleCompactionMove* __restrict__ compactionMoves,
+		uint32_t* __restrict__ N_compactionMoves)
 	{
-		const uint32_t departingIdx = N_holes + blockIdx.x * blockDim.x + threadIdx.x;
+		const uint32_t departingIdx = blockIdx.x * blockDim.x + threadIdx.x;
 		if (departingIdx >= N_departing) { return; }
 
-		tailFlags[departingLocalIdxs[departingIdx] - N_retained] = 1u;
-	}
+		const bool isHole = departingLocalIdxs[departingIdx] < N_retained;
+		if (departingIdx == 0 && !isHole) { *N_compactionMoves = 0; }
+		if (!isHole) { return; }
+		if (departingIdx + 1 == N_departing || departingLocalIdxs[departingIdx + 1] >= N_retained) { *N_compactionMoves = departingIdx + 1; }
+		const uint32_t holeIdx = departingIdx;
 
-	// every hole takes a remaining tail particle, where the first hole takes the highest one
-	// (the remaining tail particles listed in ascending order, as offsets into the old tail)
-	__global__
-	void K_FillCompactionMoves(
-		const uint32_t* __restrict__ departingLocalIdxs,
-		const uint32_t* __restrict__ tailSources,
-		const uint32_t N_holes,
-		const uint32_t N_retained,
-		// destinations
-		Sync::ParticleCompactionMove* __restrict__ compactionMoves)
-	{
-		const uint32_t holeIdx = blockIdx.x * blockDim.x + threadIdx.x;
-		if (holeIdx >= N_holes) { return; }
+		// departing tail particles above the retained particle of this hole, a run at the top of the list found by binary search
+		// (departing index d is above it while departingLocalIdxs[d] + holeIdx >= N_retained + d)
+		uint32_t N_departingAbove = 0;
+		uint32_t N_departingAboveMax = N_departing - 1 - holeIdx;
+		while (N_departingAbove < N_departingAboveMax)
+		{
+			const uint32_t mid = (N_departingAbove + N_departingAboveMax) / 2;
+			const uint32_t candidateIdx = N_departing - 1 - mid;
+			if (departingLocalIdxs[candidateIdx] + holeIdx >= N_retained + candidateIdx) { N_departingAbove = mid + 1; }
+			else { N_departingAboveMax = mid; }
+		}
 
 		Sync::ParticleCompactionMove& move = compactionMoves[holeIdx];
 		move.newLocalIdx = departingLocalIdxs[holeIdx];
-		move.oldLocalIdx = N_retained + tailSources[N_holes - 1 - holeIdx];
+		move.oldLocalIdx = N_oldOwned - 1 - holeIdx - N_departingAbove;
 	}
 
 	// ------------------------------------------------------------------------------------------------
@@ -1622,47 +1620,24 @@ namespace GPU
 			thrust::device_pointer_cast(segmentBegins));
 	}
 
-	uint32_t Launch_BuildCompactionMoves(
+	void Launch_BuildCompactionMoves(
 		const uint32_t* departingLocalIdxs, const uint32_t N_departing, const uint32_t N_oldOwned,
 		cudaStream_t stream,
-		uint8_t* tailFlagsScratch,
-		uint32_t* tailSourcesScratch,
 		// destinations
-		Sync::ParticleCompactionMove* compactionMoves)
+		Sync::ParticleCompactionMove* compactionMoves,
+		uint32_t* N_compactionMoves)
 	{
-		if (N_departing == 0) { return 0; }
-
-		// departing particles inside the retained prefix leave the holes, which precede the departing tail
-		const uint32_t N_retained = N_oldOwned - N_departing;
-		const thrust::device_ptr<const uint32_t> beginDeparting = thrust::device_pointer_cast(departingLocalIdxs);
-		const uint32_t N_holes = static_cast<uint32_t>(thrust::lower_bound(
-			thrust::cuda::par.on(stream), beginDeparting, beginDeparting + N_departing, N_retained) - beginDeparting);
-		if (N_holes == 0) { return 0; }
-
-		// the old tail holds N_departing particles, of which N_holes remain
-		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		GPU::MemsetZero(tailFlagsScratch, N_departing, stream);
-		const uint32_t N_tailDeparting = N_departing - N_holes;
-		if (N_tailDeparting > 0)
+		if (N_departing == 0)
 		{
-			K_FlagDepartingTailParticles<<<(N_tailDeparting + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-				departingLocalIdxs, N_holes, N_departing, N_retained,
-				tailFlagsScratch);
-			GPU::CheckLastKernel("K_FlagDepartingTailParticles()");
+			GPU::MemsetZero(N_compactionMoves, 1, stream);
+			return;
 		}
-		thrust::copy_if(
-			thrust::cuda::par.on(stream),
-			thrust::counting_iterator<uint32_t>(0u),
-			thrust::counting_iterator<uint32_t>(N_departing),
-			thrust::device_pointer_cast(tailFlagsScratch),
-			thrust::device_pointer_cast(tailSourcesScratch),
-			IsRemainingTailParticle{});
 
-		K_FillCompactionMoves<<<(N_holes + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			departingLocalIdxs, tailSourcesScratch, N_holes, N_retained,
-			compactionMoves);
-		GPU::CheckLastKernel("K_FillCompactionMoves()");
-		return N_holes;
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		K_BuildCompactionMoves<<<(N_departing + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			departingLocalIdxs, N_departing, N_oldOwned - N_departing, N_oldOwned,
+			compactionMoves, N_compactionMoves);
+		GPU::CheckLastKernel("K_BuildCompactionMoves()");
 	}
 
 	void Launch_CountFluidSyncSendEntries(

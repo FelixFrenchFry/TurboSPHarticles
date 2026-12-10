@@ -513,11 +513,9 @@ namespace Sim
 		DeviceBuffer<uint32_t> d_routeOuterLocalIdxs_;
 		DeviceBuffer<int> d_routeHaloDstRanks_;
 		DeviceBuffer<uint32_t> d_routeHaloLocalIdxs_;
-		DeviceBuffer<uint8_t> d_routeTailFlags_;
-		DeviceBuffer<uint32_t> d_routeTailSources_;
-		// per-particle counts and their prefix ends, shared by the routing and the solver sync list build
-		// (the counts also hold the sorted body indices of the rigid body membership rebuild)
-		// (inside the shared neighbor search scratch, one entry per counted particle each)
+		DeviceBuffer<uint32_t> d_routeCompactionMoveCount_;
+		// per-particle counts with their prefix ends of the routing, the solver sync list build, one entry per counted particle each
+		// (in the shared neighbor search scratch, which also holds the sorted keys of the route grouping, the rigid membership rebuild)
 		// fluid, boundary, and rigid redistribution payloads
 		PayloadSegmentDeviceStorage redistPayloadsF_{ N_FLUID_PAYLOAD_FIELDS };
 		PayloadSegmentDeviceStorage redistPayloadsB_{ N_BOUNDARY_PAYLOAD_FIELDS };

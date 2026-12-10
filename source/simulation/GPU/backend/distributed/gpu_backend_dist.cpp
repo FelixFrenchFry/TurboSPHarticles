@@ -353,17 +353,17 @@ bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 		payloads.packLocalIdxs.Data(), payloads.sendSegmentBegins.Data());
 
 	// fill the holes of the departing particles inside the retained prefix from the old tail
-	ReserveParticleFieldWithExtra(d_routeTailFlags_, N_departing, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_routeTailSources_, N_departing, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(payloads.compactionMoves, N_departing, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_routeCompactionMoveCount_, 1, 0, extraPct, stream_);
 	payloads.N_keptOwned = N_owned - N_departing;
-	payloads.N_compactionMoves = GPU::Launch_BuildCompactionMoves(
+	GPU::Launch_BuildCompactionMoves(
 		d_routeDepartingLocalIdxs_.Data(), N_departing, N_owned, stream_,
-		d_routeTailFlags_.Data(), d_routeTailSources_.Data(), payloads.compactionMoves.Data());
+		payloads.compactionMoves.Data(), d_routeCompactionMoveCount_.Data());
 
-	// only the segment begins leave the device
+	// only the segment begins with the move count leave the device
 	payloads.h_sendSegmentBegins.resize(N_segments + 1ull);
 	GPU::Copy_DeviceToHost(payloads.h_sendSegmentBegins.data(), payloads.sendSegmentBegins.Data(), N_segments + 1ull, stream_);
+	GPU::Copy_DeviceToHost(&payloads.N_compactionMoves, d_routeCompactionMoveCount_.Data(), 1, stream_);
 	GPU::StreamSync(stream_);
 
 	// counts per route bucket, where this rank counts the kept owned particles and the local halos

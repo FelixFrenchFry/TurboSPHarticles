@@ -122,7 +122,7 @@ namespace GPU
 		int* haloDstRanks,
 		uint32_t* haloLocalIdxs);
 
-	// scratch bytes of the route grouping, for the segment keys and their radix sort
+	// scratch bytes of the route grouping, for the segment keys with their radix sort
 	uint64_t QueryGroupOwnedParticleRoutesScratchBytes(uint32_t N_routes, int N_ranks);
 
 	// groups departing, halo routes into send segments, per destination rank owned then halo, the local halos last,
@@ -139,15 +139,14 @@ namespace GPU
 		uint32_t* segmentLocalIdxs,
 		uint32_t* segmentBegins);
 
-	// builds the moves filling departing holes inside the retained prefix with the old tail's remaining particles,
-	// returns the move count (departing local indices ascending, scratch of N_departing entries each)
-	uint32_t Launch_BuildCompactionMoves(
+	// builds the moves filling departing holes inside the retained prefix with the old tail's retained particles,
+	// writes the move count on the device (departing local indices ascending, up to N_departing moves)
+	void Launch_BuildCompactionMoves(
 		const uint32_t* departingLocalIdxs, uint32_t N_departing, uint32_t N_oldOwned,
 		cudaStream_t stream,
-		uint8_t* tailFlagsScratch,
-		uint32_t* tailSourcesScratch,
 		// destinations
-		Sync::ParticleCompactionMove* compactionMoves);
+		Sync::ParticleCompactionMove* compactionMoves,
+		uint32_t* N_compactionMoves);
 
 	// device view of the solver sync list input, passed to kernels by value
 	// (bounds as 6 floats each, min x, y, z, then max x, y, z)
@@ -352,7 +351,7 @@ namespace GPU
 		uint32_t N_bodies,
 		cudaStream_t stream);
 
-	// scratch bytes of the rigid body membership rebuild, for the sorted body indices and their radix sort
+	// scratch bytes of the rigid body membership rebuild, for the sorted body indices with their radix sort
 	uint64_t QueryBuildRigidParticleIndicesByBodyScratchBytes(uint32_t N, uint32_t N_bodies);
 
 	// groups the rigid particle local indices by body, ascending within each body, matching Sync::BuildRigidParticleIndicesByBody
