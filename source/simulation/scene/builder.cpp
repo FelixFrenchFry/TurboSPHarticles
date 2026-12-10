@@ -25,7 +25,6 @@
 // internal
 #include "source/base/helpers.h"
 #include "source/simulation/core/solver_constants.h"
-#include "geometry/lattice_carving.h"
 #include "geometry/surface_sampling.h"
 #include "builder.h"
 #include "scenario_json.h"
@@ -547,8 +546,7 @@ void ScenarioMgr::BuildBoundaryContainer_OBB(const OBB& box,
 
 void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 									  Sync::UniversalSimState& dst,
-									  const Sim::SimParams& params,
-									  const std::vector<TriangleSurfaceMesh>& carveMeshes)
+									  const Sim::SimParams& params)
 {
 	const float size = params.particleSizeF;
 	const float radius = params.particleSizeF * 0.5f;
@@ -566,22 +564,17 @@ void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 	if (N_u <= 0 || N_v <= 0 || N_w <= 0) { return; }
 	auto& F = dst.particlesF;
 
+	// dense generation index of the first particle, so IDs stay the global scenario indices
+	const uint64_t N_base = hasBuildRegion_ ? N_builtGlobalF_ : F.N_;
+	const uint64_t N_add = ParticleCountBox(N_u, N_v, N_w, "Fluid lattice");
+	N_builtGlobalF_ = Sim::CheckedParticleAdd(N_base, N_add, "Fluid lattice");
+
 	// offsets from box planes
 	const float uOff = radius + StartOffset(uLen_i, size, static_cast<int>(N_u));
 	const float vOff = radius + StartOffset(vLen_i, size, static_cast<int>(N_v));
 	const float wOff = radius + StartOffset(wLen_i, size, static_cast<int>(N_w));
 
 	const float jitAmp = params.jitterFracF * params.particleSizeF;
-
-	// sites inside the carve meshes or within their surface clearance, widened by the largest jitter displacement
-	const LatticeCarving carving = CarveLattice(
-		box.origin, { box.uHat, box.vHat, box.wHat }, { uOff, vOff, wOff }, size, { N_u, N_v, N_w },
-		carveMeshes, radius + 0.5f * params.particleSizeB + std::sqrt(3.0f) * jitAmp);
-
-	// dense generation index of the first particle, so IDs stay the global scenario indices
-	const uint64_t N_base = hasBuildRegion_ ? N_builtGlobalF_ : F.N_;
-	const uint64_t N_add = ParticleCountBox(N_u, N_v, N_w, "Fluid lattice") - carving.RemovedCount();
-	N_builtGlobalF_ = Sim::CheckedParticleAdd(N_base, N_add, "Fluid lattice");
 
 	// world position of one generated particle, so the region passes below stay consistent
 	const auto ParticlePosition = [&](const uint32_t iu, const uint32_t jv,
@@ -644,30 +637,6 @@ void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 		F.density[outIdx] = params.restDensity;
 	};
 
-	// visits the uncarved sites of row (jv, kw) within [iuBegin, iuEnd), IDs skip the carved sites before them
-	const auto ForEachUncarvedSiteInRow = [&](const uint32_t jv, const uint32_t kw,
-											  const uint32_t iuBegin, const uint32_t iuEnd, const auto& visit)
-	{
-		const std::vector<LatticeCarving::Interval>& carved = carving.RemovedIntervals(jv, kw);
-		const uint64_t rowBase = GlobalLatticeParticleId(
-			N_base, N_u, N_v, 0, jv, kw, "Fluid lattice ID") - carving.RemovedCountBeforeRow(jv, kw);
-		size_t carvedIdx = 0;
-		uint32_t N_carvedBefore = 0;
-
-		for (uint32_t iu = iuBegin; iu < iuEnd; iu++) // width
-		{
-			// pass the carved intervals ending at or before this site, then skip it if it is carved
-			while (carvedIdx < carved.size() && carved[carvedIdx].second <= iu)
-			{
-				N_carvedBefore += carved[carvedIdx].second - carved[carvedIdx].first;
-				carvedIdx++;
-			}
-			if (carvedIdx < carved.size() && carved[carvedIdx].first <= iu) { continue; }
-
-			visit(iu, rowBase + (iu - N_carvedBefore));
-		}
-	};
-
 	// keep only the generated particles inside the build region
 	if (hasBuildRegion_)
 	{
@@ -680,14 +649,16 @@ void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 		{
 			for (uint32_t jv = vRange.first; jv < vRange.second; jv++) // height
 			{
-				ForEachUncarvedSiteInRow(jv, kw, uRange.first, uRange.second,
-					[&](const uint32_t iu, const uint64_t idx)
+				for (uint32_t iu = uRange.first; iu < uRange.second; iu++) // width
+				{
+					const uint64_t idx = GlobalLatticeParticleId(
+						N_base, N_u, N_v, iu, jv, kw, "Fluid lattice ID");
+
+					if (IsInsideBuildRegion(ParticlePosition(iu, jv, kw, idx)))
 					{
-						if (IsInsideBuildRegion(ParticlePosition(iu, jv, kw, idx)))
-						{
-							N_keep = Sim::CheckedParticleAdd(N_keep, 1, "Local fluid count");
-						}
-					});
+						N_keep = Sim::CheckedParticleAdd(N_keep, 1, "Local fluid count");
+					}
+				}
 			}
 		}
 		if (N_keep == 0) { return; }
@@ -702,17 +673,18 @@ void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 		{
 			for (uint32_t jv = vRange.first; jv < vRange.second; jv++) // height
 			{
-				ForEachUncarvedSiteInRow(jv, kw, uRange.first, uRange.second,
-					[&](const uint32_t iu, const uint64_t idx)
-					{
-						const glm::vec3 pos = ParticlePosition(iu, jv, kw, idx);
+				for (uint32_t iu = uRange.first; iu < uRange.second; iu++) // width
+				{
+					const uint64_t idx = GlobalLatticeParticleId(
+						N_base, N_u, N_v, iu, jv, kw, "Fluid lattice ID");
+					const glm::vec3 pos = ParticlePosition(iu, jv, kw, idx);
 
-						// skip erroneous particles
-						if (!IsInsideBuildRegion(pos)) { return; }
+					// skip erroneous particles
+					if (!IsInsideBuildRegion(pos)) { continue; }
 
-						WriteParticle(outIdx, idx, pos);
-						outIdx++;
-					});
+					WriteParticle(outIdx, idx, pos);
+					outIdx++;
+				}
 			}
 		}
 
@@ -738,22 +710,24 @@ void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 				{
 					for (int jv = r.rows().begin(); jv != r.rows().end(); jv++) // height
 					{
-						ForEachUncarvedSiteInRow(
-							static_cast<uint32_t>(jv),
-							static_cast<uint32_t>(kw),
-							static_cast<uint32_t>(r.cols().begin()),
-							static_cast<uint32_t>(r.cols().end()),
-							[&](const uint32_t iu, const uint64_t idx)
-							{
-								const uint32_t localIdx = Sim::CheckedLocalParticleCount(
-									idx - N_base, "Fluid lattice local slot");
+						for (int iu = r.cols().begin(); iu != r.cols().end(); iu++) // width
+						{
+							// get global index of currently handled particle
+							const uint64_t idx = GlobalLatticeParticleId(
+								N_base, N_u, N_v,
+								static_cast<uint32_t>(iu),
+								static_cast<uint32_t>(jv),
+								static_cast<uint32_t>(kw),
+								"Fluid lattice ID");
+							const uint32_t localIdx = Sim::CheckedLocalParticleCount(
+								idx - N_base, "Fluid lattice local slot");
 
-								WriteParticle(N_localBase + localIdx, idx, ParticlePosition(
-									iu,
-									static_cast<uint32_t>(jv),
-									static_cast<uint32_t>(kw),
-									idx));
-							});
+							WriteParticle(N_localBase + localIdx, idx, ParticlePosition(
+								static_cast<uint32_t>(iu),
+								static_cast<uint32_t>(jv),
+								static_cast<uint32_t>(kw),
+								idx));
+						}
 					}
 				}
 			},

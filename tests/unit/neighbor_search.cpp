@@ -45,25 +45,24 @@ namespace Sim
 		// fluid IDs and FF counts in the current local particle order
 		static std::vector<uint64_t> FluidIds(const SimBackend_GPU& backend)
 		{
-			return CopyToHost(backend.d_idF_, backend.N_F_, backend.stream_);
+			return CopyToHost(backend.d_idF_, backend.stream_);
 		}
 
 		static std::vector<uint16_t> NeighborCountsFF(const SimBackend_GPU& backend)
 		{
-			return CopyToHost(backend.d_nbrCountFF_, backend.N_F_, backend.stream_);
+			return CopyToHost(backend.d_nbrCountFF_, backend.stream_);
 		}
 
 		static std::vector<uint16_t> NeighborCountsFR(const SimBackend_GPU& backend)
 		{
-			return CopyToHost(backend.d_nbrCountFR_, backend.N_F_, backend.stream_);
+			return CopyToHost(backend.d_nbrCountFR_, backend.stream_);
 		}
 
 	private:
-		// fluid buffers may hold growth capacity past the particle count
 		template<typename T>
-		static std::vector<T> CopyToHost(const DeviceBuffer<T>& buffer, const uint32_t N, const cudaStream_t stream)
+		static std::vector<T> CopyToHost(const DeviceBuffer<T>& buffer, const cudaStream_t stream)
 		{
-			std::vector<T> host(N);
+			std::vector<T> host(buffer.Size());
 			GPU::Copy_DeviceToHost(host.data(), buffer.Data(), host.size(), stream);
 			GPU::StreamSync(stream);
 			return host;

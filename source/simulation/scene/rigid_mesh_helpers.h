@@ -97,91 +97,62 @@ namespace Scene
 		RB.zAngMom[bodyIdx] = angMomWorld.z;
 	}
 
-	// rigid mesh in its effective center-of-mass frame, with its initial pose and mass properties
-	struct PlacedRigidMesh
-	{
-		TriangleSurfaceMesh mesh; // body-frame vertices
-		RigidBodyPhysicalProperties properties;
-		glm::vec3 rigidBodyCenterOfMass{ 0.0f };
-		glm::mat3 rigidBodyOrientation{ 1.0f };
-	};
-
-	// loads, scales, then centers a rigid mesh, computing its initial pose
-	inline PlacedRigidMesh LoadPlacedRigidMesh(
+	// loads, scales, centers, and samples a rigid mesh into a rigid body of single-layer rigid particles
+	inline void BuildRigidMesh(
 		ScenarioMgr& scenarioMgr,
-		const RigidMeshEntryConfig& cfg)
+		const RigidMeshEntryConfig& cfg,
+		Sync::UniversalSimState& dst,
+		const Sim::SimParams& params)
 	{
 		const glm::mat3 scenarioOrientation =
 			scenarioMgr.MakeOrientation_FromEulerAngles(
 				cfg.rigidBodyYawDeg,
 				cfg.rigidBodyPitchDeg,
 				cfg.rigidBodyRollDeg);
-
-		PlacedRigidMesh placed;
-		placed.rigidBodyOrientation =
+		const glm::mat3 rigidBodyOrientation =
 			scenarioOrientation * cfg.modelSourceToCanonical;
-		placed.rigidBodyCenterOfMass = cfg.rigidBodyCenterOfPosition +
+
+		const glm::vec3 rigidBodyCenterOfMass = cfg.rigidBodyCenterOfPosition +
 			scenarioOrientation * (cfg.modelCenterOfMassOffset * cfg.modelTargetExtent);
 
-		const std::filesystem::path modelDirectory =
-			std::filesystem::path(TSP_CONFIG_DIR).parent_path() /
-			"assets" / "models" / "rigid_meshes";
-		const ObjMeshLoader loader(modelDirectory);
-		placed.mesh = loader.Load(cfg.modelFile);
+		RigidBodyPhysicalProperties properties;
+		MeshSurfaceSamples sampling;
 
-		// scale the model before computing mass and inertia
-		ScaleToTargetExtent(placed.mesh, cfg.modelTargetExtent);
-
-		RigidBodyPropertyComputer propertyComputer;
-		placed.properties = propertyComputer.Compute(placed.mesh, cfg.rigidDensity);
-
-		// keep the mesh-derived centroidal inertia as the effective body inertia
-		const glm::vec3 centerOfMassOffset =
-			glm::transpose(cfg.modelSourceToCanonical) *
-			(cfg.modelCenterOfMassOffset * cfg.modelTargetExtent);
-		const glm::vec3 centerOfMass = placed.properties.centerOfMass + centerOfMassOffset;
-
-		// shift the sampled model into its effective center-of-mass frame
-		for (glm::vec3& vertex : placed.mesh.vertices)
+		// keep mesh storage scoped to sampling
 		{
-			vertex -= centerOfMass;
+			const std::filesystem::path modelDirectory =
+				std::filesystem::path(TSP_CONFIG_DIR).parent_path() /
+				"assets" / "models" / "rigid_meshes";
+			const ObjMeshLoader loader(modelDirectory);
+			TriangleSurfaceMesh mesh = loader.Load(cfg.modelFile);
+
+			// scale the model before computing mass and inertia
+			ScaleToTargetExtent(mesh, cfg.modelTargetExtent);
+
+			RigidBodyPropertyComputer propertyComputer;
+			properties = propertyComputer.Compute(mesh, cfg.rigidDensity);
+
+			// keep the mesh-derived centroidal inertia as the effective body inertia
+			const glm::vec3 centerOfMassOffset =
+				glm::transpose(cfg.modelSourceToCanonical) *
+				(cfg.modelCenterOfMassOffset * cfg.modelTargetExtent);
+			const glm::vec3 centerOfMass = properties.centerOfMass + centerOfMassOffset;
+
+			// shift the sampled model into its effective center-of-mass frame
+			for (glm::vec3& vertex : mesh.vertices)
+			{
+				vertex -= centerOfMass;
+			}
+
+			SPDLOG_INFO("Sampling rigid model '{}' surfaces...", cfg.modelName);
+			sampling = scenarioMgr.SampleMeshSurface(std::move(mesh),
+				rigidBodyCenterOfMass,
+				rigidBodyOrientation,
+				params,
+				params.surfaceSamplingMinDistanceR,
+				params.surfaceSamplingMaxDistanceR,
+				params.surfaceSamplingCoverageProbeSpacingR);
 		}
-
-		return placed;
-	}
-
-	// copy of a rigid mesh with world-space vertices at its initial pose
-	inline TriangleSurfaceMesh PlacedRigidMeshInWorld(const PlacedRigidMesh& placed)
-	{
-		TriangleSurfaceMesh world = placed.mesh;
-		for (glm::vec3& vertex : world.vertices)
-		{
-			vertex = placed.rigidBodyCenterOfMass + placed.rigidBodyOrientation * vertex;
-		}
-		return world;
-	}
-
-	// samples a loaded rigid mesh into a rigid body of single-layer rigid particles
-	inline void BuildRigidMesh(
-		ScenarioMgr& scenarioMgr,
-		const RigidMeshEntryConfig& cfg,
-		PlacedRigidMesh placed,
-		Sync::UniversalSimState& dst,
-		const Sim::SimParams& params)
-	{
-		const glm::vec3& rigidBodyCenterOfMass = placed.rigidBodyCenterOfMass;
-		const glm::mat3& rigidBodyOrientation = placed.rigidBodyOrientation;
-		const RigidBodyPhysicalProperties& properties = placed.properties;
-
-		// the sampler consumes the mesh storage
-		SPDLOG_INFO("Sampling rigid model '{}' surfaces...", cfg.modelName);
-		MeshSurfaceSamples sampling = scenarioMgr.SampleMeshSurface(std::move(placed.mesh),
-			rigidBodyCenterOfMass,
-			rigidBodyOrientation,
-			params,
-			params.surfaceSamplingMinDistanceR,
-			params.surfaceSamplingMaxDistanceR,
-			params.surfaceSamplingCoverageProbeSpacingR);
 
 		const uint32_t bodyIdx = scenarioMgr.BuildRigidBody_FromSurfaceSamples(
 			std::move(sampling),
