@@ -10,7 +10,6 @@
 // internal
 #include "source/simulation/core/backend_sim.h"
 #include "dist_particle_state.h"
-#include "domain_decomp.h"
 #include "particle_routing.h"
 
 
@@ -99,7 +98,6 @@ namespace Dist
 			const DistParticleState& particleStateF,
 			const DistParticleState& particleStateB,
 			const DistParticleState& particleStateR,
-			const IDomainDecomp& domainDecomp,
 			bool redistributeParticlesB,
 			int rank, int N_ranks,
 			uint64_t N_globalF, uint64_t N_globalB, uint64_t N_globalR,
@@ -113,7 +111,6 @@ namespace Dist
 			DistParticleState& particleStateB,
 			DistParticleState& particleStateR,
 			const Sync::RigidBodies& rigidBodies,
-			const IDomainDecomp& domainDecomp,
 			const MpiContext& mpiContext,
 			const Sim::SimParams& simParams,
 			bool redistributeParticlesB,
@@ -165,9 +162,7 @@ namespace Dist
 			const DistParticleState& particleStateF,
 			const DistParticleState& particleStateB,
 			const DistParticleState& particleStateR,
-			const IDomainDecomp& domainDecomp,
 			bool redistributeParticlesB,
-			int rank, int N_ranks,
 			std::string* failMsg);
 		void PackSendBuffers(
 			Sim::I_DistributedParticleBackend& distParticleBackend,
@@ -198,7 +193,6 @@ namespace Dist
 
 		// peer communication routes and storage
 		ParticleRedistributionRoutes routes_;
-		ParticleRoutingWorkBuffers routingWorkBuffers_;
 		std::vector<int> sendCounts_;
 		std::vector<int> recvCounts_;
 

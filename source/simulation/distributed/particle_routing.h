@@ -8,31 +8,11 @@
 // internal
 #include "source/base/helpers.h"
 #include "source/simulation/core/particle_types.h"
-#include "domain_decomp.h"
 
 
 
 namespace Dist
 {
-	// reusable scratch for parallel owned-particle routing
-	struct ParticleRoutingWorkBuffers
-	{
-		// per chunk bucket counts and write offsets, indexed by [chunkIdx * N_buckets + bucketIdx]
-		std::vector<uint32_t> routeCounts_ByChunkBucket;
-		std::vector<uint32_t> routeWriteOffsets_ByChunkBucket;
-		std::vector<uint32_t> routeTotals;
-
-		// destinations decided by the counting pass, indexed by position in the owned index list
-		std::vector<uint16_t> ownerRank_ByOwnedIdx;
-
-		// set when any neighbor needs the particle as halo data, indexed by local particle index
-		// (only owned entries carry a value)
-		std::vector<uint8_t> isOuterOwned_ByLocalIdx;
-
-		// rank halo bounds re-read by the halo destination test of every routed particle
-		std::vector<AABB> haloExtentAABB_ByRank;
-	};
-
 	struct ParticleRouteOutputs
 	{
 		std::vector<std::vector<uint32_t>>& ownedLocalIdxs_ByDstRank;

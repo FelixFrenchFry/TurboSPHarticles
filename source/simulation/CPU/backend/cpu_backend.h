@@ -13,6 +13,7 @@
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/parameters_sim.h"
 #include "source/simulation/CPU/backend/distributed/fluid_solver_sync_lists.h"
+#include "source/simulation/CPU/backend/distributed/particle_routing.h"
 #include "neighbor_lists.h"
 #include "rigid_solver.h"
 
@@ -70,12 +71,12 @@ namespace Sim
 		Sync::RigidConstView GetRigidParticleView() const override;
 		Sync::ParticlePositionConstView GetRigidParticleWorldPositionView() const override;
 
+		// caches the halo bounds of the given domain decomp
+		void SetDomainDecomp(const Dist::IDomainDecomp& domainDecomp, int rank, int N_ranks) override;
+
 		bool RouteOwnedFluidParticles(
-			const Dist::IDomainDecomp& domainDecomp,
-			int rank, int N_ranks,
 			uint32_t N_ownedF, uint32_t N_localF,
 			const Dist::ParticleRouteOutputs& outputs,
-			Dist::ParticleRoutingWorkBuffers& workBuffers,
 			float extraAllocCapacityPct,
 			std::string* failMsg) override;
 		void PackFluidRedistributionPayloads(
@@ -86,11 +87,8 @@ namespace Sim
 		PayloadSegmentBytes GetFluidRedistributionRecvSegment(uint32_t segmentIdx) override;
 
 		bool RouteOwnedBoundaryParticles(
-			const Dist::IDomainDecomp& domainDecomp,
-			int rank, int N_ranks,
 			uint32_t N_ownedB, uint32_t N_localB,
 			const Dist::ParticleRouteOutputs& outputs,
-			Dist::ParticleRoutingWorkBuffers& workBuffers,
 			float extraAllocCapacityPct,
 			std::string* failMsg) override;
 		void PackBoundaryRedistributionPayloads(
@@ -101,11 +99,8 @@ namespace Sim
 		PayloadSegmentBytes GetBoundaryRedistributionRecvSegment(uint32_t segmentIdx) override;
 
 		bool RouteOwnedRigidParticles(
-			const Dist::IDomainDecomp& domainDecomp,
-			int rank, int N_ranks,
 			uint32_t N_ownedR, uint32_t N_localR,
 			const Dist::ParticleRouteOutputs& outputs,
-			Dist::ParticleRoutingWorkBuffers& workBuffers,
 			float extraAllocCapacityPct,
 			std::string* failMsg) override;
 		void PackRigidRedistributionPayloads(
@@ -404,6 +399,10 @@ namespace Sim
 		std::array<std::vector<uint32_t>, 2> solverSyncSendLocalIdxsF_;
 		std::array<std::vector<uint32_t>, 2> solverSyncRecvLocalIdxsF_;
 		Dist::FluidSolverSyncListWorkBuffers solverSyncListWorkBuffers_;
+		const Dist::IDomainDecomp* domainDecomp_ = nullptr;
+		int rank_ = 0;
+		int N_ranks_ = 0;
+		Dist::ParticleRoutingWorkBuffers routingWorkBuffers_;
 		// fluid redistribution payloads, segment after segment, each one's ids then its payload field blocks
 		// (segment begins count particles, a segment's fields start at N_FLUID_PAYLOAD_FIELDS times its begin)
 		std::vector<uint64_t> redistSendIdsF_;

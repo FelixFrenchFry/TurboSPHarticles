@@ -16,6 +16,7 @@
 #include "source/simulation/GPU/gpu_utils.h"
 #include "source/simulation/GPU/backend/gpu_backend.h"
 #include "source/simulation/GPU/backend/neighbor_search.cuh"
+#include "source/simulation/distributed/domain_decomp.h"
 #include "source/simulation/distributed/fluid_solver_sync_lists.h"
 #include "source/simulation/distributed/particle_routing.h"
 #include "dist_kernels.cuh"
@@ -203,26 +204,30 @@ Sync::ParticlePositionConstView SimBackend_GPU::GetRigidParticleWorldPositionVie
 	return { h_viewXPosR_, h_viewYPosR_, h_viewZPosR_ };
 }
 
-void SimBackend_GPU::UploadDomainDecompLookup(
-	const Dist::IDomainDecomp& domainDecomp)
+void SimBackend_GPU::SetDomainDecomp(
+	const Dist::IDomainDecomp& domainDecomp,
+	const int rank, const int N_ranks)
 {
+	domainDecomp_ = &domainDecomp;
+	rank_ = rank;
+	N_ranks_ = N_ranks;
+
 	Dist::DomainDecompLookupData lookupData;
 	domainDecomp.FillLookupData(lookupData);
 	domainDecompLookup_ = d_domainDecompLookup_.Upload(lookupData, stream_);
 }
 
 bool SimBackend_GPU::RouteOwnedFluidParticles(
-	const Dist::IDomainDecomp& domainDecomp,
-	const int rank, const int N_ranks,
 	const uint32_t N_ownedF, const uint32_t N_localF,
 	const Dist::ParticleRouteOutputs& outputs,
-	Dist::ParticleRoutingWorkBuffers& workBuffers,
 	const float extraAllocCapacityPct,
 	std::string* failMsg)
 {
-	// the host routing scratch stays unused, the device decides every route
-	(void)workBuffers;
-
+	if (!domainDecomp_)
+	{
+		if (failMsg) { *failMsg = "Fluid particle routing requires a domain decomp."; }
+		return false;
+	}
 	if (N_localF != N_F_ || N_ownedF > N_localF)
 	{
 		if (failMsg) { *failMsg = "Fluid particle layout does not match the backend fluid particle count."; }
@@ -231,21 +236,20 @@ bool SimBackend_GPU::RouteOwnedFluidParticles(
 
 	return RouteOwnedParticlesOnDevice(
 		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), N_ownedF,
-		domainDecomp, rank, N_ranks, outputs, extraAllocCapacityPct, "Fluid", failMsg);
+		outputs, extraAllocCapacityPct, "Fluid", failMsg);
 }
 
 bool SimBackend_GPU::RouteOwnedBoundaryParticles(
-	const Dist::IDomainDecomp& domainDecomp,
-	const int rank, const int N_ranks,
 	const uint32_t N_ownedB, const uint32_t N_localB,
 	const Dist::ParticleRouteOutputs& outputs,
-	Dist::ParticleRoutingWorkBuffers& workBuffers,
 	const float extraAllocCapacityPct,
 	std::string* failMsg)
 {
-	// the host routing scratch stays unused, the device decides every route
-	(void)workBuffers;
-
+	if (!domainDecomp_)
+	{
+		if (failMsg) { *failMsg = "Boundary particle routing requires a domain decomp."; }
+		return false;
+	}
 	if (N_localB != N_B_ || N_ownedB > N_localB)
 	{
 		if (failMsg) { *failMsg = "Boundary particle layout does not match the backend boundary particle count."; }
@@ -254,21 +258,20 @@ bool SimBackend_GPU::RouteOwnedBoundaryParticles(
 
 	return RouteOwnedParticlesOnDevice(
 		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(), N_ownedB,
-		domainDecomp, rank, N_ranks, outputs, extraAllocCapacityPct, "Boundary", failMsg);
+		outputs, extraAllocCapacityPct, "Boundary", failMsg);
 }
 
 bool SimBackend_GPU::RouteOwnedRigidParticles(
-	const Dist::IDomainDecomp& domainDecomp,
-	const int rank, const int N_ranks,
 	const uint32_t N_ownedR, const uint32_t N_localR,
 	const Dist::ParticleRouteOutputs& outputs,
-	Dist::ParticleRoutingWorkBuffers& workBuffers,
 	const float extraAllocCapacityPct,
 	std::string* failMsg)
 {
-	// the host routing scratch stays unused, the device decides every route
-	(void)workBuffers;
-
+	if (!domainDecomp_)
+	{
+		if (failMsg) { *failMsg = "Rigid particle routing requires a domain decomp."; }
+		return false;
+	}
 	if (N_localR != N_R_ || N_ownedR > N_localR)
 	{
 		if (failMsg) { *failMsg = "Rigid particle layout does not match the backend rigid particle count."; }
@@ -282,20 +285,26 @@ bool SimBackend_GPU::RouteOwnedRigidParticles(
 
 	return RouteOwnedParticlesOnDevice(
 		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(), N_ownedR,
-		domainDecomp, rank, N_ranks, outputs, extraAllocCapacityPct, "Rigid", failMsg);
+		outputs, extraAllocCapacityPct, "Rigid", failMsg);
 }
 
 bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 	const float* xPos, const float* yPos, const float* zPos,
 	const uint32_t N_owned,
-	const Dist::IDomainDecomp& domainDecomp,
-	const int rank, const int N_ranks,
 	const Dist::ParticleRouteOutputs& outputs,
 	const float extraAllocCapacityPct,
 	const char* particleTypeName,
 	std::string* failMsg)
 {
-	UploadDomainDecompLookup(domainDecomp);
+	const Dist::IDomainDecomp& domainDecomp = *domainDecomp_;
+	const int rank = rank_;
+	const int N_ranks = N_ranks_;
+	if (outputs.ownedLocalIdxs_ByDstRank.size() != static_cast<uint64_t>(N_ranks) ||
+		outputs.haloLocalIdxs_ByDstRank.size() != static_cast<uint64_t>(N_ranks))
+	{
+		if (failMsg) { *failMsg = std::string(particleTypeName) + " particle routes do not match the rank count."; }
+		return false;
+	}
 
 	// decide the new owner and the halo destinations of every owned particle
 	const float extraPct = particleFieldExtraAllocCapacityPct_;
@@ -1063,6 +1072,10 @@ bool SimBackend_GPU::BuildFluidSolverSyncLists(
 		if (failMsg) { *failMsg = message; }
 		return false;
 	};
+	if (domainDecomp_ != &input.domainDecomp)
+	{
+		return fail("Fluid solver sync lists require the domain decomp set on the backend.");
+	}
 	if (input.N_localF != N_F_ || input.N_ownedF > input.N_localF)
 	{
 		return fail("Fluid particle layout does not match the backend fluid particle count.");
@@ -1089,7 +1102,6 @@ bool SimBackend_GPU::BuildFluidSolverSyncLists(
 	}
 
 	// upload the peer lookup and the send bounds, 6 floats per peer and halo extent
-	UploadDomainDecompLookup(input.domainDecomp);
 	const bool useDoubleHalo = input.distHaloMode == Base::DistHaloMode::DoubleHalo;
 	const float extraPct = particleFieldExtraAllocCapacityPct_;
 	h_syncBounds_.resize(12 * static_cast<uint64_t>(N_peers));

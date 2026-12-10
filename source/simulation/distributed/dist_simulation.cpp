@@ -1729,6 +1729,9 @@ bool DistSimulationMgr::InitializeSimBackendFromState()
 			localOk = false;
 		}
 
+		// the backend routes against this domain decomp until the next repartition
+		distParticleBackend_->SetDomainDecomp(*domainDecomp_, mpiContext_.Rank(), mpiContext_.Size());
+
 		// configure compact [ owned ][ halo ] layout before any backend re-order
 		if (localOk && !distParticleBackend_->ConfigureDistributedParticleLayout(
 			particleStateF_.N_owned,
@@ -2381,7 +2384,6 @@ bool DistSimulationMgr::RedistributeRankLocalParticles(
 			particleStateB_,
 			particleStateR_,
 			localSimState_.rigidBodies,
-			*domainDecomp_,
 			mpiContext_,
 			params,
 			redistributeParticlesB,

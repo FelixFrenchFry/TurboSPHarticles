@@ -833,6 +833,12 @@ void SimBackend_CPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.recvTotals));
 		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.recvPeerIdx_ByHaloIdx));
 		Add(usage, MemUsageOf_Vector(solverSyncListWorkBuffers_.peerIdxSortScratch));
+		Add(usage, MemUsageOf_Vector(routingWorkBuffers_.routeCounts_ByChunkBucket));
+		Add(usage, MemUsageOf_Vector(routingWorkBuffers_.routeWriteOffsets_ByChunkBucket));
+		Add(usage, MemUsageOf_Vector(routingWorkBuffers_.routeTotals));
+		Add(usage, MemUsageOf_Vector(routingWorkBuffers_.ownerRank_ByOwnedIdx));
+		Add(usage, MemUsageOf_Vector(routingWorkBuffers_.isOuterOwned_ByLocalIdx));
+		Add(usage, MemUsageOf_Vector(routingWorkBuffers_.haloExtentAABB_ByRank));
 		Add(usage, MemUsageOf_Vector(redistSendIdsF_));
 		Add(usage, MemUsageOf_Vector(redistSendFieldsF_));
 		Add(usage, MemUsageOf_Vector(redistSendSegmentBeginsF_));

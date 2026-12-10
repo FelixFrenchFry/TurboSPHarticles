@@ -17,6 +17,7 @@
 // internal
 #include "source/base/helpers.h"
 #include "source/simulation/core/particle_types.h"
+#include "source/simulation/distributed/domain_decomp.h"
 #include "source/simulation/distributed/parallel_utils.h"
 #include "source/simulation/distributed/particle_routing.h"
 
@@ -29,6 +30,25 @@ namespace Dist
 	// owned particles routed per chunk, so workers fill disjoint output ranges
 	// TODO: fine-tune chunk size by trying out 1024, 2048, 4096, 8192, 16384, 32768?
 	inline constexpr uint32_t PARTICLE_ROUTING_CHUNK_SIZE = 4096;
+
+	// reusable scratch for parallel owned-particle routing
+	struct ParticleRoutingWorkBuffers
+	{
+		// per chunk bucket counts and write offsets, indexed by [chunkIdx * N_buckets + bucketIdx]
+		std::vector<uint32_t> routeCounts_ByChunkBucket;
+		std::vector<uint32_t> routeWriteOffsets_ByChunkBucket;
+		std::vector<uint32_t> routeTotals;
+
+		// destinations decided by the counting pass, indexed by position in the owned index list
+		std::vector<uint16_t> ownerRank_ByOwnedIdx;
+
+		// set when any neighbor needs the particle as halo data, indexed by local particle index
+		// (only owned entries carry a value)
+		std::vector<uint8_t> isOuterOwned_ByLocalIdx;
+
+		// rank halo bounds re-read by the halo destination test of every routed particle
+		std::vector<AABB> haloExtentAABB_ByRank;
+	};
 
 	template <bool CheckFinitePosition, typename PositionAtLocalIdx>
 	bool RouteOwnedParticleIndices_Parallel(
@@ -46,6 +66,17 @@ namespace Dist
 		if (N_ranks - 1 > std::numeric_limits<uint16_t>::max())
 		{
 			if (failMsg) { *failMsg = std::string(particleTypeName) + " particle owner rank exceeds uint16_t."; }
+			return false;
+		}
+		if (workBuffers.haloExtentAABB_ByRank.size() != static_cast<uint64_t>(N_ranks))
+		{
+			if (failMsg) { *failMsg = std::string(particleTypeName) + " particle routing halo bounds do not match the rank count."; }
+			return false;
+		}
+		if (outputs.ownedLocalIdxs_ByDstRank.size() != static_cast<uint64_t>(N_ranks) ||
+			outputs.haloLocalIdxs_ByDstRank.size() != static_cast<uint64_t>(N_ranks))
+		{
+			if (failMsg) { *failMsg = std::string(particleTypeName) + " particle routes do not match the rank count."; }
 			return false;
 		}
 
@@ -83,7 +114,7 @@ namespace Dist
 			N_local,
 			extraAllocCapacityPct);
 
-		// filled by the caller
+		// filled when the domain decomp is set
 		const std::vector<AABB>& haloExtentAABB_ByRank =
 			workBuffers.haloExtentAABB_ByRank;
 

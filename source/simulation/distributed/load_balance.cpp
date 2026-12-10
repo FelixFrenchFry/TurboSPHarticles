@@ -350,6 +350,7 @@ bool LoadBalanceMgr::Rebalance(
 		{
 			throw std::runtime_error("Load balancing produced an invalid domain decomposition.");
 		}
+		distParticleBackend.SetDomainDecomp(domainDecomp, mpiContext.Rank(), mpiContext.Size());
 	}
 	catch (const std::exception& ex)
 	{

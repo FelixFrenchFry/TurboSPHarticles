@@ -214,12 +214,12 @@ namespace Sim
 		Sync::RigidConstView GetRigidParticleView() const override;
 		Sync::ParticlePositionConstView GetRigidParticleWorldPositionView() const override;
 
+		// uploads the domain decomp lookup of the given decomp
+		void SetDomainDecomp(const Dist::IDomainDecomp& domainDecomp, int rank, int N_ranks) override;
+
 		bool RouteOwnedFluidParticles(
-			const Dist::IDomainDecomp& domainDecomp,
-			int rank, int N_ranks,
 			uint32_t N_ownedF, uint32_t N_localF,
 			const Dist::ParticleRouteOutputs& outputs,
-			Dist::ParticleRoutingWorkBuffers& workBuffers,
 			float extraAllocCapacityPct,
 			std::string* failMsg) override;
 		void PackFluidRedistributionPayloads(
@@ -230,11 +230,8 @@ namespace Sim
 		PayloadSegmentBytes GetFluidRedistributionRecvSegment(uint32_t segmentIdx) override;
 
 		bool RouteOwnedBoundaryParticles(
-			const Dist::IDomainDecomp& domainDecomp,
-			int rank, int N_ranks,
 			uint32_t N_ownedB, uint32_t N_localB,
 			const Dist::ParticleRouteOutputs& outputs,
-			Dist::ParticleRoutingWorkBuffers& workBuffers,
 			float extraAllocCapacityPct,
 			std::string* failMsg) override;
 		void PackBoundaryRedistributionPayloads(
@@ -245,11 +242,8 @@ namespace Sim
 		PayloadSegmentBytes GetBoundaryRedistributionRecvSegment(uint32_t segmentIdx) override;
 
 		bool RouteOwnedRigidParticles(
-			const Dist::IDomainDecomp& domainDecomp,
-			int rank, int N_ranks,
 			uint32_t N_ownedR, uint32_t N_localR,
 			const Dist::ParticleRouteOutputs& outputs,
-			Dist::ParticleRoutingWorkBuffers& workBuffers,
 			float extraAllocCapacityPct,
 			std::string* failMsg) override;
 		void PackRigidRedistributionPayloads(
@@ -508,7 +502,10 @@ namespace Sim
 		// distributed particle redistribution
 		static constexpr float particleFieldExtraAllocCapacityPct_ = 5.0f; // TODO: fine-tune
 		DeviceBuffer<Sync::ParticleCompactionMove> d_compactionMoves_; // compaction moves of one species at a time
-		// domain decomp lookup, uploaded by every routing and solver sync list build
+		const Dist::IDomainDecomp* domainDecomp_ = nullptr;
+		int rank_ = 0;
+		int N_ranks_ = 0;
+		// domain decomp lookup, uploaded by SetDomainDecomp
 		DomainDecompLookupDeviceData d_domainDecompLookup_;
 		GPU::DomainDecompLookupDevice domainDecompLookup_{};
 		// owned particle routes of one species at a time, decided on the device and grouped by destination on the host
@@ -650,15 +647,10 @@ namespace Sim
 		void ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(bool computeFirstHaloLayerPressAcc);
 		void BuildDistributedSolverChunkIdxs(bool computeFirstHaloLayerPressAcc);
 
-		// uploads the domain decomp lookup of the given decomp
-		void UploadDomainDecompLookup(const Dist::IDomainDecomp& domainDecomp);
-
 		// routes the owned particles at the given device positions to their new owner and halo ranks
 		bool RouteOwnedParticlesOnDevice(
 			const float* xPos, const float* yPos, const float* zPos,
 			uint32_t N_owned,
-			const Dist::IDomainDecomp& domainDecomp,
-			int rank, int N_ranks,
 			const Dist::ParticleRouteOutputs& outputs,
 			float extraAllocCapacityPct,
 			const char* particleTypeName,

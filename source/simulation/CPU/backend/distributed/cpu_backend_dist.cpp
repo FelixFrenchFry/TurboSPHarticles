@@ -144,15 +144,34 @@ Sync::ParticlePositionConstView SimBackend_CPU::GetRigidParticleWorldPositionVie
 	return { xPosR_, yPosR_, zPosR_ };
 }
 
-bool SimBackend_CPU::RouteOwnedFluidParticles(
+void SimBackend_CPU::SetDomainDecomp(
 	const Dist::IDomainDecomp& domainDecomp,
-	const int rank, const int N_ranks,
+	const int rank, const int N_ranks)
+{
+	domainDecomp_ = &domainDecomp;
+	rank_ = rank;
+	N_ranks_ = N_ranks;
+
+	// halo bounds stay fixed until the next repartition
+	std::vector<Dist::AABB>& haloExtentAABB_ByRank = routingWorkBuffers_.haloExtentAABB_ByRank;
+	haloExtentAABB_ByRank.resize(static_cast<uint64_t>(N_ranks));
+	for (int haloRank = 0; haloRank != N_ranks; haloRank++)
+	{
+		haloExtentAABB_ByRank[haloRank] = domainDecomp.HaloExtentAABB(haloRank);
+	}
+}
+
+bool SimBackend_CPU::RouteOwnedFluidParticles(
 	const uint32_t N_ownedF, const uint32_t N_localF,
 	const Dist::ParticleRouteOutputs& outputs,
-	Dist::ParticleRoutingWorkBuffers& workBuffers,
 	const float extraAllocCapacityPct,
 	std::string* failMsg)
 {
+	if (!domainDecomp_)
+	{
+		if (failMsg) { *failMsg = "Fluid particle routing requires a domain decomp."; }
+		return false;
+	}
 	if (N_localF != N_F_ || N_ownedF > N_localF)
 	{
 		if (failMsg) { *failMsg = "Fluid particle layout does not match the backend fluid particle count."; }
@@ -165,7 +184,7 @@ bool SimBackend_CPU::RouteOwnedFluidParticles(
 		{
 			return glm::vec3(xPosF_[localIdx], yPosF_[localIdx], zPosF_[localIdx]);
 		},
-		outputs, workBuffers, domainDecomp, rank, N_ranks,
+		outputs, routingWorkBuffers_, *domainDecomp_, rank_, N_ranks_,
 		extraAllocCapacityPct, "Fluid", failMsg);
 }
 
@@ -232,14 +251,16 @@ PayloadSegmentBytes SimBackend_CPU::GetFluidRedistributionRecvSegment(
 }
 
 bool SimBackend_CPU::RouteOwnedBoundaryParticles(
-	const Dist::IDomainDecomp& domainDecomp,
-	const int rank, const int N_ranks,
 	const uint32_t N_ownedB, const uint32_t N_localB,
 	const Dist::ParticleRouteOutputs& outputs,
-	Dist::ParticleRoutingWorkBuffers& workBuffers,
 	const float extraAllocCapacityPct,
 	std::string* failMsg)
 {
+	if (!domainDecomp_)
+	{
+		if (failMsg) { *failMsg = "Boundary particle routing requires a domain decomp."; }
+		return false;
+	}
 	if (N_localB != N_B_ || N_ownedB > N_localB)
 	{
 		if (failMsg) { *failMsg = "Boundary particle layout does not match the backend boundary particle count."; }
@@ -252,7 +273,7 @@ bool SimBackend_CPU::RouteOwnedBoundaryParticles(
 		{
 			return glm::vec3(xPosB_[localIdx], yPosB_[localIdx], zPosB_[localIdx]);
 		},
-		outputs, workBuffers, domainDecomp, rank, N_ranks,
+		outputs, routingWorkBuffers_, *domainDecomp_, rank_, N_ranks_,
 		extraAllocCapacityPct, "Boundary", failMsg);
 }
 
@@ -317,14 +338,16 @@ PayloadSegmentBytes SimBackend_CPU::GetBoundaryRedistributionRecvSegment(
 }
 
 bool SimBackend_CPU::RouteOwnedRigidParticles(
-	const Dist::IDomainDecomp& domainDecomp,
-	const int rank, const int N_ranks,
 	const uint32_t N_ownedR, const uint32_t N_localR,
 	const Dist::ParticleRouteOutputs& outputs,
-	Dist::ParticleRoutingWorkBuffers& workBuffers,
 	const float extraAllocCapacityPct,
 	std::string* failMsg)
 {
+	if (!domainDecomp_)
+	{
+		if (failMsg) { *failMsg = "Rigid particle routing requires a domain decomp."; }
+		return false;
+	}
 	if (N_localR != N_R_ || N_ownedR > N_localR)
 	{
 		if (failMsg) { *failMsg = "Rigid particle layout does not match the backend rigid particle count."; }
@@ -337,7 +360,7 @@ bool SimBackend_CPU::RouteOwnedRigidParticles(
 		{
 			return glm::vec3(xPosR_[localIdx], yPosR_[localIdx], zPosR_[localIdx]);
 		},
-		outputs, workBuffers, domainDecomp, rank, N_ranks,
+		outputs, routingWorkBuffers_, *domainDecomp_, rank_, N_ranks_,
 		extraAllocCapacityPct, "Rigid", failMsg);
 }
 

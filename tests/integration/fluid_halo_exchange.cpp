@@ -96,6 +96,7 @@ namespace
 	{
 		auto& mpi = *mpiContext;
 		auto& backend = *simBackend.GetDistributedParticleBackend();
+		backend.SetDomainDecomp(decomp, mpi.Rank(), mpi.Size());
 		ASSERT_TRUE(mpi.AllTrue(backend.ConfigureDistributedParticleLayout(fluidState.N_owned, 0, 0)));
 
 		std::string failMsg;
@@ -377,6 +378,7 @@ namespace
 		simBackend->SetSimDomainBounds(slabBounds.min, slabBounds.max);
 		simBackend->PullFromUniversalSimState(state, params);
 		auto& backend = *simBackend->GetDistributedParticleBackend();
+		backend.SetDomainDecomp(*decomp, rank, N_ranks);
 		Dist::DistParticleState fluidState, boundaryState, rigidState;
 		fluidState.N_owned = N_owned;
 		boundaryState.N_owned = N_owned;
@@ -384,7 +386,7 @@ namespace
 		Dist::ParticleRedistributionMgr redistribution;
 		std::string failMsg;
 		ASSERT_TRUE(redistribution.RedistributeParticles(
-			backend, fluidState, boundaryState, rigidState, rigidBodies, *decomp, mpi,
+			backend, fluidState, boundaryState, rigidState, rigidBodies, mpi,
 			params, true, N_global, N_global, N_global, &failMsg)) << failMsg;
 
 		// the outer fluid particles are counted with the solver sync lists
@@ -462,24 +464,33 @@ namespace
 		Sync::BoundaryConstView GetBoundaryParticleView() const override { return {}; }
 		Sync::RigidConstView GetRigidParticleView() const override { return rigidView_; }
 		Sync::ParticlePositionConstView GetRigidParticleWorldPositionView() const override { return {}; }
+		void SetDomainDecomp(const Dist::IDomainDecomp& domainDecomp, const int rank, const int N_ranks) override
+		{
+			domainDecomp_ = &domainDecomp;
+			rank_ = rank;
+			N_ranks_ = N_ranks;
+			workBuffers_.haloExtentAABB_ByRank.resize(static_cast<uint64_t>(N_ranks));
+			for (int haloRank = 0; haloRank != N_ranks; haloRank++)
+			{
+				workBuffers_.haloExtentAABB_ByRank[haloRank] = domainDecomp.HaloExtentAABB(haloRank);
+			}
+		}
 		bool RouteOwnedFluidParticles(
-			const Dist::IDomainDecomp& domainDecomp, const int rank, const int N_ranks,
 			const uint32_t N_ownedF, const uint32_t N_localF,
-			const Dist::ParticleRouteOutputs& outputs, Dist::ParticleRoutingWorkBuffers& workBuffers,
+			const Dist::ParticleRouteOutputs& outputs,
 			const float extraAllocCapacityPct, std::string* failMsg) override
 		{
 			// no fluid particles, so the routes stay empty
 			return Dist::RouteOwnedParticleIndices_Parallel<false>(
 				N_ownedF, N_localF, [](const uint32_t) { return glm::vec3(0.0f); },
-				outputs, workBuffers, domainDecomp, rank, N_ranks, extraAllocCapacityPct, "Fluid", failMsg);
+				outputs, workBuffers_, *domainDecomp_, rank_, N_ranks_, extraAllocCapacityPct, "Fluid", failMsg);
 		}
 		void PackFluidRedistributionPayloads(std::span<const std::span<const uint32_t>>) override {}
 		void ReserveFluidRedistributionReceives(std::span<const uint32_t>) override {}
 		Sim::PayloadSegmentBytes GetFluidRedistributionSendSegment(uint32_t) override { return {}; }
 		Sim::PayloadSegmentBytes GetFluidRedistributionRecvSegment(uint32_t) override { return {}; }
 		bool RouteOwnedBoundaryParticles(
-			const Dist::IDomainDecomp&, int, int, uint32_t, uint32_t,
-			const Dist::ParticleRouteOutputs&, Dist::ParticleRoutingWorkBuffers&, float, std::string*) override
+			uint32_t, uint32_t, const Dist::ParticleRouteOutputs&, float, std::string*) override
 		{
 			ADD_FAILURE() << "Boundary particles do not redistribute in this test";
 			return false;
@@ -489,9 +500,8 @@ namespace
 		Sim::PayloadSegmentBytes GetBoundaryRedistributionSendSegment(uint32_t) override { return {}; }
 		Sim::PayloadSegmentBytes GetBoundaryRedistributionRecvSegment(uint32_t) override { return {}; }
 		bool RouteOwnedRigidParticles(
-			const Dist::IDomainDecomp& domainDecomp, const int rank, const int N_ranks,
 			const uint32_t N_ownedR, const uint32_t N_localR,
-			const Dist::ParticleRouteOutputs& outputs, Dist::ParticleRoutingWorkBuffers& workBuffers,
+			const Dist::ParticleRouteOutputs& outputs,
 			const float extraAllocCapacityPct, std::string* failMsg) override
 		{
 			// only the ranks without rigid particles hold a valid view
@@ -502,7 +512,7 @@ namespace
 			}
 			return Dist::RouteOwnedParticleIndices_Parallel<true>(
 				N_ownedR, N_localR, [](const uint32_t) { return glm::vec3(0.0f); },
-				outputs, workBuffers, domainDecomp, rank, N_ranks, extraAllocCapacityPct, "Rigid", failMsg);
+				outputs, workBuffers_, *domainDecomp_, rank_, N_ranks_, extraAllocCapacityPct, "Rigid", failMsg);
 		}
 		void PackRigidRedistributionPayloads(std::span<const std::span<const uint32_t>>) override {}
 		void ReserveRigidRedistributionReceives(std::span<const uint32_t>) override {}
@@ -540,6 +550,10 @@ namespace
 
 	private:
 		Sync::RigidConstView rigidView_;
+		const Dist::IDomainDecomp* domainDecomp_ = nullptr;
+		int rank_ = 0;
+		int N_ranks_ = 0;
+		Dist::ParticleRoutingWorkBuffers workBuffers_;
 	};
 
 	enum class RigidViewFault : uint8_t
@@ -581,12 +595,13 @@ namespace
 		}
 
 		RigidRedistributionTestBackend backend(rigidView);
+		backend.SetDomainDecomp(*decomp, rank, N_ranks);
 		Dist::ParticleRedistributionMgr redistribution;
 		Dist::DistParticleState fluidState, boundaryState, rigidState;
 		rigidState.N_owned = rigid.N_;
 		std::string failMsg;
 		EXPECT_FALSE(redistribution.RedistributeParticles(
-			backend, fluidState, boundaryState, rigidState, bodies, *decomp, mpi,
+			backend, fluidState, boundaryState, rigidState, bodies, mpi,
 			params, false, 0, 0, 1, &failMsg));
 		if (rank == 0) { EXPECT_FALSE(failMsg.empty()); }
 		EXPECT_EQ(redistribution.GetStats().N_recvHaloR, 0u);

@@ -59,12 +59,6 @@ Mem::MemUsage ParticleRedistributionMgr::GetScratchMemoryUsage() const
 	Mem::Add(usage, Mem::MemUsageOf_Vector(routes_.localHaloFluidLocalIdxs));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(routes_.localHaloBoundaryLocalIdxs));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(routes_.localHaloRigidLocalIdxs));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.routeCounts_ByChunkBucket));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.routeWriteOffsets_ByChunkBucket));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.routeTotals));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.ownerRank_ByOwnedIdx));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.isOuterOwned_ByLocalIdx));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(routingWorkBuffers_.haloExtentAABB_ByRank));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(sendCounts_));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(recvCounts_));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(compactionMovesF_));
@@ -290,18 +284,9 @@ bool ParticleRedistributionMgr::RouteOwnedParticles(
 	const DistParticleState& particleStateF,
 	const DistParticleState& particleStateB,
 	const DistParticleState& particleStateR,
-	const IDomainDecomp& domainDecomp,
 	const bool redistributeParticlesB,
-	const int rank, const int N_ranks,
 	std::string* failMsg)
 {
-	// halo bounds stay fixed for both routing passes, which read them per particle and destination
-	routingWorkBuffers_.haloExtentAABB_ByRank.resize(static_cast<uint64_t>(N_ranks));
-	for (int haloRank = 0; haloRank != N_ranks; haloRank++)
-	{
-		routingWorkBuffers_.haloExtentAABB_ByRank[haloRank] =
-			domainDecomp.HaloExtentAABB(haloRank);
-	}
 	if (!redistributeParticlesB)
 	{
 		ClearBoundaryRouteOutputs();
@@ -309,7 +294,6 @@ bool ParticleRedistributionMgr::RouteOwnedParticles(
 
 	// route fluid migration and halos
 	if (!distParticleBackend.RouteOwnedFluidParticles(
-		domainDecomp, rank, N_ranks,
 		particleStateF.N_owned, particleStateF.N_owned + particleStateF.N_halo,
 		{
 			.ownedLocalIdxs_ByDstRank = routes_.ownedFluidLocalIdxs_ByDstRank,
@@ -317,7 +301,7 @@ bool ParticleRedistributionMgr::RouteOwnedParticles(
 			.N_keptOwned = routes_.N_keptOwnedF,
 			.localHaloLocalIdxs = routes_.localHaloFluidLocalIdxs
 		},
-		routingWorkBuffers_, scratchBufferExtraAllocCapacityPct_, failMsg))
+		scratchBufferExtraAllocCapacityPct_, failMsg))
 	{
 		return false;
 	}
@@ -326,7 +310,6 @@ bool ParticleRedistributionMgr::RouteOwnedParticles(
 	// (only if needed, since boundary particles are static)
 	if (redistributeParticlesB &&
 		!distParticleBackend.RouteOwnedBoundaryParticles(
-			domainDecomp, rank, N_ranks,
 			particleStateB.N_owned, particleStateB.N_owned + particleStateB.N_halo,
 			{
 				.ownedLocalIdxs_ByDstRank = routes_.ownedBoundaryLocalIdxs_ByDstRank,
@@ -334,14 +317,13 @@ bool ParticleRedistributionMgr::RouteOwnedParticles(
 				.N_keptOwned = routes_.N_keptOwnedB,
 				.localHaloLocalIdxs = routes_.localHaloBoundaryLocalIdxs
 			},
-			routingWorkBuffers_, scratchBufferExtraAllocCapacityPct_, failMsg))
+			scratchBufferExtraAllocCapacityPct_, failMsg))
 	{
 		return false;
 	}
 
 	// route rigid migration and halos
 	return distParticleBackend.RouteOwnedRigidParticles(
-		domainDecomp, rank, N_ranks,
 		particleStateR.N_owned, particleStateR.N_owned + particleStateR.N_halo,
 		{
 			.ownedLocalIdxs_ByDstRank = routes_.ownedRigidLocalIdxs_ByDstRank,
@@ -349,7 +331,7 @@ bool ParticleRedistributionMgr::RouteOwnedParticles(
 			.N_keptOwned = routes_.N_keptOwnedR,
 			.localHaloLocalIdxs = routes_.localHaloRigidLocalIdxs
 		},
-		routingWorkBuffers_, scratchBufferExtraAllocCapacityPct_, failMsg);
+		scratchBufferExtraAllocCapacityPct_, failMsg);
 }
 
 void ParticleRedistributionMgr::PackSendBuffers(
@@ -678,7 +660,6 @@ bool ParticleRedistributionMgr::BuildExchangeRoutes(
 	const DistParticleState& particleStateF,
 	const DistParticleState& particleStateB,
 	const DistParticleState& particleStateR,
-	const IDomainDecomp& domainDecomp,
 	const bool redistributeParticlesB,
 	const int rank, const int N_ranks,
 	const uint64_t N_globalF, const uint64_t N_globalB, const uint64_t N_globalR,
@@ -729,8 +710,7 @@ bool ParticleRedistributionMgr::BuildExchangeRoutes(
 		const bool routesValid = RouteOwnedParticles(
 			distParticleBackend,
 			particleStateF, particleStateB, particleStateR,
-			domainDecomp, redistributeParticlesB,
-			rank, N_ranks, failMsg);
+			redistributeParticlesB, failMsg);
 		if (!routesValid)
 		{
 			ClearFluidRouteOutputs();
@@ -754,7 +734,6 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 	DistParticleState& particleStateB,
 	DistParticleState& particleStateR,
 	const Sync::RigidBodies& rigidBodies,
-	const IDomainDecomp& domainDecomp,
 	const MpiContext& mpiContext,
 	const Sim::SimParams& simParams,
 	const bool redistributeParticlesB,
@@ -792,7 +771,7 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		localOk = BuildExchangeRoutes(
 			distParticleBackend, particlesF, particlesB, particlesR, rigidBodies,
 			particleStateF, particleStateB, particleStateR,
-			domainDecomp, redistributeParticlesB,
+			redistributeParticlesB,
 			rank, N_ranks, N_globalF, N_globalB, N_globalR, failMsg);
 
 		// pack outgoing migration and halo payloads

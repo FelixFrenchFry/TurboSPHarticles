@@ -40,7 +40,6 @@ namespace Dist
 {
 	class IDomainDecomp;
 	struct ParticleRouteOutputs;
-	struct ParticleRoutingWorkBuffers;
 	struct FluidSolverSyncListInput;
 	struct FluidSolverSyncListOutput;
 	struct DomainDecompProfileBinning;
@@ -178,14 +177,15 @@ namespace Sim
 		virtual Sync::RigidConstView GetRigidParticleView() const = 0;
 		virtual Sync::ParticlePositionConstView GetRigidParticleWorldPositionView() const = 0;
 
+		// domain decomp read by the distributed calls below, set again after every repartition
+		// (the backend keeps a reference to it, its derived lookups are rebuilt here)
+		virtual void SetDomainDecomp(const Dist::IDomainDecomp& domainDecomp, int rank, int N_ranks) = 0;
+
 		// fluid routing and redistribution payload calls
 		// (routes keep the owned index order within each destination, halos of this rank go to the local halo route)
 		virtual bool RouteOwnedFluidParticles(
-			const Dist::IDomainDecomp& domainDecomp,
-			int rank, int N_ranks,
 			uint32_t N_ownedF, uint32_t N_localF,
 			const Dist::ParticleRouteOutputs& outputs,
-			Dist::ParticleRoutingWorkBuffers& workBuffers,
 			float extraAllocCapacityPct,
 			std::string* failMsg) = 0;
 		virtual void PackFluidRedistributionPayloads(
@@ -198,11 +198,8 @@ namespace Sim
 		// boundary routing and redistribution payload calls
 		// (used when boundary particles redistribute)
 		virtual bool RouteOwnedBoundaryParticles(
-			const Dist::IDomainDecomp& domainDecomp,
-			int rank, int N_ranks,
 			uint32_t N_ownedB, uint32_t N_localB,
 			const Dist::ParticleRouteOutputs& outputs,
-			Dist::ParticleRoutingWorkBuffers& workBuffers,
 			float extraAllocCapacityPct,
 			std::string* failMsg) = 0;
 		virtual void PackBoundaryRedistributionPayloads(
@@ -215,11 +212,8 @@ namespace Sim
 		// rigid routing and redistribution payload calls
 		// (routed by the rigid world positions)
 		virtual bool RouteOwnedRigidParticles(
-			const Dist::IDomainDecomp& domainDecomp,
-			int rank, int N_ranks,
 			uint32_t N_ownedR, uint32_t N_localR,
 			const Dist::ParticleRouteOutputs& outputs,
-			Dist::ParticleRoutingWorkBuffers& workBuffers,
 			float extraAllocCapacityPct,
 			std::string* failMsg) = 0;
 		virtual void PackRigidRedistributionPayloads(
