@@ -546,6 +546,15 @@ namespace GPU
 			&& z >= bounds[2] && z <= bounds[5];
 	}
 
+	// mirrors AABB::ContainsHalfOpen on bounds stored as 6 floats
+	__device__ __forceinline__
+	bool BoundsContainHalfOpen(const float* bounds, const float x, const float y, const float z)
+	{
+		return x >= bounds[0] && x < bounds[3]
+			&& y >= bounds[1] && y < bounds[4]
+			&& z >= bounds[2] && z < bounds[5];
+	}
+
 	// ------------------------------------------------------------------------------------------------
 	// --- [ particle routing ] -----------------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
@@ -555,6 +564,9 @@ namespace GPU
 		const DomainDecompLookupDevice domainDecomp,
 		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
 		const uint32_t N_owned,
+		const int rank,
+		const float ownedMinX, const float ownedMinY, const float ownedMinZ,
+		const float ownedMaxX, const float ownedMaxY, const float ownedMaxZ,
 		// destinations
 		int* __restrict__ ownerRank_ByOwnedIdx,
 		uint32_t* __restrict__ haloDstCount_ByOwnedIdx)
@@ -566,7 +578,11 @@ namespace GPU
 		const float y = yPos[i];
 		const float z = zPos[i];
 
-		int ownerRank = DomainDecompOwnerRank(domainDecomp, x, y, z);
+		// particles inside the own box keep this rank without an owner lookup
+		const float ownedBounds[6] = { ownedMinX, ownedMinY, ownedMinZ, ownedMaxX, ownedMaxY, ownedMaxZ };
+		int ownerRank = BoundsContainHalfOpen(ownedBounds, x, y, z)
+			? rank
+			: DomainDecompOwnerRank(domainDecomp, x, y, z);
 		uint32_t N_haloDsts = 0;
 		if (ownerRank >= 0 && ownerRank < domainDecomp.N_ranks &&
 			domainDecomp.method == Base::DomainDecompMethod::SFC_Hilbert)
@@ -1423,6 +1439,8 @@ namespace GPU
 		const DomainDecompLookupDevice& domainDecomp,
 		const float* xPos, const float* yPos, const float* zPos,
 		const uint32_t N_owned,
+		const int rank,
+		const Dist::AABB& ownedExtentAABB,
 		cudaStream_t stream,
 		// destinations
 		int* ownerRank_ByOwnedIdx,
@@ -1434,6 +1452,9 @@ namespace GPU
 		const uint32_t N_GRID_SIZE = (N_owned + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 		K_ClassifyOwnedParticleRoutes<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			domainDecomp, xPos, yPos, zPos, N_owned,
+			rank,
+			ownedExtentAABB.min.x, ownedExtentAABB.min.y, ownedExtentAABB.min.z,
+			ownedExtentAABB.max.x, ownedExtentAABB.max.y, ownedExtentAABB.max.z,
 			ownerRank_ByOwnedIdx, haloDstCount_ByOwnedIdx);
 
 		GPU::CheckLastKernel("K_ClassifyOwnedParticleRoutes()");

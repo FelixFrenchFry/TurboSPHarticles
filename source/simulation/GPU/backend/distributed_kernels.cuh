@@ -52,10 +52,13 @@ namespace GPU
 
 	// decides the new owner rank and the halo destination count of every owned particle
 	// (owner -1 marks a position the domain decomp cannot route, outer particles have at least one halo destination)
+	// (particles inside ownedExtentAABB, lower faces inclusive, keep rank, an empty box disables this)
 	void Launch_ClassifyOwnedParticleRoutes(
 		const DomainDecompLookupDevice& domainDecomp,
 		const float* xPos, const float* yPos, const float* zPos,
 		uint32_t N_owned,
+		int rank,
+		const Dist::AABB& ownedExtentAABB,
 		cudaStream_t stream,
 		// destinations
 		int* ownerRank_ByOwnedIdx,

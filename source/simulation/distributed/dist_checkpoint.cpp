@@ -20,6 +20,7 @@
 #include "dist_checkpoint.h"
 #include "dist_helpers.h"
 #include "dist_simulation.h"
+#include "repartition_profile_accumulation.h"
 
 
 

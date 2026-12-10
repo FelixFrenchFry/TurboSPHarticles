@@ -15,6 +15,7 @@
 // internal
 #include "source/simulation/distributed/domain_decomp.h"
 #include "source/simulation/distributed/load_balance.h"
+#include "source/simulation/distributed/repartition_profile_accumulation.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 #include "source/simulation/GPU/backend/distributed_kernels.cuh"
 #include "source/simulation/GPU/backend/gpu_backend.h"
@@ -144,31 +145,39 @@ namespace
 		GPU::Copy_HostToDevice(d_zPos.Data(), zPos.data(), N, stream);
 
 		Sim::DomainDecompLookupDeviceData lookup;
-		GPU::Launch_ClassifyOwnedParticleRoutes(
-			lookup.Upload(data, stream),
-			d_xPos.Data(), d_yPos.Data(), d_zPos.Data(), N, stream,
-			d_ownerRank.Data(), d_haloDstCount.Data());
+		const GPU::DomainDecompLookupDevice lookupDevice = lookup.Upload(data, stream);
 
-		std::vector<int> ownerRank(N);
-		std::vector<uint32_t> haloDstCount(N);
-		GPU::Copy_DeviceToHost(ownerRank.data(), d_ownerRank.Data(), N, stream);
-		GPU::Copy_DeviceToHost(haloDstCount.data(), d_haloDstCount.Data(), N, stream);
-		GPU::StreamSync(stream);
-
-		uint32_t N_mismatches = 0;
-		for (uint32_t i = 0; i < N && N_mismatches < 10; i++)
+		// classify as every rank, whose own box skips the owner lookup
+		for (int rank = 0; rank < N_ranks; rank++)
 		{
-			const ParticleRoute expected = RouteOnHost(decomp, N_ranks, positions[i]);
-			const bool matches =
-				ownerRank[i] == expected.ownerRank &&
-				haloDstCount[i] == expected.N_haloDsts;
-			if (!matches)
+			const Dist::AABB ownedExtentAABB =
+				decomp.SfcHilbertCellLookup() ? Dist::AABB{} : decomp.OwnedExtentAABB(rank);
+			GPU::Launch_ClassifyOwnedParticleRoutes(
+				lookupDevice,
+				d_xPos.Data(), d_yPos.Data(), d_zPos.Data(), N, rank, ownedExtentAABB, stream,
+				d_ownerRank.Data(), d_haloDstCount.Data());
+
+			std::vector<int> ownerRank(N);
+			std::vector<uint32_t> haloDstCount(N);
+			GPU::Copy_DeviceToHost(ownerRank.data(), d_ownerRank.Data(), N, stream);
+			GPU::Copy_DeviceToHost(haloDstCount.data(), d_haloDstCount.Data(), N, stream);
+			GPU::StreamSync(stream);
+
+			uint32_t N_mismatches = 0;
+			for (uint32_t i = 0; i < N && N_mismatches < 10; i++)
 			{
-				N_mismatches++;
-				ADD_FAILURE() << "position " << i << " (" << positions[i].x << ", " << positions[i].y << ", "
-					<< positions[i].z << "): host owner " << expected.ownerRank << " with "
-					<< expected.N_haloDsts << " halo ranks, device owner " << ownerRank[i] << " with "
-					<< haloDstCount[i] << " halo ranks";
+				const ParticleRoute expected = RouteOnHost(decomp, N_ranks, positions[i]);
+				const bool matches =
+					ownerRank[i] == expected.ownerRank &&
+					haloDstCount[i] == expected.N_haloDsts;
+				if (!matches)
+				{
+					N_mismatches++;
+					ADD_FAILURE() << "rank " << rank << ", position " << i << " (" << positions[i].x << ", "
+						<< positions[i].y << ", " << positions[i].z << "): host owner " << expected.ownerRank
+						<< " with " << expected.N_haloDsts << " halo ranks, device owner " << ownerRank[i]
+						<< " with " << haloDstCount[i] << " halo ranks";
+				}
 			}
 		}
 	}

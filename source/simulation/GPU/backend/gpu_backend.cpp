@@ -670,10 +670,14 @@ bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 	int* const d_routeOwnerRanks = reinterpret_cast<int*>(d_nsSharedScratch_.Data());
 	uint32_t* const d_particleCountsScratch = reinterpret_cast<uint32_t*>(d_nsSharedScratch_.Data()) + N_owned;
 	uint32_t* const d_particleCountEndsScratch = d_particleCountsScratch + N_owned;
+
+	// particles inside the own box keep this rank without an owner lookup
+	const Dist::AABB ownedExtentAABB =
+		domainDecomp.SfcHilbertCellLookup() ? Dist::AABB{} : domainDecomp.OwnedExtentAABB(rank);
 	GPU::Launch_ClassifyOwnedParticleRoutes(
 		domainDecompLookup_,
 		xPos, yPos, zPos,
-		N_owned, stream_,
+		N_owned, rank, ownedExtentAABB, stream_,
 		d_routeOwnerRanks, d_particleCountsScratch);
 
 	uint32_t N_departing = 0;

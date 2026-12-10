@@ -36,6 +36,7 @@
 #include "dist_helpers.h"
 #include "dist_snapshots.h"
 #include "dist_statistics.h"
+#include "repartition_profile_accumulation.h"
 #include "rigid_body_sync.h"
 
 

@@ -143,6 +143,9 @@ namespace Dist
 		// cell regions replace the halo boxes
 		const SfcHilbertCells* const sfcCells = domainDecomp.SfcHilbertCellLookup();
 
+		// particles inside the own box keep this rank without an owner lookup
+		const AABB ownedExtentAABB = sfcCells ? AABB{} : domainDecomp.OwnedExtentAABB(rank);
+
 		// first failure seen by the counting pass, reported once it completes
 		std::atomic<const char*> routeFailMsg{ nullptr };
 
@@ -177,9 +180,13 @@ namespace Dist
 							continue;
 						}
 					}
-					const int ownerRank = sfcCells
-						? SfcOwnerRank(*sfcCells, position, sfcCache)
-						: domainDecomp.OwnerRank(position);
+					int ownerRank = rank;
+					if (!ownedExtentAABB.ContainsHalfOpen(position))
+					{
+						ownerRank = sfcCells
+							? SfcOwnerRank(*sfcCells, position, sfcCache)
+							: domainDecomp.OwnerRank(position);
+					}
 					if (ownerRank < 0 || ownerRank >= N_ranks)
 					{
 						routeFailMsg.store(

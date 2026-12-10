@@ -19,7 +19,7 @@
 #include "source/base/parallel_checks.h"
 #include "source/simulation/CPU/simd.h"
 #include "source/simulation/distributed/particle_routing.h"
-#include "source/simulation/distributed/repartition_profile.h"
+#include "source/simulation/distributed/repartition_profile_accumulation.h"
 #include "cpu_backend.h"
 #include "neighbor_lists.h"
 #include "neighbor_search.h"
