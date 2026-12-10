@@ -59,6 +59,7 @@ namespace GPU
 		uint32_t N_owned,
 		int rank,
 		const Dist::AABB& ownedExtentAABB,
+		const Dist::AABB& innerExtentAABB,
 		cudaStream_t stream,
 		// destinations
 		int* ownerRank_ByOwnedIdx,

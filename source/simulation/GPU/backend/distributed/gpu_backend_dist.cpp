@@ -215,6 +215,7 @@ void SimBackend_GPU::SetDomainDecomp(
 	Dist::DomainDecompLookupData lookupData;
 	domainDecomp.FillLookupData(lookupData);
 	domainDecompLookup_ = d_domainDecompLookup_.Upload(lookupData, stream_);
+	innerExtentAABB_ = Dist::InnerExtentAABB(domainDecomp, rank);
 }
 
 bool SimBackend_GPU::RouteOwnedFluidParticles(
@@ -223,11 +224,6 @@ bool SimBackend_GPU::RouteOwnedFluidParticles(
 	const float extraAllocCapacityPct,
 	std::string* failMsg)
 {
-	if (!domainDecomp_)
-	{
-		if (failMsg) { *failMsg = "Fluid particle routing requires a domain decomp."; }
-		return false;
-	}
 	if (N_localF != N_F_ || N_ownedF > N_localF)
 	{
 		if (failMsg) { *failMsg = "Fluid particle layout does not match the backend fluid particle count."; }
@@ -245,11 +241,6 @@ bool SimBackend_GPU::RouteOwnedBoundaryParticles(
 	const float extraAllocCapacityPct,
 	std::string* failMsg)
 {
-	if (!domainDecomp_)
-	{
-		if (failMsg) { *failMsg = "Boundary particle routing requires a domain decomp."; }
-		return false;
-	}
 	if (N_localB != N_B_ || N_ownedB > N_localB)
 	{
 		if (failMsg) { *failMsg = "Boundary particle layout does not match the backend boundary particle count."; }
@@ -267,11 +258,6 @@ bool SimBackend_GPU::RouteOwnedRigidParticles(
 	const float extraAllocCapacityPct,
 	std::string* failMsg)
 {
-	if (!domainDecomp_)
-	{
-		if (failMsg) { *failMsg = "Rigid particle routing requires a domain decomp."; }
-		return false;
-	}
 	if (N_localR != N_R_ || N_ownedR > N_localR)
 	{
 		if (failMsg) { *failMsg = "Rigid particle layout does not match the backend rigid particle count."; }
@@ -296,6 +282,11 @@ bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 	const char* particleTypeName,
 	std::string* failMsg)
 {
+	if (!domainDecomp_)
+	{
+		if (failMsg) { *failMsg = std::string(particleTypeName) + " particle routing requires a domain decomp."; }
+		return false;
+	}
 	const Dist::IDomainDecomp& domainDecomp = *domainDecomp_;
 	const int rank = rank_;
 	const int N_ranks = N_ranks_;
@@ -320,7 +311,7 @@ bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 	GPU::Launch_ClassifyOwnedParticleRoutes(
 		domainDecompLookup_,
 		xPos, yPos, zPos,
-		N_owned, rank, ownedExtentAABB, stream_,
+		N_owned, rank, ownedExtentAABB, innerExtentAABB_, stream_,
 		d_routeOwnerRanks, d_particleCountsScratch);
 
 	uint32_t N_departing = 0;

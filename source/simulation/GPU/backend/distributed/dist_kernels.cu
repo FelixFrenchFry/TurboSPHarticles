@@ -16,6 +16,8 @@
 #include <thrust/tuple.h>
 
 // internal
+#include "source/simulation/distributed/layouts/owner_lookup.h"
+#include "source/simulation/distributed/layouts/sfc_hilbert_cells.h"
 #include "source/simulation/GPU/backend/common.cuh"
 #include "source/simulation/GPU/gpu_utils.h"
 #include "dist_kernels.cuh"
@@ -224,189 +226,7 @@ namespace GPU
 	// --- [ domain decomp lookups ] ------------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
 
-	// each owner lookup mirrors OwnerRank of its layout comparison by comparison
-
-	__device__ __forceinline__
-	float AxisCoordinate(const float x, const float y, const float z, const int axis)
-	{
-		return axis == 0 ? x : axis == 1 ? y : z;
-	}
-
-	// index of the first value greater than the given one, like std::upper_bound
-	__device__ __forceinline__
-	int UpperBoundIdx(const float* values, const int N_values, const float value)
-	{
-		int first = 0;
-		int count = N_values;
-		while (count > 0)
-		{
-			const int step = count / 2;
-			if (!(value < values[first + step]))
-			{
-				first += step + 1;
-				count -= step + 1;
-			}
-			else
-			{
-				count = step;
-			}
-		}
-		return first;
-	}
-
-	// mirrors AABBSlabLayout::OwnerRank
-	__device__
-	int SlabOwnerRank(const DomainDecompLookupDevice& domainDecomp, const float x, const float y, const float z)
-	{
-		const int N_ranks = domainDecomp.N_splitPositions - 1;
-		if (N_ranks <= 0) { return -1; }
-
-		// only the split axis decides ownership, so it is the one coordinate that has to be usable
-		const float splitPosition = AxisCoordinate(x, y, z, domainDecomp.splitAxis);
-		if (!isfinite(splitPosition)) { return -1; }
-
-		// split positions tile the split axis, so shared faces go to the higher rank
-		const int ownerRank = UpperBoundIdx(
-			domainDecomp.splitPositions, domainDecomp.N_splitPositions, splitPosition) - 1;
-
-		// particles that left the global domain stay owned by the nearest slab
-		return min(max(ownerRank, 0), N_ranks - 1);
-	}
-
-	// mirrors SectionAtSplitPositions of the column layout
-	__device__
-	int ColumnSectionAtSplitPositions(
-		const float* splitPositions,
-		const uint64_t rowBegin,
-		const int N_sections,
-		const float coordinate)
-	{
-		// shared faces go to the higher section
-		const int section = UpperBoundIdx(splitPositions + rowBegin, N_sections + 1, coordinate) - 1;
-
-		// positions outside the global domain fall into the nearest section
-		return min(max(section, 0), N_sections - 1);
-	}
-
-	// mirrors AABBColumnLayout::OwnerRank
-	__device__
-	int ColumnOwnerRank(const DomainDecompLookupDevice& domainDecomp, const float x, const float z)
-	{
-		if (domainDecomp.N_ranks == 0) { return -1; }
-
-		// only the X and Z axes decide ownership, so they are the coordinates that have to be usable
-		if (!isfinite(x) || !isfinite(z)) { return -1; }
-
-		// the Z walls depend on the X section, while the Y axis is never split
-		const int sectionX = ColumnSectionAtSplitPositions(
-			domainDecomp.xSplitPositions, 0, domainDecomp.N_sectionsX, x);
-		const int sectionZ = ColumnSectionAtSplitPositions(
-			domainDecomp.zSplitPositions,
-			static_cast<uint64_t>(sectionX) * (static_cast<uint64_t>(domainDecomp.N_sectionsZ) + 1),
-			domainDecomp.N_sectionsZ,
-			z);
-
-		return sectionX * domainDecomp.N_sectionsZ + sectionZ;
-	}
-
-	// mirrors AABBOrbLayout::OwnerRank
-	__device__
-	int OrbOwnerRank(const DomainDecompLookupDevice& domainDecomp, const float x, const float y, const float z)
-	{
-		if (domainDecomp.N_ranks == 0) { return -1; }
-
-		// shared faces belong to the upper child
-		int nodeIdx = 0;
-		while (domainDecomp.orbNodes[nodeIdx].lowerNode >= 0)
-		{
-			const Dist::DomainDecompLookupOrbNode node = domainDecomp.orbNodes[nodeIdx];
-
-			const float splitCoordinate = AxisCoordinate(x, y, z, node.splitAxis);
-			if (!isfinite(splitCoordinate)) { return -1; }
-
-			nodeIdx = splitCoordinate < node.splitPosition ? node.lowerNode : node.upperNode;
-		}
-
-		// positions outside the global domain end in the nearest leaf
-		return domainDecomp.orbNodes[nodeIdx].rankBegin;
-	}
-
-	// mirrors SfcHilbertKey
-	__device__
-	uint64_t SfcHilbertKey(const uint32_t cellX, const uint32_t cellY, const uint32_t cellZ, const uint32_t keyBits)
-	{
-		uint32_t X[3] = { cellX, cellY, cellZ };
-		const uint32_t M = 1u << (keyBits - 1);
-		for (uint32_t Q = M; Q > 1; Q >>= 1)
-		{
-			const uint32_t P = Q - 1;
-			for (int i = 0; i < 3; i++)
-			{
-				if (X[i] & Q) { X[0] ^= P; }
-				else
-				{
-					const uint32_t t = (X[0] ^ X[i]) & P;
-					X[0] ^= t;
-					X[i] ^= t;
-				}
-			}
-		}
-		X[1] ^= X[0];
-		X[2] ^= X[1];
-		uint32_t t = 0;
-		for (uint32_t Q = M; Q > 1; Q >>= 1)
-		{
-			if (X[2] & Q) { t ^= Q - 1; }
-		}
-		X[0] ^= t;
-		X[1] ^= t;
-		X[2] ^= t;
-
-		uint64_t key = 0;
-		for (int bit = static_cast<int>(keyBits) - 1; bit >= 0; bit--)
-		{
-			key = (key << 3) |
-				(static_cast<uint64_t>((X[0] >> bit) & 1u) << 2) |
-				(static_cast<uint64_t>((X[1] >> bit) & 1u) << 1) |
-				static_cast<uint64_t>((X[2] >> bit) & 1u);
-		}
-		return key;
-	}
-
-	// mirrors SfcCellCoordinate
-	__device__ __forceinline__
-	uint32_t SfcCellCoordinate(
-		const float position,
-		const float origin,
-		const float cellLengthInv,
-		const uint32_t N_cells)
-	{
-		const float cell = floorf((position - origin) * cellLengthInv);
-		if (!(cell > 0.0f)) { return 0; }
-		return cell < static_cast<float>(N_cells - 1) ? static_cast<uint32_t>(cell) : N_cells - 1;
-	}
-
-	// mirrors SfcOwnerOfKey
-	__device__
-	int SfcOwnerOfKey(const DomainDecompLookupDevice& domainDecomp, const uint64_t key)
-	{
-		int first = 0;
-		int count = domainDecomp.N_ranks;
-		while (count > 0)
-		{
-			const int step = count / 2;
-			if (!(key < domainDecomp.sfcFirstKey_ByRank[first + step]))
-			{
-				first += step + 1;
-				count -= step + 1;
-			}
-			else
-			{
-				count = step;
-			}
-		}
-		return first - 1;
-	}
+	// owner lookups shared with the layouts live in owner_lookup.h, the SFC key math in sfc_hilbert_cells.h
 
 	// mirrors SfcCellOwnerRank
 	__device__ __forceinline__
@@ -414,7 +234,9 @@ namespace GPU
 		const DomainDecompLookupDevice& domainDecomp,
 		const uint32_t cellX, const uint32_t cellY, const uint32_t cellZ)
 	{
-		return SfcOwnerOfKey(domainDecomp, SfcHilbertKey(cellX, cellY, cellZ, domainDecomp.sfcKeyBits));
+		return Dist::SfcOwnerOfKey(
+			domainDecomp.sfcFirstKey_ByRank, domainDecomp.N_ranks,
+			Dist::SfcHilbertKey(cellX, cellY, cellZ, domainDecomp.sfcKeyBits));
 	}
 
 	// mirrors SfcOwnerRank
@@ -424,11 +246,11 @@ namespace GPU
 		if (!isfinite(x) || !isfinite(y) || !isfinite(z)) { return -1; }
 
 		return SfcCellOwnerRank(domainDecomp,
-			SfcCellCoordinate(x,
+			Dist::SfcCellCoordinate(x,
 				domainDecomp.sfcOrigin[0], domainDecomp.sfcCellLengthInv, domainDecomp.N_sfcCells_ByAxis[0]),
-			SfcCellCoordinate(y,
+			Dist::SfcCellCoordinate(y,
 				domainDecomp.sfcOrigin[1], domainDecomp.sfcCellLengthInv, domainDecomp.N_sfcCells_ByAxis[1]),
-			SfcCellCoordinate(z,
+			Dist::SfcCellCoordinate(z,
 				domainDecomp.sfcOrigin[2], domainDecomp.sfcCellLengthInv, domainDecomp.N_sfcCells_ByAxis[2]));
 	}
 
@@ -444,9 +266,9 @@ namespace GPU
 		const float position[3] = { x, y, z };
 		for (int axis = 0; axis < 3; axis++)
 		{
-			lowerCells[axis] = SfcCellCoordinate(position[axis] - radius,
+			lowerCells[axis] = Dist::SfcCellCoordinate(position[axis] - radius,
 				domainDecomp.sfcOrigin[axis], domainDecomp.sfcCellLengthInv, domainDecomp.N_sfcCells_ByAxis[axis]);
-			upperCells[axis] = SfcCellCoordinate(position[axis] + radius,
+			upperCells[axis] = Dist::SfcCellCoordinate(position[axis] + radius,
 				domainDecomp.sfcOrigin[axis], domainDecomp.sfcCellLengthInv, domainDecomp.N_sfcCells_ByAxis[axis]);
 		}
 	}
@@ -529,10 +351,21 @@ namespace GPU
 	{
 		switch (domainDecomp.method)
 		{
-		case Base::DomainDecompMethod::AABB_Slabs: return SlabOwnerRank(domainDecomp, x, y, z);
-		case Base::DomainDecompMethod::AABB_Columns: return ColumnOwnerRank(domainDecomp, x, z);
-		case Base::DomainDecompMethod::AABB_Orb: return OrbOwnerRank(domainDecomp, x, y, z);
-		case Base::DomainDecompMethod::SFC_Hilbert: return SfcOwnerRank(domainDecomp, x, y, z);
+		case Base::DomainDecompMethod::AABB_Slabs:
+			return Dist::SlabOwnerRank(
+				domainDecomp.splitPositions, domainDecomp.N_splitPositions,
+				Dist::AxisCoordinate(x, y, z, domainDecomp.splitAxis));
+		case Base::DomainDecompMethod::AABB_Columns:
+			if (domainDecomp.N_ranks == 0) { return -1; }
+			return Dist::ColumnOwnerRank(
+				domainDecomp.xSplitPositions, domainDecomp.zSplitPositions,
+				domainDecomp.N_sectionsX, domainDecomp.N_sectionsZ,
+				x, z);
+		case Base::DomainDecompMethod::AABB_Orb:
+			if (domainDecomp.N_ranks == 0) { return -1; }
+			return Dist::OrbOwnerRank(domainDecomp.orbNodes, x, y, z);
+		case Base::DomainDecompMethod::SFC_Hilbert:
+			return SfcOwnerRank(domainDecomp, x, y, z);
 		}
 		return -1;
 	}
@@ -544,6 +377,15 @@ namespace GPU
 		return x >= bounds[0] && x <= bounds[3]
 			&& y >= bounds[1] && y <= bounds[4]
 			&& z >= bounds[2] && z <= bounds[5];
+	}
+
+	// mirrors AABB::ContainsStrictly on bounds stored as 6 floats
+	__device__ __forceinline__
+	bool BoundsContainStrictly(const float* bounds, const float x, const float y, const float z)
+	{
+		return x > bounds[0] && x < bounds[3]
+			&& y > bounds[1] && y < bounds[4]
+			&& z > bounds[2] && z < bounds[5];
 	}
 
 	// mirrors AABB::ContainsHalfOpen on bounds stored as 6 floats
@@ -567,6 +409,8 @@ namespace GPU
 		const int rank,
 		const float ownedMinX, const float ownedMinY, const float ownedMinZ,
 		const float ownedMaxX, const float ownedMaxY, const float ownedMaxZ,
+		const float innerMinX, const float innerMinY, const float innerMinZ,
+		const float innerMaxX, const float innerMaxY, const float innerMaxZ,
 		// destinations
 		int* __restrict__ ownerRank_ByOwnedIdx,
 		uint32_t* __restrict__ haloDstCount_ByOwnedIdx)
@@ -577,6 +421,15 @@ namespace GPU
 		const float x = xPos[i];
 		const float y = yPos[i];
 		const float z = zPos[i];
+
+		// particles strictly inside the inner box stay on this rank without halo destinations
+		const float innerBounds[6] = { innerMinX, innerMinY, innerMinZ, innerMaxX, innerMaxY, innerMaxZ };
+		if (BoundsContainStrictly(innerBounds, x, y, z))
+		{
+			ownerRank_ByOwnedIdx[i] = rank;
+			haloDstCount_ByOwnedIdx[i] = 0;
+			return;
+		}
 
 		// particles inside the own box keep this rank without an owner lookup
 		const float ownedBounds[6] = { ownedMinX, ownedMinY, ownedMinZ, ownedMaxX, ownedMaxY, ownedMaxZ };
@@ -698,7 +551,7 @@ namespace GPU
 		const uint32_t N_cells,
 		const uint32_t cellBlockBits)
 	{
-		return SfcCellCoordinate(position, axisMin, cellLengthInv, N_cells) >> cellBlockBits;
+		return Dist::SfcCellCoordinate(position, axisMin, cellLengthInv, N_cells) >> cellBlockBits;
 	}
 
 	__global__
@@ -1441,6 +1294,7 @@ namespace GPU
 		const uint32_t N_owned,
 		const int rank,
 		const Dist::AABB& ownedExtentAABB,
+		const Dist::AABB& innerExtentAABB,
 		cudaStream_t stream,
 		// destinations
 		int* ownerRank_ByOwnedIdx,
@@ -1455,6 +1309,8 @@ namespace GPU
 			rank,
 			ownedExtentAABB.min.x, ownedExtentAABB.min.y, ownedExtentAABB.min.z,
 			ownedExtentAABB.max.x, ownedExtentAABB.max.y, ownedExtentAABB.max.z,
+			innerExtentAABB.min.x, innerExtentAABB.min.y, innerExtentAABB.min.z,
+			innerExtentAABB.max.x, innerExtentAABB.max.y, innerExtentAABB.max.z,
 			ownerRank_ByOwnedIdx, haloDstCount_ByOwnedIdx);
 
 		GPU::CheckLastKernel("K_ClassifyOwnedParticleRoutes()");

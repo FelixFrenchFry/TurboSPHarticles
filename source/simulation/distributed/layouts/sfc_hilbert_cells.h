@@ -9,6 +9,10 @@
 #include <glm/vec3.hpp>
 #include <vector>
 
+// internal
+#include "source/base/host_device.h"
+#include "owner_lookup.h"
+
 
 
 namespace Dist
@@ -39,7 +43,7 @@ namespace Dist
 	};
 
 	// Skilling 2004, axes to the transposed Hilbert index, interleaved into one key
-	inline uint64_t SfcHilbertKey(const uint32_t cellX, const uint32_t cellY, const uint32_t cellZ, const uint32_t keyBits)
+	TSP_HOST_DEVICE inline uint64_t SfcHilbertKey(const uint32_t cellX, const uint32_t cellY, const uint32_t cellZ, const uint32_t keyBits)
 	{
 		uint32_t X[3] = { cellX, cellY, cellZ };
 		const uint32_t M = 1u << (keyBits - 1);
@@ -80,22 +84,26 @@ namespace Dist
 	}
 
 	// cell on one axis, positions outside the grid fall into the nearest cell
-	inline uint32_t SfcCellCoordinate(
+	TSP_HOST_DEVICE inline uint32_t SfcCellCoordinate(
 		const float position,
 		const float origin,
 		const float cellLengthInv,
 		const uint32_t N_cells)
 	{
-		const float cell = std::floor((position - origin) * cellLengthInv);
+		const float cell = Base::Floor((position - origin) * cellLengthInv);
 		if (!(cell > 0.0f)) { return 0; }
 		return cell < static_cast<float>(N_cells - 1) ? static_cast<uint32_t>(cell) : N_cells - 1;
 	}
 
 	// rank whose key range holds the key
+	TSP_HOST_DEVICE inline int SfcOwnerOfKey(const uint64_t* firstKey_ByRank, const int N_ranks, const uint64_t key)
+	{
+		return UpperBoundIdx(firstKey_ByRank, N_ranks, key) - 1;
+	}
+
 	inline int SfcOwnerOfKey(const SfcHilbertCells& cells, const uint64_t key)
 	{
-		const uint64_t* const end = cells.firstKey_ByRank + cells.N_ranks;
-		return static_cast<int>(std::upper_bound(cells.firstKey_ByRank, end, key) - cells.firstKey_ByRank) - 1;
+		return SfcOwnerOfKey(cells.firstKey_ByRank, cells.N_ranks, key);
 	}
 
 	// direct-mapped owners of recently queried cells, one per worker, cleared on first use

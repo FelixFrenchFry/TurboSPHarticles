@@ -1,0 +1,38 @@
+// host_device.h
+#pragma once
+
+// external
+#include <cmath>
+
+
+
+// functions compiled for the host, plus for the device under nvcc
+#if defined(__CUDACC__)
+	#define TSP_HOST_DEVICE __host__ __device__
+#else
+	#define TSP_HOST_DEVICE
+#endif
+
+namespace Base
+{
+	// std::isfinite on the host, the CUDA function on the device
+	TSP_HOST_DEVICE inline bool IsFinite(const float value)
+	{
+	#if defined(__CUDA_ARCH__)
+		return isfinite(value);
+	#else
+		return std::isfinite(value);
+	#endif
+	}
+
+	// std::floor on the host, the CUDA function on the device
+	TSP_HOST_DEVICE inline float Floor(const float value)
+	{
+	#if defined(__CUDA_ARCH__)
+		return floorf(value);
+	#else
+		return std::floor(value);
+	#endif
+	}
+
+} // namespace Base

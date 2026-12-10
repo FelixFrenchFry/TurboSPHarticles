@@ -10,6 +10,7 @@
 
 // internal
 #include "aabb_column_layout.h"
+#include "owner_lookup.h"
 
 
 
@@ -22,24 +23,6 @@ namespace
 		return a.min.x <= b.max.x && a.max.x >= b.min.x
 			&& a.min.y <= b.max.y && a.max.y >= b.min.y
 			&& a.min.z <= b.max.z && a.max.z >= b.min.z;
-	}
-
-	// index of the section containing the coordinate within one split position row
-	int SectionAtSplitPositions(
-		const std::vector<float>& splitPositions,
-		const uint64_t rowBegin,
-		const int N_sections,
-		const float coordinate)
-	{
-		const auto rowFirst = splitPositions.begin() + static_cast<int64_t>(rowBegin);
-		const auto rowLast = rowFirst + N_sections + 1;
-
-		// shared faces go to the higher section
-		const auto it = std::upper_bound(rowFirst, rowLast, coordinate);
-		const int section = static_cast<int>(it - rowFirst) - 1;
-
-		// positions outside the global domain fall into the nearest section
-		return std::clamp(section, 0, N_sections - 1);
 	}
 
 	// checks that one split position row tiles the axis with increasing finite walls
@@ -356,19 +339,10 @@ int AABBColumnLayout::OwnerRank(const glm::vec3& position) const
 {
 	if (rankSubdomains_.empty()) { return -1; }
 
-	// only the X and Z axes decide ownership, so they are the coordinates that have to be usable
-	if (!std::isfinite(position.x) || !std::isfinite(position.z)) { return -1; }
-
-	// the Z walls depend on the X section, while the Y axis is never split
-	const int sectionX = SectionAtSplitPositions(
-		xSplitPositions_, 0, columnCounts_.N_sectionsX, position.x);
-	const int sectionZ = SectionAtSplitPositions(
-		zSplitPositions_,
-		ZSplitRowBegin(columnCounts_, sectionX),
-		columnCounts_.N_sectionsZ,
-		position.z);
-
-	return ColumnRank(columnCounts_, sectionX, sectionZ);
+	return ColumnOwnerRank(
+		xSplitPositions_.data(), zSplitPositions_.data(),
+		columnCounts_.N_sectionsX, columnCounts_.N_sectionsZ,
+		position.x, position.z);
 }
 
 void AABBColumnLayout::FillOwnerLookupData(DomainDecompLookupData& data) const

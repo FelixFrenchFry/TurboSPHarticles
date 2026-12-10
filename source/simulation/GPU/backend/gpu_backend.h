@@ -505,6 +505,8 @@ namespace Sim
 		const Dist::IDomainDecomp* domainDecomp_ = nullptr;
 		int rank_ = 0;
 		int N_ranks_ = 0;
+		// owned particles strictly inside skip the owner lookup and the halo destination tests
+		Dist::AABB innerExtentAABB_{};
 		// domain decomp lookup, uploaded by SetDomainDecomp
 		DomainDecompLookupDeviceData d_domainDecompLookup_;
 		GPU::DomainDecompLookupDevice domainDecompLookup_{};

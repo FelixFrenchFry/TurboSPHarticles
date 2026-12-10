@@ -9,6 +9,7 @@
 
 // internal
 #include "aabb_orb_layout.h"
+#include "owner_lookup.h"
 
 
 
@@ -330,20 +331,7 @@ int AABBOrbLayout::OwnerRank(const glm::vec3& position) const
 {
 	if (rankSubdomains_.empty()) { return -1; }
 
-	// shared faces belong to the upper child
-	int nodeIdx = 0;
-	while (nodes_[nodeIdx].lowerNode >= 0)
-	{
-		const AABBOrbNode& node = nodes_[nodeIdx];
-
-		const float splitCoordinate = position[node.splitAxis];
-		if (!std::isfinite(splitCoordinate)) { return -1; }
-
-		nodeIdx = splitCoordinate < node.splitPosition ? node.lowerNode : node.upperNode;
-	}
-
-	// positions outside the global domain end in the nearest leaf
-	return nodes_[nodeIdx].rankBegin;
+	return OrbOwnerRank(nodes_.data(), position.x, position.y, position.z);
 }
 
 void AABBOrbLayout::FillOwnerLookupData(DomainDecompLookupData& data) const

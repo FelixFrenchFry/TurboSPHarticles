@@ -48,6 +48,9 @@ namespace Dist
 
 		// rank halo bounds re-read by the halo destination test of every routed particle
 		std::vector<AABB> haloExtentAABB_ByRank;
+
+		// owned particles strictly inside skip the owner lookup and the halo destination tests
+		AABB innerExtentAABB;
 	};
 
 	template <bool CheckFinitePosition, typename PositionAtLocalIdx>
@@ -117,6 +120,7 @@ namespace Dist
 		// filled when the domain decomp is set
 		const std::vector<AABB>& haloExtentAABB_ByRank =
 			workBuffers.haloExtentAABB_ByRank;
+		const AABB& innerExtentAABB = workBuffers.innerExtentAABB;
 
 		// cell regions replace the halo boxes
 		const SfcHilbertCells* const sfcCells = domainDecomp.SfcHilbertCellLookup();
@@ -150,6 +154,14 @@ namespace Dist
 					const uint32_t localIdx = ownedIdx;
 
 					const glm::vec3 position = positionAtLocalIdx(localIdx);
+					// particles strictly inside the inner box stay on this rank without halo destinations
+					if (innerExtentAABB.ContainsStrictly(position))
+					{
+						workBuffers.ownerRank_ByOwnedIdx[ownedIdx] = static_cast<uint16_t>(rank);
+						chunkCounts[static_cast<uint32_t>(rank)]++;
+						isOuterOwned_ByLocalIdx[localIdx] = 0;
+						continue;
+					}
 					if constexpr (CheckFinitePosition)
 					{
 						if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))

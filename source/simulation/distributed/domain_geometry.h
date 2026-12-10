@@ -38,6 +38,14 @@ namespace Dist
 				&& point.y >= min.y && point.y < max.y
 				&& point.z >= min.z && point.z < max.z;
 		}
+
+		// excludes every face, matching regions whose faces were clipped off at other boxes
+		[[nodiscard]] bool ContainsStrictly(const glm::vec3& point) const
+		{
+			return point.x > min.x && point.x < max.x
+				&& point.y > min.y && point.y < max.y
+				&& point.z > min.z && point.z < max.z;
+		}
 	};
 
 } // namespace Dist

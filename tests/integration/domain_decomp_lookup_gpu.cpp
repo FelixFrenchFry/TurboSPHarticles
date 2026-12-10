@@ -15,6 +15,7 @@
 // internal
 #include "source/simulation/distributed/domain_decomp.h"
 #include "source/simulation/distributed/load_balance.h"
+#include "source/simulation/distributed/particle_routing.h"
 #include "source/simulation/distributed/repartition_profile_accumulation.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 #include "source/simulation/GPU/backend/distributed/dist_kernels.cuh"
@@ -147,14 +148,15 @@ namespace
 		Sim::DomainDecompLookupDeviceData lookup;
 		const GPU::DomainDecompLookupDevice lookupDevice = lookup.Upload(data, stream);
 
-		// classify as every rank, whose own box skips the owner lookup
+		// classify as every rank, whose own box skips the owner lookup, whose inner box skips every test
 		for (int rank = 0; rank < N_ranks; rank++)
 		{
 			const Dist::AABB ownedExtentAABB =
 				decomp.SfcHilbertCellLookup() ? Dist::AABB{} : decomp.OwnedExtentAABB(rank);
+			const Dist::AABB innerExtentAABB = Dist::InnerExtentAABB(decomp, rank);
 			GPU::Launch_ClassifyOwnedParticleRoutes(
 				lookupDevice,
-				d_xPos.Data(), d_yPos.Data(), d_zPos.Data(), N, rank, ownedExtentAABB, stream,
+				d_xPos.Data(), d_yPos.Data(), d_zPos.Data(), N, rank, ownedExtentAABB, innerExtentAABB, stream,
 				d_ownerRank.Data(), d_haloDstCount.Data());
 
 			std::vector<int> ownerRank(N);

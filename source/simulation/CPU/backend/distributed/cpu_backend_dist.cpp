@@ -159,6 +159,7 @@ void SimBackend_CPU::SetDomainDecomp(
 	{
 		haloExtentAABB_ByRank[haloRank] = domainDecomp.HaloExtentAABB(haloRank);
 	}
+	routingWorkBuffers_.innerExtentAABB = Dist::InnerExtentAABB(domainDecomp, rank);
 }
 
 bool SimBackend_CPU::RouteOwnedFluidParticles(
