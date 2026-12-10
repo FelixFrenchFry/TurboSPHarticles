@@ -239,39 +239,12 @@ namespace
 		const DistStartupRankReport& localReport,
 		std::vector<DistStartupRankReport>& reports)
 	{
-		std::vector<MPI_Request> requests{};
-
-		if (mpiContext.IsRoot())
-		{
-			reports.assign(static_cast<uint64_t>(mpiContext.Size()), DistStartupRankReport{});
-			reports[static_cast<uint64_t>(mpiContext.Rank())] = localReport;
-			requests.reserve(static_cast<uint64_t>(std::max(0, mpiContext.Size() - 1)));
-
-			for (int rank = 0; rank < mpiContext.Size(); rank++)
-			{
-				if (rank == mpiContext.RootRank()) { continue; }
-
-				requests.emplace_back(MPI_REQUEST_NULL);
-				mpiContext.IRecvBytes(
-					&reports[static_cast<uint64_t>(rank)],
-					static_cast<int>(sizeof(DistStartupRankReport)),
-					rank,
-					DIST_DIAGNOSTICS_TAG_STARTUP_REPORT,
-					requests.back());
-			}
-		}
-		else
-		{
-			requests.emplace_back(MPI_REQUEST_NULL);
-			mpiContext.ISendBytes(
-				&localReport,
-				static_cast<int>(sizeof(DistStartupRankReport)),
-				mpiContext.RootRank(),
-				DIST_DIAGNOSTICS_TAG_STARTUP_REPORT,
-				requests.back());
-		}
-
-		mpiContext.WaitAll(requests, "startup diagnostic reports");
+		if (mpiContext.IsRoot()) { reports.assign(static_cast<uint64_t>(mpiContext.Size()), DistStartupRankReport{}); }
+		mpiContext.GatherBytesToRoot(
+			&localReport,
+			static_cast<int>(sizeof(DistStartupRankReport)),
+			mpiContext.IsRoot() ? reports.data() : nullptr,
+			"startup diagnostic reports");
 	}
 
 	void GatherHardwareReports(
@@ -279,39 +252,12 @@ namespace
 		const DistHardwareReport& localReport,
 		std::vector<DistHardwareReport>& reports)
 	{
-		std::vector<MPI_Request> requests{};
-
-		if (mpiContext.IsRoot())
-		{
-			reports.assign(static_cast<uint64_t>(mpiContext.Size()), DistHardwareReport{});
-			reports[static_cast<uint64_t>(mpiContext.Rank())] = localReport;
-			requests.reserve(static_cast<uint64_t>(std::max(0, mpiContext.Size() - 1)));
-
-			for (int rank = 0; rank < mpiContext.Size(); rank++)
-			{
-				if (rank == mpiContext.RootRank()) { continue; }
-
-				requests.emplace_back(MPI_REQUEST_NULL);
-				mpiContext.IRecvBytes(
-					&reports[static_cast<uint64_t>(rank)],
-					static_cast<int>(sizeof(DistHardwareReport)),
-					rank,
-					DIST_DIAGNOSTICS_TAG_HARDWARE_REPORT,
-					requests.back());
-			}
-		}
-		else
-		{
-			requests.emplace_back(MPI_REQUEST_NULL);
-			mpiContext.ISendBytes(
-				&localReport,
-				static_cast<int>(sizeof(DistHardwareReport)),
-				mpiContext.RootRank(),
-				DIST_DIAGNOSTICS_TAG_HARDWARE_REPORT,
-				requests.back());
-		}
-
-		mpiContext.WaitAll(requests, "hardware diagnostic reports");
+		if (mpiContext.IsRoot()) { reports.assign(static_cast<uint64_t>(mpiContext.Size()), DistHardwareReport{}); }
+		mpiContext.GatherBytesToRoot(
+			&localReport,
+			static_cast<int>(sizeof(DistHardwareReport)),
+			mpiContext.IsRoot() ? reports.data() : nullptr,
+			"hardware diagnostic reports");
 	}
 
 	void PrintHardwareReports(const std::vector<DistHardwareReport>& reports)
@@ -380,39 +326,12 @@ namespace
 		const DistRankStepReport& localReport,
 		std::vector<DistRankStepReport>& reports)
 	{
-		std::vector<MPI_Request> requests{};
-
-		if (mpiContext.IsRoot())
-		{
-			reports.assign(static_cast<uint64_t>(mpiContext.Size()), DistRankStepReport{});
-			reports[static_cast<uint64_t>(mpiContext.Rank())] = localReport;
-			requests.reserve(static_cast<uint64_t>(std::max(0, mpiContext.Size() - 1)));
-
-			for (int rank = 0; rank < mpiContext.Size(); rank++)
-			{
-				if (rank == mpiContext.RootRank()) { continue; }
-
-				requests.emplace_back(MPI_REQUEST_NULL);
-				mpiContext.IRecvBytes(
-					&reports[static_cast<uint64_t>(rank)],
-					static_cast<int>(sizeof(DistRankStepReport)),
-					rank,
-					DIST_DIAGNOSTICS_TAG_STEP_REPORT,
-					requests.back());
-			}
-		}
-		else
-		{
-			requests.emplace_back(MPI_REQUEST_NULL);
-			mpiContext.ISendBytes(
-				&localReport,
-				static_cast<int>(sizeof(DistRankStepReport)),
-				mpiContext.RootRank(),
-				DIST_DIAGNOSTICS_TAG_STEP_REPORT,
-				requests.back());
-		}
-
-		mpiContext.WaitAll(requests, "step diagnostic reports");
+		if (mpiContext.IsRoot()) { reports.assign(static_cast<uint64_t>(mpiContext.Size()), DistRankStepReport{}); }
+		mpiContext.GatherBytesToRoot(
+			&localReport,
+			static_cast<int>(sizeof(DistRankStepReport)),
+			mpiContext.IsRoot() ? reports.data() : nullptr,
+			"step diagnostic reports");
 	}
 
 	void GatherRankProgressReports(
@@ -420,39 +339,12 @@ namespace
 		const DistRankProgressReport& localReport,
 		std::vector<DistRankProgressReport>& reports)
 	{
-		std::vector<MPI_Request> requests{};
-
-		if (mpiContext.IsRoot())
-		{
-			reports.assign(static_cast<uint64_t>(mpiContext.Size()), DistRankProgressReport{});
-			reports[static_cast<uint64_t>(mpiContext.Rank())] = localReport;
-			requests.reserve(static_cast<uint64_t>(std::max(0, mpiContext.Size() - 1)));
-
-			for (int rank = 0; rank < mpiContext.Size(); rank++)
-			{
-				if (rank == mpiContext.RootRank()) { continue; }
-
-				requests.emplace_back(MPI_REQUEST_NULL);
-				mpiContext.IRecvBytes(
-					&reports[static_cast<uint64_t>(rank)],
-					static_cast<int>(sizeof(DistRankProgressReport)),
-					rank,
-					DIST_DIAGNOSTICS_TAG_PROGRESS_REPORT,
-					requests.back());
-			}
-		}
-		else
-		{
-			requests.emplace_back(MPI_REQUEST_NULL);
-			mpiContext.ISendBytes(
-				&localReport,
-				static_cast<int>(sizeof(DistRankProgressReport)),
-				mpiContext.RootRank(),
-				DIST_DIAGNOSTICS_TAG_PROGRESS_REPORT,
-				requests.back());
-		}
-
-		mpiContext.WaitAll(requests, "progress diagnostic reports");
+		if (mpiContext.IsRoot()) { reports.assign(static_cast<uint64_t>(mpiContext.Size()), DistRankProgressReport{}); }
+		mpiContext.GatherBytesToRoot(
+			&localReport,
+			static_cast<int>(sizeof(DistRankProgressReport)),
+			mpiContext.IsRoot() ? reports.data() : nullptr,
+			"progress diagnostic reports");
 	}
 
 	// sum, min, avg and max of a report field over all ranks

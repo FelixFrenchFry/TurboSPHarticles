@@ -83,6 +83,7 @@ namespace Dist
 		float AllReduceMinFloat(float value) const;
 		float AllReduceMaxFloat(float value) const;
 		void AllGatherDouble(double localValue, std::vector<double>& values) const;
+		void GatherBytesToRoot(const void* sendBytes, int N_bytes, void* recvBytes, const char* context) const;
 		void AllReduceSumUint32s(std::vector<uint32_t>& values) const;
 		void AllReduceSumFloats(std::vector<float>& values) const;
 		void AllToAllInts(const std::vector<int>& sendValues, std::vector<int>& recvValues, int N_valuesPerRank = 1) const;

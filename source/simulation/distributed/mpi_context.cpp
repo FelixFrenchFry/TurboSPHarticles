@@ -444,6 +444,28 @@ void MpiContext::AllReduceMaxSumUint64s(
 	Wait(requests.data(), requests.size(), "MPI uint64-array max and sum reduction", nullptr);
 }
 
+void MpiContext::GatherBytesToRoot(
+	const void* sendBytes,
+	const int N_bytes,
+	void* recvBytes,
+	const char* context) const
+{
+	MPI_Request request = MPI_REQUEST_NULL;
+	CheckMpiResult(
+		MPI_Igather(
+			sendBytes,
+			N_bytes,
+			MPI_BYTE,
+			recvBytes,
+			N_bytes,
+			MPI_BYTE,
+			rootRank_,
+			MPI_COMM_WORLD,
+			&request),
+		"MPI_Igather(bytes)");
+	Wait(&request, 1, context, nullptr);
+}
+
 float MpiContext::AllReduceMinFloat(const float value) const
 {
 	float result = 0.0f;
