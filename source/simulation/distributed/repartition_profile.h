@@ -2,7 +2,6 @@
 #pragma once
 
 // external
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -12,8 +11,8 @@
 
 // internal
 #include "source/base/enum_hub.h"
+#include "domain_decomp_host_device.h"
 #include "domain_geometry.h"
-#include "layouts/sfc_hilbert_cells.h"
 
 
 
@@ -61,34 +60,6 @@ namespace Dist
 			return static_cast<uint64_t>(binCountByAxis[0]) * binCountByAxis[1] * binCountByAxis[2];
 		}
 	};
-
-	// profile bin containing the coordinate on one axis
-	inline uint32_t ProfileBinAtPosition(
-		const float position,
-		const float axisMin,
-		const float axisExtent,
-		const uint32_t binCountPerAxis)
-	{
-		// positions outside the global domain fall into the nearest bin
-		const double normalizedCoordinate = std::clamp(
-			static_cast<double>(position - axisMin) / static_cast<double>(axisExtent), 0.0, 1.0);
-
-		return std::min(
-			static_cast<uint32_t>(normalizedCoordinate * binCountPerAxis),
-			binCountPerAxis - 1);
-	}
-
-	// profile bin of the cell grid containing the coordinate on one axis
-	// (the block of the cell from SfcCellCoordinate)
-	inline uint32_t ProfileCellBinAtPosition(
-		const float position,
-		const float axisMin,
-		const float cellLengthInv,
-		const uint32_t N_cells,
-		const uint32_t cellBlockBits)
-	{
-		return SfcCellCoordinate(position, axisMin, cellLengthInv, N_cells) >> cellBlockBits;
-	}
 
 	inline void ValidateProfileBinning(const DomainDecompProfileBinning& binning)
 	{

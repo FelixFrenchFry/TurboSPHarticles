@@ -3,7 +3,7 @@
   "scenarioType": "BreakingDam",
   "rigidCouplingMode": "Sequential",
   "rigidContactDiagonal": "Full",
-  "domainDecompMethod": 2,
+  "domainDecompMethod": 1,
   "distHaloMode": 0,
   "loadBalanceTrigger": 0,
   "loadBalanceWeightModel": 1,

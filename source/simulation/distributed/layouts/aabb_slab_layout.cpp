@@ -9,7 +9,7 @@
 
 // internal
 #include "aabb_slab_layout.h"
-#include "owner_lookup.h"
+#include "source/simulation/distributed/domain_decomp_host_device.h"
 
 
 

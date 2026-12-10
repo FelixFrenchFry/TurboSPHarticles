@@ -19,36 +19,36 @@ namespace
 	// Skilling 2004, Hilbert key to the axes of its cell
 	void SfcHilbertCellOfKey(const uint64_t key, const uint32_t keyBits, std::array<uint32_t, 3>& cell)
 	{
-		uint32_t X[3] = { 0, 0, 0 };
+		uint32_t cell_ByAxis[3] = { 0, 0, 0 };
 		int keyBit = 3 * static_cast<int>(keyBits) - 1;
 		for (int bit = static_cast<int>(keyBits) - 1; bit >= 0; bit--)
 		{
-			for (int i = 0; i < 3; i++, keyBit--)
+			for (int axis = 0; axis < 3; axis++, keyBit--)
 			{
-				X[i] |= static_cast<uint32_t>((key >> keyBit) & 1u) << bit;
+				cell_ByAxis[axis] |= static_cast<uint32_t>((key >> keyBit) & 1u) << bit;
 			}
 		}
 
-		const uint32_t N = 2u << (keyBits - 1);
-		uint32_t t = X[2] >> 1;
-		X[2] ^= X[1];
-		X[1] ^= X[0];
-		X[0] ^= t;
-		for (uint32_t Q = 2; Q != N; Q <<= 1)
+		const uint32_t endBitMask = 2u << (keyBits - 1);
+		const uint32_t grayBits = cell_ByAxis[2] >> 1;
+		cell_ByAxis[2] ^= cell_ByAxis[1];
+		cell_ByAxis[1] ^= cell_ByAxis[0];
+		cell_ByAxis[0] ^= grayBits;
+		for (uint32_t bitMask = 2; bitMask != endBitMask; bitMask <<= 1)
 		{
-			const uint32_t P = Q - 1;
-			for (int i = 2; i >= 0; i--)
+			const uint32_t lowerBitsMask = bitMask - 1;
+			for (int axis = 2; axis >= 0; axis--)
 			{
-				if (X[i] & Q) { X[0] ^= P; }
+				if (cell_ByAxis[axis] & bitMask) { cell_ByAxis[0] ^= lowerBitsMask; }
 				else
 				{
-					t = (X[0] ^ X[i]) & P;
-					X[0] ^= t;
-					X[i] ^= t;
+					const uint32_t swapBits = (cell_ByAxis[0] ^ cell_ByAxis[axis]) & lowerBitsMask;
+					cell_ByAxis[0] ^= swapBits;
+					cell_ByAxis[axis] ^= swapBits;
 				}
 			}
 		}
-		cell = { X[0], X[1], X[2] };
+		cell = { cell_ByAxis[0], cell_ByAxis[1], cell_ByAxis[2] };
 	}
 
 	// bits per axis that cover the cell count

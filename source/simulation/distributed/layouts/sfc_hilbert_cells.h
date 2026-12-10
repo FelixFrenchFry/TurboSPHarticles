@@ -10,8 +10,7 @@
 #include <vector>
 
 // internal
-#include "source/base/host_device.h"
-#include "owner_lookup.h"
+#include "source/simulation/distributed/domain_decomp_host_device.h"
 
 
 
@@ -42,65 +41,7 @@ namespace Dist
 		int N_ranks = 0;
 	};
 
-	// Skilling 2004, axes to the transposed Hilbert index, interleaved into one key
-	TSP_HOST_DEVICE inline uint64_t SfcHilbertKey(const uint32_t cellX, const uint32_t cellY, const uint32_t cellZ, const uint32_t keyBits)
-	{
-		uint32_t X[3] = { cellX, cellY, cellZ };
-		const uint32_t M = 1u << (keyBits - 1);
-		for (uint32_t Q = M; Q > 1; Q >>= 1)
-		{
-			const uint32_t P = Q - 1;
-			for (int i = 0; i < 3; i++)
-			{
-				if (X[i] & Q) { X[0] ^= P; }
-				else
-				{
-					const uint32_t t = (X[0] ^ X[i]) & P;
-					X[0] ^= t;
-					X[i] ^= t;
-				}
-			}
-		}
-		X[1] ^= X[0];
-		X[2] ^= X[1];
-		uint32_t t = 0;
-		for (uint32_t Q = M; Q > 1; Q >>= 1)
-		{
-			if (X[2] & Q) { t ^= Q - 1; }
-		}
-		X[0] ^= t;
-		X[1] ^= t;
-		X[2] ^= t;
-
-		uint64_t key = 0;
-		for (int bit = static_cast<int>(keyBits) - 1; bit >= 0; bit--)
-		{
-			key = (key << 3) |
-				(static_cast<uint64_t>((X[0] >> bit) & 1u) << 2) |
-				(static_cast<uint64_t>((X[1] >> bit) & 1u) << 1) |
-				static_cast<uint64_t>((X[2] >> bit) & 1u);
-		}
-		return key;
-	}
-
-	// cell on one axis, positions outside the grid fall into the nearest cell
-	TSP_HOST_DEVICE inline uint32_t SfcCellCoordinate(
-		const float position,
-		const float origin,
-		const float cellLengthInv,
-		const uint32_t N_cells)
-	{
-		const float cell = Base::Floor((position - origin) * cellLengthInv);
-		if (!(cell > 0.0f)) { return 0; }
-		return cell < static_cast<float>(N_cells - 1) ? static_cast<uint32_t>(cell) : N_cells - 1;
-	}
-
 	// rank whose key range holds the key
-	TSP_HOST_DEVICE inline int SfcOwnerOfKey(const uint64_t* firstKey_ByRank, const int N_ranks, const uint64_t key)
-	{
-		return UpperBoundIdx(firstKey_ByRank, N_ranks, key) - 1;
-	}
-
 	inline int SfcOwnerOfKey(const SfcHilbertCells& cells, const uint64_t key)
 	{
 		return SfcOwnerOfKey(cells.firstKey_ByRank, cells.N_ranks, key);

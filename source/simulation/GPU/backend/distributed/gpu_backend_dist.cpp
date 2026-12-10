@@ -93,8 +93,6 @@ GPU::DomainDecompLookupDevice DomainDecompLookupDeviceData::Upload(
 	std::vector<std::byte> h_packedArrays;
 	const uint64_t sfcFirstKeysBegin = AppendArrayBytes(h_packedArrays, data.sfcFirstKey_ByRank);
 	const uint64_t splitPositionsBegin = AppendArrayBytes(h_packedArrays, data.splitPositions);
-	const uint64_t xSplitPositionsBegin = AppendArrayBytes(h_packedArrays, data.xSplitPositions);
-	const uint64_t zSplitPositionsBegin = AppendArrayBytes(h_packedArrays, data.zSplitPositions);
 	const uint64_t orbNodesBegin = AppendArrayBytes(h_packedArrays, data.orbNodes);
 	const uint64_t haloExtentBoundsBegin = AppendArrayBytes(h_packedArrays, h_haloExtentBounds);
 	const uint64_t neighborRankOffsetsBegin = AppendArrayBytes(h_packedArrays, data.neighborRankOffsets_ByRank);
@@ -114,10 +112,6 @@ GPU::DomainDecompLookupDevice DomainDecompLookupDeviceData::Upload(
 		.splitAxis = data.splitAxis,
 		.N_splitPositions = static_cast<int>(data.splitPositions.size()),
 		.splitPositions = reinterpret_cast<const float*>(d_packedArrays + splitPositionsBegin),
-		.N_sectionsX = data.N_sectionsX,
-		.N_sectionsZ = data.N_sectionsZ,
-		.xSplitPositions = reinterpret_cast<const float*>(d_packedArrays + xSplitPositionsBegin),
-		.zSplitPositions = reinterpret_cast<const float*>(d_packedArrays + zSplitPositionsBegin),
 		.orbNodes = reinterpret_cast<const Dist::DomainDecompLookupOrbNode*>(d_packedArrays + orbNodesBegin),
 		.sfcOrigin = { data.sfcGrid.origin.x, data.sfcGrid.origin.y, data.sfcGrid.origin.z },
 		.sfcCellLengthInv = data.sfcGrid.cellLengthInv,

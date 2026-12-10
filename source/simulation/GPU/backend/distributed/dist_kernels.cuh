@@ -27,12 +27,6 @@ namespace GPU
 		int N_splitPositions = 0;
 		const float* splitPositions = nullptr;
 
-		// columns
-		int N_sectionsX = 0;
-		int N_sectionsZ = 0;
-		const float* xSplitPositions = nullptr;
-		const float* zSplitPositions = nullptr;
-
 		// ORB
 		const Dist::DomainDecompLookupOrbNode* orbNodes = nullptr;
 

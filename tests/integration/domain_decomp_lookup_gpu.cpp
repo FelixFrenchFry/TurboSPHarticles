@@ -86,8 +86,6 @@ namespace
 			}
 		};
 		for (const float splitPosition : data.splitPositions) { addOnAxis(data.splitAxis, splitPosition); }
-		for (const float splitPosition : data.xSplitPositions) { addOnAxis(0, splitPosition); }
-		for (const float splitPosition : data.zSplitPositions) { addOnAxis(2, splitPosition); }
 		for (const Dist::DomainDecompLookupOrbNode& node : data.orbNodes)
 		{
 			if (node.lowerNode >= 0) { addOnAxis(node.splitAxis, node.splitPosition); }
@@ -329,7 +327,6 @@ namespace
 		DomainDecompLookupGpuTests,
 		testing::Values(
 			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Slabs, 4 },
-			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Columns, 6 },
 			DomainDecompLookupCase{ Base::DomainDecompMethod::AABB_Orb, 5 },
 			DomainDecompLookupCase{ Base::DomainDecompMethod::SFC_Hilbert, 7 }));
 }

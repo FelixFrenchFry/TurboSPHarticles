@@ -190,8 +190,6 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 				const std::string s = v.get<std::string>();
 				if (s == "AABB_Slabs")
 					{ out = Base::DomainDecompMethod::AABB_Slabs; return true; }
-				if (s == "AABB_Columns")
-					{ out = Base::DomainDecompMethod::AABB_Columns; return true; }
 				if (s == "AABB_Orb")
 					{ out = Base::DomainDecompMethod::AABB_Orb; return true; }
 				if (s == "SFC_Hilbert")
@@ -207,12 +205,9 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 					out = Base::DomainDecompMethod::AABB_Slabs;
 					return true;
 				case 1:
-					out = Base::DomainDecompMethod::AABB_Columns;
-					return true;
-				case 2:
 					out = Base::DomainDecompMethod::AABB_Orb;
 					return true;
-				case 3:
+				case 2:
 					out = Base::DomainDecompMethod::SFC_Hilbert;
 					return true;
 				default:

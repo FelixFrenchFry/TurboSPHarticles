@@ -16,7 +16,7 @@
 #include <thrust/tuple.h>
 
 // internal
-#include "source/simulation/distributed/layouts/owner_lookup.h"
+#include "source/simulation/distributed/domain_decomp_host_device.h"
 #include "source/simulation/distributed/layouts/sfc_hilbert_cells.h"
 #include "source/simulation/GPU/backend/common.cuh"
 #include "source/simulation/GPU/gpu_utils.h"
@@ -226,7 +226,7 @@ namespace GPU
 	// --- [ domain decomp lookups ] ------------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
 
-	// owner lookups shared with the layouts live in owner_lookup.h, the SFC key math in sfc_hilbert_cells.h
+	// owner lookups, SFC key math, profile bins shared with the host live in domain_decomp_host_device.h
 
 	// mirrors SfcCellOwnerRank
 	__device__ __forceinline__
@@ -355,12 +355,6 @@ namespace GPU
 			return Dist::SlabOwnerRank(
 				domainDecomp.splitPositions, domainDecomp.N_splitPositions,
 				Dist::AxisCoordinate(x, y, z, domainDecomp.splitAxis));
-		case Base::DomainDecompMethod::AABB_Columns:
-			if (domainDecomp.N_ranks == 0) { return -1; }
-			return Dist::ColumnOwnerRank(
-				domainDecomp.xSplitPositions, domainDecomp.zSplitPositions,
-				domainDecomp.N_sectionsX, domainDecomp.N_sectionsZ,
-				x, z);
 		case Base::DomainDecompMethod::AABB_Orb:
 			if (domainDecomp.N_ranks == 0) { return -1; }
 			return Dist::OrbOwnerRank(domainDecomp.orbNodes, x, y, z);
@@ -524,36 +518,6 @@ namespace GPU
 	// --- [ repartition profile ] --------------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
 
-	// mirrors Dist::ProfileBinAtPosition
-	__device__ __forceinline__
-	uint32_t ProfileBinAtPosition(
-		const float position,
-		const float axisMin,
-		const float axisExtent,
-		const uint32_t binCountPerAxis)
-	{
-		// positions outside the global domain fall into the nearest bin
-		const double normalizedCoordinate = fmin(fmax(
-			static_cast<double>(position - axisMin) / static_cast<double>(axisExtent),
-			0.0), 1.0);
-
-		return min(
-			static_cast<uint32_t>(normalizedCoordinate * binCountPerAxis),
-			binCountPerAxis - 1);
-	}
-
-	// mirrors Dist::ProfileCellBinAtPosition
-	__device__ __forceinline__
-	uint32_t ProfileCellBinAtPosition(
-		const float position,
-		const float axisMin,
-		const float cellLengthInv,
-		const uint32_t N_cells,
-		const uint32_t cellBlockBits)
-	{
-		return Dist::SfcCellCoordinate(position, axisMin, cellLengthInv, N_cells) >> cellBlockBits;
-	}
-
 	__global__
 	void K_AccumulateRepartitionProfile(
 		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
@@ -573,14 +537,14 @@ namespace GPU
 		if (i >= N) { return; }
 
 		const uint32_t binX = isCellGrid
-			? ProfileCellBinAtPosition(xPos[i], minX, cellLengthInv, N_cellsX, cellBlockBits)
-			: ProfileBinAtPosition(xPos[i], minX, extentX, binCountX);
+			? Dist::ProfileCellBinAtPosition(xPos[i], minX, cellLengthInv, N_cellsX, cellBlockBits)
+			: Dist::ProfileBinAtPosition(xPos[i], minX, extentX, binCountX);
 		const uint32_t binY = isCellGrid
-			? ProfileCellBinAtPosition(yPos[i], minY, cellLengthInv, N_cellsY, cellBlockBits)
-			: ProfileBinAtPosition(yPos[i], minY, extentY, binCountY);
+			? Dist::ProfileCellBinAtPosition(yPos[i], minY, cellLengthInv, N_cellsY, cellBlockBits)
+			: Dist::ProfileBinAtPosition(yPos[i], minY, extentY, binCountY);
 		const uint32_t binZ = isCellGrid
-			? ProfileCellBinAtPosition(zPos[i], minZ, cellLengthInv, N_cellsZ, cellBlockBits)
-			: ProfileBinAtPosition(zPos[i], minZ, extentZ, binCountZ);
+			? Dist::ProfileCellBinAtPosition(zPos[i], minZ, cellLengthInv, N_cellsZ, cellBlockBits)
+			: Dist::ProfileBinAtPosition(zPos[i], minZ, extentZ, binCountZ);
 		if (isPerAxisHistogram)
 		{
 			atomicAdd(&profileByUnit[binX], 1ull);

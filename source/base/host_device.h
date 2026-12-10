@@ -35,4 +35,18 @@ namespace Base
 	#endif
 	}
 
+	// std::clamp usable on the device, NaN goes to the lower bound
+	template <typename T>
+	TSP_HOST_DEVICE inline T Clamp(const T value, const T lower, const T upper)
+	{
+		return value > lower ? (value < upper ? value : upper) : lower;
+	}
+
+	// std::min usable on the device
+	template <typename T>
+	TSP_HOST_DEVICE inline T Min(const T a, const T b)
+	{
+		return b < a ? b : a;
+	}
+
 } // namespace Base

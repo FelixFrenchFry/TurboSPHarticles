@@ -34,12 +34,6 @@ namespace Dist
 		int splitAxis = 0;
 		std::vector<float> splitPositions;
 
-		// columns: X walls, then one row of Z walls per X section
-		int N_sectionsX = 0;
-		int N_sectionsZ = 0;
-		std::vector<float> xSplitPositions;
-		std::vector<float> zSplitPositions;
-
 		// ORB: bisection tree, root first
 		std::vector<DomainDecompLookupOrbNode> orbNodes;
 
