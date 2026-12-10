@@ -50,16 +50,30 @@ namespace Scene
 		{
 			scenarioMgr_.BuildBoundaryContainer_OBB(cfg_.container, dst, params);
 
-			scenarioMgr_.BuildFluidBlock_OBB(cfg_.fluid, dst, params);
+			std::vector<PlacedRigidMesh> rigidMeshes;
+			for (const RigidMeshEntryConfig& rigidMesh : cfg_.rigidBodies)
+			{
+				rigidMeshes.push_back(LoadPlacedRigidMesh(scenarioMgr_, rigidMesh));
+			}
+
+			// leave out the fluid displaced by the rigid bodies at their initial poses
+			{
+				std::vector<TriangleSurfaceMesh> worldMeshes;
+				for (const PlacedRigidMesh& placed : rigidMeshes)
+				{
+					worldMeshes.push_back(PlacedRigidMeshInWorld(placed));
+				}
+				scenarioMgr_.BuildFluidBlock_OBB(cfg_.fluid, dst, params, worldMeshes);
+			}
 
 			for (const BoundaryMeshEntryConfig& boundaryMesh : cfg_.boundaryBodies)
 			{
 				BuildBoundaryMesh(scenarioMgr_, boundaryMesh, cfg_.container, dst, params);
 			}
 
-			for (const RigidMeshEntryConfig& rigidMesh : cfg_.rigidBodies)
+			for (size_t i = 0; i < cfg_.rigidBodies.size(); i++)
 			{
-				BuildRigidMesh(scenarioMgr_, rigidMesh, dst, params);
+				BuildRigidMesh(scenarioMgr_, cfg_.rigidBodies[i], std::move(rigidMeshes[i]), dst, params);
 			}
 		}
 

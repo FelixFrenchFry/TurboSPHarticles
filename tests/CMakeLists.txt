@@ -6,6 +6,7 @@ add_executable(TSP_Tests
     "unit/cell_frame.cpp"
     "unit/checkpoint.cpp"
     "unit/distributed_backend_gpu.cpp"
+    "unit/lattice_carving.cpp"
     "unit/mesh_sampling_split.cpp"
     "unit/neighbor_lists.cpp"
     "unit/neighbor_search.cpp"

@@ -111,10 +111,11 @@ namespace Scene
 										Sync::UniversalSimState& dst,
 										const Sim::SimParams& params);
 
-		// builds a block of fluid particles inside a given OBB
+		// builds a block of fluid particles inside a given OBB, leaving out sites inside or near the carve meshes
 		void BuildFluidBlock_OBB(const OBB& box,
 								 Sync::UniversalSimState& dst,
-								 const Sim::SimParams& params);
+								 const Sim::SimParams& params,
+								 const std::vector<TriangleSurfaceMesh>& carveMeshes = {});
 
 		// builds a block of fluid particles inside a given OBB,
 		// but only keeps particles for which the given predicate is true
