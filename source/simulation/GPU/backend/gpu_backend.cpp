@@ -944,14 +944,8 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		MemUsage usage{};
 
 		Add(usage, MemUsageOf_Vector(h_expSurfaceFlagsScratch_));
-		Add(usage, MemUsageOf_Vector(h_routeDepartingLocalIdxs_));
-		Add(usage, MemUsageOf_Vector(h_routeDepartingOwnerRanks_));
-		Add(usage, MemUsageOf_Vector(h_routeHaloDstRanks_));
-		Add(usage, MemUsageOf_Vector(h_routeHaloLocalIdxs_));
-		Add(usage, MemUsageOf_Vector(h_routeCounts_ByDstRank_));
 		for (const PayloadSegmentDeviceStorage* payloads : { &redistPayloadsF_, &redistPayloadsB_, &redistPayloadsR_ })
 		{
-			Add(usage, MemUsageOf_Vector(payloads->h_packLocalIdxs));
 			Add(usage, MemUsageOf_Vector(payloads->h_sendSegmentBegins));
 			Add(usage, MemUsageOf_Vector(payloads->h_recvSegmentBegins));
 		}
@@ -1122,17 +1116,20 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 	{
 		MemUsage usage{};
 
-		Add(usage, MemUsageOf_DeviceBuffer(d_compactionMoves_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_domainDecompLookup_.packedArrays));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeDepartingLocalIdxs_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeDepartingOwnerRanks_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeOuterLocalIdxs_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeHaloDstRanks_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeHaloLocalIdxs_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_routeSegmentKeys_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_routeTailFlags_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_routeTailSources_));
 		for (const PayloadSegmentDeviceStorage* payloads : { &redistPayloadsF_, &redistPayloadsB_, &redistPayloadsR_ })
 		{
 			Add(usage, MemUsageOf_DeviceBuffer(payloads->packLocalIdxs));
 			Add(usage, MemUsageOf_DeviceBuffer(payloads->sendSegmentBegins));
+			Add(usage, MemUsageOf_DeviceBuffer(payloads->compactionMoves));
 			Add(usage, MemUsageOf_DeviceBuffer(payloads->sendIds));
 			Add(usage, MemUsageOf_DeviceBuffer(payloads->sendFields));
 			Add(usage, MemUsageOf_DeviceBuffer(payloads->recvIds));

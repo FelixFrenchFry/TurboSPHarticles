@@ -41,27 +41,6 @@ namespace Dist
 
 	class MpiContext;
 
-	struct ParticleRedistributionRoutes
-	{
-		// outgoing migration and halo routes, defining what the destination rank does with them
-		// (outer vector = destination rank, inner vector = local particle indices)
-		std::vector<std::vector<uint32_t>> ownedFluidLocalIdxs_ByDstRank;
-		std::vector<std::vector<uint32_t>> haloFluidLocalIdxs_ByDstRank;
-		std::vector<std::vector<uint32_t>> ownedBoundaryLocalIdxs_ByDstRank;
-		std::vector<std::vector<uint32_t>> haloBoundaryLocalIdxs_ByDstRank;
-		std::vector<std::vector<uint32_t>> ownedRigidLocalIdxs_ByDstRank;
-		std::vector<std::vector<uint32_t>> haloRigidLocalIdxs_ByDstRank;
-
-		// particles retained locally in the rebuilt backend state
-		// (kept owned particles are every owned particle without an outgoing migration route)
-		uint32_t N_keptOwnedF = 0;
-		uint32_t N_keptOwnedB = 0;
-		uint32_t N_keptOwnedR = 0;
-		std::vector<uint32_t> localHaloFluidLocalIdxs;
-		std::vector<uint32_t> localHaloBoundaryLocalIdxs;
-		std::vector<uint32_t> localHaloRigidLocalIdxs;
-	};
-
 	struct ParticleRedistributionStats
 	{
 		// ownership migration
@@ -119,8 +98,7 @@ namespace Dist
 			uint64_t N_globalR,
 			std::string* failMsg = nullptr);
 
-		// latest routes and traffic statistics
-		const ParticleRedistributionRoutes& GetRoutes() const { return routes_; }
+		// latest traffic statistics
 		const ParticleRedistributionStats& GetStats() const { return redistStats_; }
 		void ResetRedistStats() { redistStats_ = {}; }
 
@@ -132,15 +110,6 @@ namespace Dist
 		// extra capacity for reusable pipeline scratch storage
 		static constexpr float scratchBufferExtraAllocCapacityPct_ = 5.0f; // TODO: fine-tune
 
-		// sparse compaction construction, filling the slots of departing owned particles
-		// inside the retained prefix with the retained particles above it
-		bool BuildCompactionMoves(
-			uint32_t N_oldOwned,
-			uint32_t N_oldLocal,
-			uint32_t N_retained,
-			const std::vector<std::vector<uint32_t>>& departingLocalIdxs_ByDstRank,
-			std::vector<Sync::ParticleCompactionMove>& compactionMoves,
-			std::string* failMsg);
 		static bool ValidateFluidParticleView(
 			const Sync::FluidConstView& particlesF,
 			const DistParticleState& particleStateF,
@@ -154,9 +123,7 @@ namespace Dist
 
 		// routing and communication phases
 		void PrepareBuffers(int N_ranks);
-		void ClearFluidRouteOutputs();
-		void ClearBoundaryRouteOutputs();
-		void ClearRigidRouteOutputs();
+		void ClearRouteCounts();
 		bool RouteOwnedParticles(
 			Sim::I_DistributedParticleBackend& distParticleBackend,
 			const DistParticleState& particleStateF,
@@ -178,34 +145,26 @@ namespace Dist
 			int rank, int N_ranks,
 			const MpiContext& mpiContext);
 
-		// prepares the compaction and matching metadata of one species, the backend appends its received payloads itself
+		// prepares the matching metadata of one species, the backend compacts its particles and appends its payloads itself
 		bool PrepareBackendAppendedParticleMutation(
-			uint32_t N_oldOwned,
-			uint32_t N_oldLocal,
 			uint32_t N_retained,
-			const std::vector<std::vector<uint32_t>>& ownedLocalIdxs_ByDstRank,
 			uint64_t N_localHalo,
 			uint32_t N_recvOwned,
 			uint64_t N_recvHalo,
-			std::vector<Sync::ParticleCompactionMove>& compactionMoves,
 			DistParticleState& rebuiltParticleState,
 			std::string* failMsg);
 
-		// peer communication routes and storage
-		ParticleRedistributionRoutes routes_;
+		// particle counts of the latest routing per route bucket, the backend keeps the routes themselves
+		// ([ dstRank ] for migration, [ N_ranks + dstRank ] for halos, this rank's own buckets count kept owned or local halos)
+		std::vector<uint32_t> N_particlesF_ByRouteBucket_;
+		std::vector<uint32_t> N_particlesB_ByRouteBucket_;
+		std::vector<uint32_t> N_particlesR_ByRouteBucket_;
+
+		// peer communication counts
 		std::vector<int> sendCounts_;
 		std::vector<int> recvCounts_;
 
-		// sparse compaction moves
-		std::vector<Sync::ParticleCompactionMove> compactionMovesF_;
-		std::vector<Sync::ParticleCompactionMove> compactionMovesB_;
-		std::vector<Sync::ParticleCompactionMove> compactionMovesR_;
-		std::vector<uint32_t> departingOldLocalIdxScratch_;
-		// send segments handed to the backend (per destination rank owned then halo, then the local halos),
-		// and their receive segment sizes (per source rank owned, then per source rank halo)
-		std::vector<std::span<const uint32_t>> localIdxsF_BySendSegment_;
-		std::vector<std::span<const uint32_t>> localIdxsB_BySendSegment_;
-		std::vector<std::span<const uint32_t>> localIdxsR_BySendSegment_;
+		// receive segment sizes handed to the backend (per source rank owned, then per source rank halo)
 		std::vector<uint32_t> N_particlesF_ByRecvSegment_;
 		std::vector<uint32_t> N_particlesB_ByRecvSegment_;
 		std::vector<uint32_t> N_particlesR_ByRecvSegment_;

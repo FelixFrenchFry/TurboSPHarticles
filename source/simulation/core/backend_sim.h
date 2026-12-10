@@ -39,7 +39,6 @@ namespace Sync
 namespace Dist
 {
 	class IDomainDecomp;
-	struct ParticleRouteOutputs;
 	struct FluidSolverSyncListInput;
 	struct FluidSolverSyncListOutput;
 	struct DomainDecompProfileBinning;
@@ -121,28 +120,28 @@ namespace Sim
 		return nbrCountFB > 0 || nbrCountFR > 0 || nbrCountFF < nbrCountThreshold;
 	}
 
-	// fluid compaction moves, the backend appends the received payloads and the local halos itself
+	// fluid counts after the redistribution, the backend compacts through the moves of its latest routing
+	// and appends the received payloads and the local halos itself
 	struct FluidRedistributionMutation
 	{
 		uint32_t N_retained = 0;
 		uint32_t N_owned = 0;
-		std::span<const Sync::ParticleCompactionMove> compactionMoves;
 	};
 
-	// boundary compaction moves, the backend appends the received payloads and the local halos itself
+	// boundary counts after the redistribution, the backend compacts through the moves of its latest routing
+	// and appends the received payloads and the local halos itself
 	struct BoundaryRedistributionMutation
 	{
 		uint32_t N_retained = 0;
 		uint32_t N_owned = 0;
-		std::span<const Sync::ParticleCompactionMove> compactionMoves;
 	};
 
-	// rigid compaction moves, the backend appends the received payloads and the local halos itself
+	// rigid counts after the redistribution, the backend compacts through the moves of its latest routing
+	// and appends the received payloads and the local halos itself
 	struct RigidRedistributionMutation
 	{
 		uint32_t N_retained = 0;
 		uint32_t N_owned = 0;
-		std::span<const Sync::ParticleCompactionMove> compactionMoves;
 	};
 
 	// payload fields of migrated or halo fluid particles, in packed order x, y, z, xVel, yVel, zVel, pressure
@@ -182,14 +181,14 @@ namespace Sim
 		virtual void SetDomainDecomp(const Dist::IDomainDecomp& domainDecomp, int rank, int N_ranks) = 0;
 
 		// fluid routing and redistribution payload calls
-		// (routes keep the owned index order within each destination, halos of this rank go to the local halo route)
+		// (routes stay in owned index order per destination, route bucket counts are indexed by [ dstRank ] for migration,
+		// [ N_ranks + dstRank ] for halos, this rank's own buckets count its kept owned particles or local halos,
+		// send segments hold per destination rank the owned then the halo particles, the local halos last)
 		virtual bool RouteOwnedFluidParticles(
 			uint32_t N_ownedF, uint32_t N_localF,
-			const Dist::ParticleRouteOutputs& outputs,
-			float extraAllocCapacityPct,
+			std::span<uint32_t> N_particles_ByRouteBucket,
 			std::string* failMsg) = 0;
-		virtual void PackFluidRedistributionPayloads(
-			std::span<const std::span<const uint32_t>> localIdxs_BySegment) = 0;
+		virtual void PackFluidRedistributionPayloads() = 0;
 		virtual void ReserveFluidRedistributionReceives(
 			std::span<const uint32_t> N_particles_BySegment) = 0;
 		virtual PayloadSegmentBytes GetFluidRedistributionSendSegment(uint32_t segmentIdx) = 0;
@@ -199,11 +198,9 @@ namespace Sim
 		// (used when boundary particles redistribute)
 		virtual bool RouteOwnedBoundaryParticles(
 			uint32_t N_ownedB, uint32_t N_localB,
-			const Dist::ParticleRouteOutputs& outputs,
-			float extraAllocCapacityPct,
+			std::span<uint32_t> N_particles_ByRouteBucket,
 			std::string* failMsg) = 0;
-		virtual void PackBoundaryRedistributionPayloads(
-			std::span<const std::span<const uint32_t>> localIdxs_BySegment) = 0;
+		virtual void PackBoundaryRedistributionPayloads() = 0;
 		virtual void ReserveBoundaryRedistributionReceives(
 			std::span<const uint32_t> N_particles_BySegment) = 0;
 		virtual PayloadSegmentBytes GetBoundaryRedistributionSendSegment(uint32_t segmentIdx) = 0;
@@ -213,11 +210,9 @@ namespace Sim
 		// (routed by the rigid world positions)
 		virtual bool RouteOwnedRigidParticles(
 			uint32_t N_ownedR, uint32_t N_localR,
-			const Dist::ParticleRouteOutputs& outputs,
-			float extraAllocCapacityPct,
+			std::span<uint32_t> N_particles_ByRouteBucket,
 			std::string* failMsg) = 0;
-		virtual void PackRigidRedistributionPayloads(
-			std::span<const std::span<const uint32_t>> localIdxs_BySegment) = 0;
+		virtual void PackRigidRedistributionPayloads() = 0;
 		virtual void ReserveRigidRedistributionReceives(
 			std::span<const uint32_t> N_particles_BySegment) = 0;
 		virtual PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t segmentIdx) = 0;
@@ -230,7 +225,7 @@ namespace Sim
 			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
 			Dist::DomainDecompRepartitionProfile& profile) = 0;
 
-		// compacts retained particles in place through the compaction moves and appends migration + halo particles
+		// compacts retained particles in place through the compaction moves of the latest routing, appends migration + halo particles
 		// (appended fluid particles carry only id, positions, velocities, and pressure, boundary particles stay put without mutationB)
 		// (appends the payloads of the pack, reserve, and exchange calls of the same redistribution)
 		virtual void ApplyParticleRedistribution(

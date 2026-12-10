@@ -214,8 +214,7 @@ void SimBackend_GPU::SetDomainDecomp(
 
 bool SimBackend_GPU::RouteOwnedFluidParticles(
 	const uint32_t N_ownedF, const uint32_t N_localF,
-	const Dist::ParticleRouteOutputs& outputs,
-	const float extraAllocCapacityPct,
+	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
 {
 	if (N_localF != N_F_ || N_ownedF > N_localF)
@@ -226,13 +225,12 @@ bool SimBackend_GPU::RouteOwnedFluidParticles(
 
 	return RouteOwnedParticlesOnDevice(
 		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), N_ownedF,
-		outputs, extraAllocCapacityPct, "Fluid", failMsg);
+		redistPayloadsF_, N_particles_ByRouteBucket, "Fluid", failMsg);
 }
 
 bool SimBackend_GPU::RouteOwnedBoundaryParticles(
 	const uint32_t N_ownedB, const uint32_t N_localB,
-	const Dist::ParticleRouteOutputs& outputs,
-	const float extraAllocCapacityPct,
+	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
 {
 	if (N_localB != N_B_ || N_ownedB > N_localB)
@@ -243,13 +241,12 @@ bool SimBackend_GPU::RouteOwnedBoundaryParticles(
 
 	return RouteOwnedParticlesOnDevice(
 		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(), N_ownedB,
-		outputs, extraAllocCapacityPct, "Boundary", failMsg);
+		redistPayloadsB_, N_particles_ByRouteBucket, "Boundary", failMsg);
 }
 
 bool SimBackend_GPU::RouteOwnedRigidParticles(
 	const uint32_t N_ownedR, const uint32_t N_localR,
-	const Dist::ParticleRouteOutputs& outputs,
-	const float extraAllocCapacityPct,
+	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
 {
 	if (N_localR != N_R_ || N_ownedR > N_localR)
@@ -265,14 +262,14 @@ bool SimBackend_GPU::RouteOwnedRigidParticles(
 
 	return RouteOwnedParticlesOnDevice(
 		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(), N_ownedR,
-		outputs, extraAllocCapacityPct, "Rigid", failMsg);
+		redistPayloadsR_, N_particles_ByRouteBucket, "Rigid", failMsg);
 }
 
 bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 	const float* xPos, const float* yPos, const float* zPos,
 	const uint32_t N_owned,
-	const Dist::ParticleRouteOutputs& outputs,
-	const float extraAllocCapacityPct,
+	PayloadSegmentDeviceStorage& payloads,
+	const std::span<uint32_t> N_particles_ByRouteBucket,
 	const char* particleTypeName,
 	std::string* failMsg)
 {
@@ -284,10 +281,9 @@ bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 	const Dist::IDomainDecomp& domainDecomp = *domainDecomp_;
 	const int rank = rank_;
 	const int N_ranks = N_ranks_;
-	if (outputs.ownedLocalIdxs_ByDstRank.size() != static_cast<uint64_t>(N_ranks) ||
-		outputs.haloLocalIdxs_ByDstRank.size() != static_cast<uint64_t>(N_ranks))
+	if (N_particles_ByRouteBucket.size() != 2 * static_cast<uint64_t>(N_ranks))
 	{
-		if (failMsg) { *failMsg = std::string(particleTypeName) + " particle routes do not match the rank count."; }
+		if (failMsg) { *failMsg = std::string(particleTypeName) + " particle route counts do not match the rank count."; }
 		return false;
 	}
 
@@ -340,86 +336,54 @@ bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 		d_routeOwnerRanks, d_routeOuterLocalIdxs_.Data(), N_outer, d_particleCountEndsScratch, stream_,
 		d_routeHaloDstRanks_.Data(), d_routeHaloLocalIdxs_.Data());
 
-	// download the routes, the outer fluid list follows from the solver sync lists instead of the outer flags
-	h_routeDepartingLocalIdxs_.resize(N_departing);
-	h_routeDepartingOwnerRanks_.resize(N_departing);
-	h_routeHaloDstRanks_.resize(N_haloRoutes);
-	h_routeHaloLocalIdxs_.resize(N_haloRoutes);
-	GPU::Copy_DeviceToHost(h_routeDepartingLocalIdxs_.data(), d_routeDepartingLocalIdxs_.Data(), N_departing, stream_);
-	GPU::Copy_DeviceToHost(h_routeDepartingOwnerRanks_.data(), d_routeDepartingOwnerRanks_.Data(), N_departing, stream_);
-	GPU::Copy_DeviceToHost(h_routeHaloDstRanks_.data(), d_routeHaloDstRanks_.Data(), N_haloRoutes, stream_);
-	GPU::Copy_DeviceToHost(h_routeHaloLocalIdxs_.data(), d_routeHaloLocalIdxs_.Data(), N_haloRoutes, stream_);
+	// group the routes into the send segments, per destination rank owned then halo, then the local halos
+	// (the outer fluid list follows from the solver sync lists instead of the outer flags)
+	const uint32_t N_routes = N_departing + N_haloRoutes;
+	const uint32_t N_segments = 2 * static_cast<uint32_t>(N_ranks) + 1;
+	ReserveParticleFieldWithExtra(d_routeSegmentKeys_, N_routes, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(payloads.packLocalIdxs, N_routes, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(payloads.sendSegmentBegins, N_segments + 1ull, 0, extraPct, stream_);
+	GPU::Launch_GroupOwnedParticleRoutesBySegment(
+		d_routeDepartingLocalIdxs_.Data(), d_routeDepartingOwnerRanks_.Data(), N_departing,
+		d_routeHaloLocalIdxs_.Data(), d_routeHaloDstRanks_.Data(), N_haloRoutes,
+		rank, N_ranks, stream_,
+		d_routeSegmentKeys_.Data(), payloads.packLocalIdxs.Data(), payloads.sendSegmentBegins.Data());
+
+	// fill the holes of the departing particles inside the retained prefix from the old tail
+	ReserveParticleFieldWithExtra(d_routeTailFlags_, N_departing, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_routeTailSources_, N_departing, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(payloads.compactionMoves, N_departing, 0, extraPct, stream_);
+	payloads.N_keptOwned = N_owned - N_departing;
+	payloads.N_compactionMoves = GPU::Launch_BuildCompactionMoves(
+		d_routeDepartingLocalIdxs_.Data(), N_departing, N_owned, stream_,
+		d_routeTailFlags_.Data(), d_routeTailSources_.Data(), payloads.compactionMoves.Data());
+
+	// only the segment begins leave the device
+	payloads.h_sendSegmentBegins.resize(N_segments + 1ull);
+	GPU::Copy_DeviceToHost(payloads.h_sendSegmentBegins.data(), payloads.sendSegmentBegins.Data(), N_segments + 1ull, stream_);
 	GPU::StreamSync(stream_);
 
-	// group the routes by destination, keeping the owned index order within each one
-	// (counts indexed by [ dstRank ] for migration and [ N_ranks + dstRank ] for halos)
-	std::vector<uint32_t>& routeCounts = h_routeCounts_ByDstRank_;
-	routeCounts.assign(2 * static_cast<uint64_t>(N_ranks), 0);
-	for (const int ownerRank : h_routeDepartingOwnerRanks_) { routeCounts[ownerRank]++; }
-	for (const int haloRank : h_routeHaloDstRanks_) { routeCounts[N_ranks + haloRank]++; }
-
-	outputs.N_keptOwned = N_owned - N_departing;
-	outputs.ownedLocalIdxs_ByDstRank[rank].clear();
-	outputs.haloLocalIdxs_ByDstRank[rank].clear();
-	Base::ResizeScratchVector(outputs.localHaloLocalIdxs, routeCounts[N_ranks + rank], extraAllocCapacityPct);
+	// counts per route bucket, where this rank counts the kept owned particles and the local halos
+	const std::vector<uint32_t>& segmentBegins = payloads.h_sendSegmentBegins;
 	for (int dstRank = 0; dstRank != N_ranks; dstRank++)
 	{
-		if (dstRank == rank) { continue; }
-
-		Base::ResizeScratchVector(
-			outputs.ownedLocalIdxs_ByDstRank[dstRank], routeCounts[dstRank], extraAllocCapacityPct);
-		Base::ResizeScratchVector(
-			outputs.haloLocalIdxs_ByDstRank[dstRank], routeCounts[N_ranks + dstRank], extraAllocCapacityPct);
+		const uint64_t ownedSegment = 2 * static_cast<uint64_t>(dstRank);
+		N_particles_ByRouteBucket[dstRank] = segmentBegins[ownedSegment + 1] - segmentBegins[ownedSegment];
+		N_particles_ByRouteBucket[N_ranks + dstRank] = segmentBegins[ownedSegment + 2] - segmentBegins[ownedSegment + 1];
 	}
-
-	// the counts turn into write positions
-	std::fill(routeCounts.begin(), routeCounts.end(), 0u);
-	for (uint32_t departingIdx = 0; departingIdx != N_departing; departingIdx++)
-	{
-		const int ownerRank = h_routeDepartingOwnerRanks_[departingIdx];
-		outputs.ownedLocalIdxs_ByDstRank[ownerRank][routeCounts[ownerRank]++] =
-			h_routeDepartingLocalIdxs_[departingIdx];
-	}
-	for (uint32_t routeIdx = 0; routeIdx != N_haloRoutes; routeIdx++)
-	{
-		const int haloRank = h_routeHaloDstRanks_[routeIdx];
-		const uint32_t localIdx = h_routeHaloLocalIdxs_[routeIdx];
-		if (haloRank == rank)
-		{
-			outputs.localHaloLocalIdxs[routeCounts[N_ranks + rank]++] = localIdx;
-		}
-		else
-		{
-			outputs.haloLocalIdxs_ByDstRank[haloRank][routeCounts[N_ranks + haloRank]++] = localIdx;
-		}
-	}
+	N_particles_ByRouteBucket[rank] = N_owned - N_departing;
+	N_particles_ByRouteBucket[N_ranks + rank] = segmentBegins[N_segments] - segmentBegins[N_segments - 1];
 
 	return true;
 }
 
-uint32_t PayloadSegmentDeviceStorage::UploadSendLocalIdxs(
-	const std::span<const std::span<const uint32_t>> localIdxs_BySegment,
+uint32_t PayloadSegmentDeviceStorage::ReserveSends(
 	const float extraAllocCapacityPct,
 	const cudaStream_t stream)
 {
-	// concatenate the local indices of all segments and upload them with the segment begins
-	const uint64_t N_segments = localIdxs_BySegment.size();
-	h_sendSegmentBegins.resize(N_segments + 1);
-	h_packLocalIdxs.clear();
-	for (uint64_t segmentIdx = 0; segmentIdx != N_segments; segmentIdx++)
-	{
-		const std::span<const uint32_t> localIdxs = localIdxs_BySegment[segmentIdx];
-		h_sendSegmentBegins[segmentIdx + 1] =
-			h_sendSegmentBegins[segmentIdx] + static_cast<uint32_t>(localIdxs.size());
-		h_packLocalIdxs.insert(h_packLocalIdxs.end(), localIdxs.begin(), localIdxs.end());
-	}
 	const uint32_t N_total = h_sendSegmentBegins.back();
-	ReserveParticleFieldWithExtra(packLocalIdxs, N_total, 0, extraAllocCapacityPct, stream);
-	ReserveParticleFieldWithExtra(sendSegmentBegins, N_segments + 1, 0, extraAllocCapacityPct, stream);
 	ReserveParticleFieldWithExtra(sendIds, N_total, 0, extraAllocCapacityPct, stream);
 	ReserveParticleFieldWithExtra(sendFields, static_cast<uint64_t>(N_fields) * N_total, 0, extraAllocCapacityPct, stream);
-	GPU::Copy_HostToDevice(packLocalIdxs.Data(), h_packLocalIdxs.data(), N_total, stream);
-	GPU::Copy_HostToDevice(sendSegmentBegins.Data(), h_sendSegmentBegins.data(), N_segments + 1, stream);
 	return N_total;
 }
 
@@ -467,14 +431,13 @@ PayloadSegmentBytes PayloadSegmentDeviceStorage::RecvSegment(
 	};
 }
 
-void SimBackend_GPU::PackFluidRedistributionPayloads(
-	const std::span<const std::span<const uint32_t>> localIdxs_BySegment)
+void SimBackend_GPU::PackFluidRedistributionPayloads()
 {
 	PayloadSegmentDeviceStorage& payloads = redistPayloadsF_;
-	const uint32_t N_total = payloads.UploadSendLocalIdxs(localIdxs_BySegment, particleFieldExtraAllocCapacityPct_, stream_);
+	const uint32_t N_total = payloads.ReserveSends(particleFieldExtraAllocCapacityPct_, stream_);
 	GPU::Launch_PackFluidPayloadSegments(
 		payloads.packLocalIdxs.Data(), N_total,
-		payloads.sendSegmentBegins.Data(), static_cast<uint32_t>(localIdxs_BySegment.size()),
+		payloads.sendSegmentBegins.Data(), payloads.N_sendSegments(),
 		d_idF_.Data(),
 		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
 		d_xVelF_.Data(), d_yVelF_.Data(), d_zVelF_.Data(),
@@ -504,14 +467,13 @@ PayloadSegmentBytes SimBackend_GPU::GetFluidRedistributionRecvSegment(
 	return redistPayloadsF_.RecvSegment(segmentIdx);
 }
 
-void SimBackend_GPU::PackBoundaryRedistributionPayloads(
-	const std::span<const std::span<const uint32_t>> localIdxs_BySegment)
+void SimBackend_GPU::PackBoundaryRedistributionPayloads()
 {
 	PayloadSegmentDeviceStorage& payloads = redistPayloadsB_;
-	const uint32_t N_total = payloads.UploadSendLocalIdxs(localIdxs_BySegment, particleFieldExtraAllocCapacityPct_, stream_);
+	const uint32_t N_total = payloads.ReserveSends(particleFieldExtraAllocCapacityPct_, stream_);
 	GPU::Launch_PackBoundaryPayloadSegments(
 		payloads.packLocalIdxs.Data(), N_total,
-		payloads.sendSegmentBegins.Data(), static_cast<uint32_t>(localIdxs_BySegment.size()),
+		payloads.sendSegmentBegins.Data(), payloads.N_sendSegments(),
 		d_idB_.Data(),
 		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
 		d_volB_.Data(), d_psiB_.Data(),
@@ -540,14 +502,13 @@ PayloadSegmentBytes SimBackend_GPU::GetBoundaryRedistributionRecvSegment(
 	return redistPayloadsB_.RecvSegment(segmentIdx);
 }
 
-void SimBackend_GPU::PackRigidRedistributionPayloads(
-	const std::span<const std::span<const uint32_t>> localIdxs_BySegment)
+void SimBackend_GPU::PackRigidRedistributionPayloads()
 {
 	PayloadSegmentDeviceStorage& payloads = redistPayloadsR_;
-	const uint32_t N_total = payloads.UploadSendLocalIdxs(localIdxs_BySegment, particleFieldExtraAllocCapacityPct_, stream_);
+	const uint32_t N_total = payloads.ReserveSends(particleFieldExtraAllocCapacityPct_, stream_);
 	GPU::Launch_PackRigidPayloadSegments(
 		payloads.packLocalIdxs.Data(), N_total,
-		payloads.sendSegmentBegins.Data(), static_cast<uint32_t>(localIdxs_BySegment.size()),
+		payloads.sendSegmentBegins.Data(), payloads.N_sendSegments(),
 		d_idR_.Data(),
 		d_bodyIdR_.Data(),
 		d_xPosRelR_.Data(), d_yPosRelR_.Data(), d_zPosRelR_.Data(),
@@ -647,6 +608,13 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	{
 		throw std::runtime_error("Particle redistribution payloads have to be packed before the mutation.");
 	}
+	// compaction follows the moves of the latest routing, which kept exactly the retained particles
+	if (mutationF.N_retained != payloadsF.N_keptOwned ||
+		(redistributeParticlesB && mutationB->N_retained != payloadsB.N_keptOwned) ||
+		mutationR.N_retained != payloadsR.N_keptOwned)
+	{
+		throw std::runtime_error("Particle redistribution mutation does not match the latest particle routing.");
+	}
 	if (mutationF.N_owned != mutationF.N_retained + payloadsF.N_recvOwned())
 	{
 		throw std::runtime_error("Fluid redistribution mutation does not match the received fluid payloads.");
@@ -738,20 +706,9 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	ReserveParticleFieldWithExtra(d_nbrOffsetsRB_, N_finalR + 1ull, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrOffsetsRR_, N_finalR + 1ull, 0, extraPct, stream_);
 
-	// uploads the compaction moves of one species, the previous species' kernel runs first in stream order
-	const auto uploadCompactionMoves = [&](
-		const std::span<const Sync::ParticleCompactionMove> compactionMoves)
-	{
-		const uint32_t N_moves = static_cast<uint32_t>(compactionMoves.size());
-		ReserveParticleFieldWithExtra(d_compactionMoves_, N_moves, 0, extraPct, stream_);
-		GPU::Copy_HostToDevice(d_compactionMoves_.Data(), compactionMoves.data(), N_moves, stream_);
-		return N_moves;
-	};
-
 	// compact retained fluid particles into a dense prefix, filling its holes with particles from the old tail
-	const uint32_t N_movesF = uploadCompactionMoves(mutationF.compactionMoves);
 	GPU::Launch_CompactFluidParticles(
-		d_compactionMoves_.Data(), N_movesF, stream_,
+		payloadsF.compactionMoves.Data(), payloadsF.N_compactionMoves, stream_,
 		d_idF_.Data(),
 		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
 		d_xVelF_.Data(), d_yVelF_.Data(), d_zVelF_.Data(),
@@ -765,9 +722,8 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	if (redistributeParticlesB)
 	{
 		// compact retained boundary particles into a dense prefix, filling its holes with particles from the old tail
-		const uint32_t N_movesB = uploadCompactionMoves(mutationB->compactionMoves);
 		GPU::Launch_CompactBoundaryParticles(
-			d_compactionMoves_.Data(), N_movesB, stream_,
+			payloadsB.compactionMoves.Data(), payloadsB.N_compactionMoves, stream_,
 			d_idB_.Data(),
 			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
 			d_volB_.Data(),
@@ -775,9 +731,8 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	}
 
 	// compact retained rigid fields together
-	const uint32_t N_movesR = uploadCompactionMoves(mutationR.compactionMoves);
 	GPU::Launch_CompactRigidParticles(
-		d_compactionMoves_.Data(), N_movesR, stream_,
+		payloadsR.compactionMoves.Data(), payloadsR.N_compactionMoves, stream_,
 		d_idR_.Data(),
 		d_bodyIdR_.Data(),
 		d_xPosRelR_.Data(), d_yPosRelR_.Data(), d_zPosRelR_.Data(),

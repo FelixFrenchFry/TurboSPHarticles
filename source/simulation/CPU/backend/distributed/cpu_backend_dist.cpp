@@ -162,10 +162,48 @@ void SimBackend_CPU::SetDomainDecomp(
 	routingWorkBuffers_.innerExtentAABB = Dist::InnerExtentAABB(domainDecomp, rank);
 }
 
+bool SimBackend_CPU::FinishOwnedParticleRoutes(
+	const uint32_t N_owned, const uint32_t N_local,
+	const Dist::ParticleRoutes& routes,
+	std::vector<Sync::ParticleCompactionMove>& compactionMoves,
+	const std::span<uint32_t> N_particles_ByRouteBucket,
+	const char* particleTypeName,
+	std::string* failMsg)
+{
+	// the route totals of the routing are the counts per route bucket
+	// (the totals keep their size from routings with more ranks)
+	const uint64_t N_buckets = 2 * static_cast<uint64_t>(N_ranks_);
+	const std::vector<uint32_t>& routeTotals = routingWorkBuffers_.routeTotals;
+	if (N_particles_ByRouteBucket.size() != N_buckets || routeTotals.size() < N_buckets)
+	{
+		if (failMsg) { *failMsg = std::string(particleTypeName) + " particle route counts do not match the rank count."; }
+		return false;
+	}
+	std::copy(routeTotals.begin(), routeTotals.begin() + N_buckets, N_particles_ByRouteBucket.begin());
+
+	return Dist::BuildCompactionMoves(
+		N_owned, N_local, routes.N_keptOwned, routes.ownedLocalIdxs_ByDstRank,
+		departingOldLocalIdxScratch_, compactionMoves, particleFieldExtraAllocCapacityPct_, failMsg);
+}
+
+std::span<const std::span<const uint32_t>> SimBackend_CPU::RouteSendSegments(
+	const Dist::ParticleRoutes& routes)
+{
+	// the segments of this rank stay empty, its halos are the local halos of the last segment
+	const uint64_t N_ranks = static_cast<uint64_t>(N_ranks_);
+	routeSendSegmentsScratch_.assign(2 * N_ranks + 1, {});
+	for (uint64_t dstRank = 0; dstRank != N_ranks; dstRank++)
+	{
+		routeSendSegmentsScratch_[2 * dstRank] = routes.ownedLocalIdxs_ByDstRank[dstRank];
+		routeSendSegmentsScratch_[2 * dstRank + 1] = routes.haloLocalIdxs_ByDstRank[dstRank];
+	}
+	routeSendSegmentsScratch_.back() = routes.localHaloLocalIdxs;
+	return routeSendSegmentsScratch_;
+}
+
 bool SimBackend_CPU::RouteOwnedFluidParticles(
 	const uint32_t N_ownedF, const uint32_t N_localF,
-	const Dist::ParticleRouteOutputs& outputs,
-	const float extraAllocCapacityPct,
+	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
 {
 	if (!domainDecomp_)
@@ -185,13 +223,15 @@ bool SimBackend_CPU::RouteOwnedFluidParticles(
 		{
 			return glm::vec3(xPosF_[localIdx], yPosF_[localIdx], zPosF_[localIdx]);
 		},
-		outputs, routingWorkBuffers_, *domainDecomp_, rank_, N_ranks_,
-		extraAllocCapacityPct, "Fluid", failMsg);
+		routesF_, routingWorkBuffers_, *domainDecomp_, rank_, N_ranks_,
+		particleFieldExtraAllocCapacityPct_, "Fluid", failMsg) &&
+		FinishOwnedParticleRoutes(
+			N_ownedF, N_localF, routesF_, compactionMovesF_, N_particles_ByRouteBucket, "Fluid", failMsg);
 }
 
-void SimBackend_CPU::PackFluidRedistributionPayloads(
-	const std::span<const std::span<const uint32_t>> localIdxs_BySegment)
+void SimBackend_CPU::PackFluidRedistributionPayloads()
 {
+	const std::span<const std::span<const uint32_t>> localIdxs_BySegment = RouteSendSegments(routesF_);
 	const uint64_t N_segments = localIdxs_BySegment.size();
 	SetPayloadSegmentBegins(redistSendSegmentBeginsF_, N_segments,
 		[&](const uint64_t segmentIdx) { return localIdxs_BySegment[segmentIdx].size(); });
@@ -253,8 +293,7 @@ PayloadSegmentBytes SimBackend_CPU::GetFluidRedistributionRecvSegment(
 
 bool SimBackend_CPU::RouteOwnedBoundaryParticles(
 	const uint32_t N_ownedB, const uint32_t N_localB,
-	const Dist::ParticleRouteOutputs& outputs,
-	const float extraAllocCapacityPct,
+	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
 {
 	if (!domainDecomp_)
@@ -274,13 +313,15 @@ bool SimBackend_CPU::RouteOwnedBoundaryParticles(
 		{
 			return glm::vec3(xPosB_[localIdx], yPosB_[localIdx], zPosB_[localIdx]);
 		},
-		outputs, routingWorkBuffers_, *domainDecomp_, rank_, N_ranks_,
-		extraAllocCapacityPct, "Boundary", failMsg);
+		routesB_, routingWorkBuffers_, *domainDecomp_, rank_, N_ranks_,
+		particleFieldExtraAllocCapacityPct_, "Boundary", failMsg) &&
+		FinishOwnedParticleRoutes(
+			N_ownedB, N_localB, routesB_, compactionMovesB_, N_particles_ByRouteBucket, "Boundary", failMsg);
 }
 
-void SimBackend_CPU::PackBoundaryRedistributionPayloads(
-	const std::span<const std::span<const uint32_t>> localIdxs_BySegment)
+void SimBackend_CPU::PackBoundaryRedistributionPayloads()
 {
+	const std::span<const std::span<const uint32_t>> localIdxs_BySegment = RouteSendSegments(routesB_);
 	const uint64_t N_segments = localIdxs_BySegment.size();
 	SetPayloadSegmentBegins(redistSendSegmentBeginsB_, N_segments,
 		[&](const uint64_t segmentIdx) { return localIdxs_BySegment[segmentIdx].size(); });
@@ -340,8 +381,7 @@ PayloadSegmentBytes SimBackend_CPU::GetBoundaryRedistributionRecvSegment(
 
 bool SimBackend_CPU::RouteOwnedRigidParticles(
 	const uint32_t N_ownedR, const uint32_t N_localR,
-	const Dist::ParticleRouteOutputs& outputs,
-	const float extraAllocCapacityPct,
+	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
 {
 	if (!domainDecomp_)
@@ -361,13 +401,15 @@ bool SimBackend_CPU::RouteOwnedRigidParticles(
 		{
 			return glm::vec3(xPosR_[localIdx], yPosR_[localIdx], zPosR_[localIdx]);
 		},
-		outputs, routingWorkBuffers_, *domainDecomp_, rank_, N_ranks_,
-		extraAllocCapacityPct, "Rigid", failMsg);
+		routesR_, routingWorkBuffers_, *domainDecomp_, rank_, N_ranks_,
+		particleFieldExtraAllocCapacityPct_, "Rigid", failMsg) &&
+		FinishOwnedParticleRoutes(
+			N_ownedR, N_localR, routesR_, compactionMovesR_, N_particles_ByRouteBucket, "Rigid", failMsg);
 }
 
-void SimBackend_CPU::PackRigidRedistributionPayloads(
-	const std::span<const std::span<const uint32_t>> localIdxs_BySegment)
+void SimBackend_CPU::PackRigidRedistributionPayloads()
 {
+	const std::span<const std::span<const uint32_t>> localIdxs_BySegment = RouteSendSegments(routesR_);
 	const uint64_t N_segments = localIdxs_BySegment.size();
 	SetPayloadSegmentBegins(redistSendSegmentBeginsR_, N_segments,
 		[&](const uint64_t segmentIdx) { return localIdxs_BySegment[segmentIdx].size(); });
@@ -478,6 +520,13 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 	{
 		throw std::runtime_error("Particle redistribution payloads have to be packed before the mutation.");
 	}
+	// compaction follows the moves of the latest routing, which kept exactly the retained particles
+	if (mutationF.N_retained != routesF_.N_keptOwned ||
+		(redistributeParticlesB && mutationB->N_retained != routesB_.N_keptOwned) ||
+		mutationR.N_retained != routesR_.N_keptOwned)
+	{
+		throw std::runtime_error("Particle redistribution mutation does not match the latest particle routing.");
+	}
 	// received owners fill the first half of the receive segments, the local halos the last send segment
 	const uint64_t N_recvSegmentsF = redistRecvSegmentBeginsF_.size() - 1;
 	const uint64_t N_recvOwnedF = redistRecvSegmentBeginsF_[N_recvSegmentsF / 2];
@@ -582,11 +631,11 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 	// (move blocks processed in parallel, and all fields of a moved particle together)
 	tbb::parallel_for(
 		tbb::blocked_range<uint32_t>(
-			0, static_cast<uint32_t>(mutationF.compactionMoves.size()), particleCompactionBlockSize_),
+			0, static_cast<uint32_t>(compactionMovesF_.size()), particleCompactionBlockSize_),
 		[&](const tbb::blocked_range<uint32_t>& blockRange)
 		{
 			CompactParticles(
-				mutationF.compactionMoves,
+				compactionMovesF_,
 				blockRange,
 				copyFluidParticleOldToNew);
 		},
@@ -610,11 +659,11 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 		// (move blocks processed in parallel, and all fields of a moved particle together)
 		tbb::parallel_for(
 			tbb::blocked_range<uint32_t>(
-				0, static_cast<uint32_t>(mutationB->compactionMoves.size()), particleCompactionBlockSize_),
+				0, static_cast<uint32_t>(compactionMovesB_.size()), particleCompactionBlockSize_),
 			[&](const tbb::blocked_range<uint32_t>& blockRange)
 			{
 				CompactParticles(
-					mutationB->compactionMoves,
+					compactionMovesB_,
 					blockRange,
 					copyBoundaryParticleOldToNew);
 			},
@@ -637,11 +686,11 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 	// compact retained rigid fields together
 	tbb::parallel_for(
 		tbb::blocked_range<uint32_t>(
-			0, static_cast<uint32_t>(mutationR.compactionMoves.size()), particleCompactionBlockSize_),
+			0, static_cast<uint32_t>(compactionMovesR_.size()), particleCompactionBlockSize_),
 		[&](const tbb::blocked_range<uint32_t>& blockRange)
 		{
 			CompactParticles(
-				mutationR.compactionMoves,
+				compactionMovesR_,
 				blockRange,
 				copyRigidParticleOldToNew);
 		},

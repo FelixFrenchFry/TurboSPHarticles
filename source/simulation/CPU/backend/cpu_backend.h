@@ -76,11 +76,9 @@ namespace Sim
 
 		bool RouteOwnedFluidParticles(
 			uint32_t N_ownedF, uint32_t N_localF,
-			const Dist::ParticleRouteOutputs& outputs,
-			float extraAllocCapacityPct,
+			std::span<uint32_t> N_particles_ByRouteBucket,
 			std::string* failMsg) override;
-		void PackFluidRedistributionPayloads(
-			std::span<const std::span<const uint32_t>> localIdxs_BySegment) override;
+		void PackFluidRedistributionPayloads() override;
 		void ReserveFluidRedistributionReceives(
 			std::span<const uint32_t> N_particles_BySegment) override;
 		PayloadSegmentBytes GetFluidRedistributionSendSegment(uint32_t segmentIdx) override;
@@ -88,11 +86,9 @@ namespace Sim
 
 		bool RouteOwnedBoundaryParticles(
 			uint32_t N_ownedB, uint32_t N_localB,
-			const Dist::ParticleRouteOutputs& outputs,
-			float extraAllocCapacityPct,
+			std::span<uint32_t> N_particles_ByRouteBucket,
 			std::string* failMsg) override;
-		void PackBoundaryRedistributionPayloads(
-			std::span<const std::span<const uint32_t>> localIdxs_BySegment) override;
+		void PackBoundaryRedistributionPayloads() override;
 		void ReserveBoundaryRedistributionReceives(
 			std::span<const uint32_t> N_particles_BySegment) override;
 		PayloadSegmentBytes GetBoundaryRedistributionSendSegment(uint32_t segmentIdx) override;
@@ -100,11 +96,9 @@ namespace Sim
 
 		bool RouteOwnedRigidParticles(
 			uint32_t N_ownedR, uint32_t N_localR,
-			const Dist::ParticleRouteOutputs& outputs,
-			float extraAllocCapacityPct,
+			std::span<uint32_t> N_particles_ByRouteBucket,
 			std::string* failMsg) override;
-		void PackRigidRedistributionPayloads(
-			std::span<const std::span<const uint32_t>> localIdxs_BySegment) override;
+		void PackRigidRedistributionPayloads() override;
 		void ReserveRigidRedistributionReceives(
 			std::span<const uint32_t> N_particles_BySegment) override;
 		PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t segmentIdx) override;
@@ -203,6 +197,18 @@ namespace Sim
 
 		// reserves the redistribution growth slack of every fluid field before the first distributed step
 		void ReserveFluidParticleFieldsForRedistribution();
+
+		// hands out the route counts of the latest routing of one species, then builds its compaction moves
+		bool FinishOwnedParticleRoutes(
+			uint32_t N_owned, uint32_t N_local,
+			const Dist::ParticleRoutes& routes,
+			std::vector<Sync::ParticleCompactionMove>& compactionMoves,
+			std::span<uint32_t> N_particles_ByRouteBucket,
+			const char* particleTypeName,
+			std::string* failMsg);
+
+		// send segments of the routes of one species, per destination rank owned then halo, then the local halos
+		std::span<const std::span<const uint32_t>> RouteSendSegments(const Dist::ParticleRoutes& routes);
 		void ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(bool computeFirstHaloLayerPressAcc);
 		void BuildDistributedSolverChunkIdxs(bool computeFirstHaloLayerPressAcc);
 
@@ -403,6 +409,15 @@ namespace Sim
 		int rank_ = 0;
 		int N_ranks_ = 0;
 		Dist::ParticleRoutingWorkBuffers routingWorkBuffers_;
+		// routes of the latest routing per species, with the compaction moves of the following mutation
+		Dist::ParticleRoutes routesF_;
+		Dist::ParticleRoutes routesB_;
+		Dist::ParticleRoutes routesR_;
+		std::vector<Sync::ParticleCompactionMove> compactionMovesF_;
+		std::vector<Sync::ParticleCompactionMove> compactionMovesB_;
+		std::vector<Sync::ParticleCompactionMove> compactionMovesR_;
+		std::vector<uint32_t> departingOldLocalIdxScratch_;
+		std::vector<std::span<const uint32_t>> routeSendSegmentsScratch_;
 		// fluid redistribution payloads, segment after segment, each one's ids then its payload field blocks
 		// (segment begins count particles, a segment's fields start at N_FLUID_PAYLOAD_FIELDS times its begin)
 		std::vector<uint64_t> redistSendIdsF_;

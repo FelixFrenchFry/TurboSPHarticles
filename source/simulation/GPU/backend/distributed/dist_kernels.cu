@@ -222,6 +222,11 @@ namespace GPU
 		__host__ __device__ bool operator()(const uint8_t chunkFlag) const { return chunkFlag == 0u; }
 	};
 
+	struct IsRemainingTailParticle
+	{
+		__host__ __device__ bool operator()(const uint8_t tailFlag) const { return tailFlag == 0u; }
+	};
+
 	// ------------------------------------------------------------------------------------------------
 	// --- [ domain decomp lookups ] ------------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
@@ -512,6 +517,73 @@ namespace GPU
 			haloLocalIdxs[routeIdx] = localIdx;
 			routeIdx++;
 		}
+	}
+
+	// segment key of every route, departing to 2 * ownerRank, halos to 2 * dstRank + 1, local halos to 2 * N_ranks
+	__global__
+	void K_BuildRouteSegmentKeys(
+		const uint32_t* __restrict__ departingLocalIdxs,
+		const int* __restrict__ departingOwnerRanks,
+		const uint32_t N_departing,
+		const uint32_t* __restrict__ haloLocalIdxs,
+		const int* __restrict__ haloDstRanks,
+		const uint32_t N_haloRoutes,
+		const int rank,
+		const int N_ranks,
+		// destinations
+		uint32_t* __restrict__ segmentKeys,
+		uint32_t* __restrict__ segmentLocalIdxs)
+	{
+		const uint32_t routeIdx = blockIdx.x * blockDim.x + threadIdx.x;
+		if (routeIdx >= N_departing + N_haloRoutes) { return; }
+
+		if (routeIdx < N_departing)
+		{
+			segmentKeys[routeIdx] = 2u * static_cast<uint32_t>(departingOwnerRanks[routeIdx]);
+			segmentLocalIdxs[routeIdx] = departingLocalIdxs[routeIdx];
+			return;
+		}
+		const uint32_t haloRouteIdx = routeIdx - N_departing;
+		const int haloRank = haloDstRanks[haloRouteIdx];
+		segmentKeys[routeIdx] = haloRank == rank
+			? 2u * static_cast<uint32_t>(N_ranks)
+			: 2u * static_cast<uint32_t>(haloRank) + 1u;
+		segmentLocalIdxs[routeIdx] = haloLocalIdxs[haloRouteIdx];
+	}
+
+	// flags the departing particles of the old tail [ N_retained, N_oldOwned ), the ones after the holes
+	__global__
+	void K_FlagDepartingTailParticles(
+		const uint32_t* __restrict__ departingLocalIdxs,
+		const uint32_t N_holes,
+		const uint32_t N_departing,
+		const uint32_t N_retained,
+		// destinations
+		uint8_t* __restrict__ tailFlags)
+	{
+		const uint32_t departingIdx = N_holes + blockIdx.x * blockDim.x + threadIdx.x;
+		if (departingIdx >= N_departing) { return; }
+
+		tailFlags[departingLocalIdxs[departingIdx] - N_retained] = 1u;
+	}
+
+	// every hole takes a remaining tail particle, where the first hole takes the highest one
+	// (the remaining tail particles listed in ascending order, as offsets into the old tail)
+	__global__
+	void K_FillCompactionMoves(
+		const uint32_t* __restrict__ departingLocalIdxs,
+		const uint32_t* __restrict__ tailSources,
+		const uint32_t N_holes,
+		const uint32_t N_retained,
+		// destinations
+		Sync::ParticleCompactionMove* __restrict__ compactionMoves)
+	{
+		const uint32_t holeIdx = blockIdx.x * blockDim.x + threadIdx.x;
+		if (holeIdx >= N_holes) { return; }
+
+		Sync::ParticleCompactionMove& move = compactionMoves[holeIdx];
+		move.newLocalIdx = departingLocalIdxs[holeIdx];
+		move.oldLocalIdx = N_retained + tailSources[N_holes - 1 - holeIdx];
 	}
 
 	// ------------------------------------------------------------------------------------------------
@@ -1431,6 +1503,90 @@ namespace GPU
 			haloDstRanks, haloLocalIdxs);
 
 		GPU::CheckLastKernel("K_FillOwnedParticleHaloRoutes()");
+	}
+
+	void Launch_GroupOwnedParticleRoutesBySegment(
+		const uint32_t* departingLocalIdxs, const int* departingOwnerRanks, const uint32_t N_departing,
+		const uint32_t* haloLocalIdxs, const int* haloDstRanks, const uint32_t N_haloRoutes,
+		const int rank, const int N_ranks,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* segmentKeys,
+		uint32_t* segmentLocalIdxs,
+		uint32_t* segmentBegins)
+	{
+		const uint32_t N_routes = N_departing + N_haloRoutes;
+		if (N_routes > 0)
+		{
+			const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+			const uint32_t N_GRID_SIZE = (N_routes + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+			K_BuildRouteSegmentKeys<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+				departingLocalIdxs, departingOwnerRanks, N_departing,
+				haloLocalIdxs, haloDstRanks, N_haloRoutes,
+				rank, N_ranks,
+				segmentKeys, segmentLocalIdxs);
+			GPU::CheckLastKernel("K_BuildRouteSegmentKeys()");
+
+			// stable, so every segment keeps the owned index order of its routes
+			thrust::stable_sort_by_key(
+				thrust::cuda::par.on(stream),
+				thrust::device_pointer_cast(segmentKeys),
+				thrust::device_pointer_cast(segmentKeys) + N_routes,
+				thrust::device_pointer_cast(segmentLocalIdxs));
+		}
+
+		// every segment begins at the first route of its key
+		const uint32_t N_segments = 2u * static_cast<uint32_t>(N_ranks) + 1u;
+		thrust::lower_bound(
+			thrust::cuda::par_nosync.on(stream),
+			thrust::device_pointer_cast(segmentKeys),
+			thrust::device_pointer_cast(segmentKeys) + N_routes,
+			thrust::counting_iterator<uint32_t>(0u),
+			thrust::counting_iterator<uint32_t>(N_segments + 1u),
+			thrust::device_pointer_cast(segmentBegins));
+	}
+
+	uint32_t Launch_BuildCompactionMoves(
+		const uint32_t* departingLocalIdxs, const uint32_t N_departing, const uint32_t N_oldOwned,
+		cudaStream_t stream,
+		uint8_t* tailFlagsScratch,
+		uint32_t* tailSourcesScratch,
+		// destinations
+		Sync::ParticleCompactionMove* compactionMoves)
+	{
+		if (N_departing == 0) { return 0; }
+
+		// departing particles inside the retained prefix leave the holes, which precede the departing tail
+		const uint32_t N_retained = N_oldOwned - N_departing;
+		const thrust::device_ptr<const uint32_t> beginDeparting = thrust::device_pointer_cast(departingLocalIdxs);
+		const uint32_t N_holes = static_cast<uint32_t>(thrust::lower_bound(
+			thrust::cuda::par.on(stream), beginDeparting, beginDeparting + N_departing, N_retained) - beginDeparting);
+		if (N_holes == 0) { return 0; }
+
+		// the old tail holds N_departing particles, of which N_holes remain
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		GPU::MemsetZero(tailFlagsScratch, N_departing, stream);
+		const uint32_t N_tailDeparting = N_departing - N_holes;
+		if (N_tailDeparting > 0)
+		{
+			K_FlagDepartingTailParticles<<<(N_tailDeparting + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+				departingLocalIdxs, N_holes, N_departing, N_retained,
+				tailFlagsScratch);
+			GPU::CheckLastKernel("K_FlagDepartingTailParticles()");
+		}
+		thrust::copy_if(
+			thrust::cuda::par.on(stream),
+			thrust::counting_iterator<uint32_t>(0u),
+			thrust::counting_iterator<uint32_t>(N_departing),
+			thrust::device_pointer_cast(tailFlagsScratch),
+			thrust::device_pointer_cast(tailSourcesScratch),
+			IsRemainingTailParticle{});
+
+		K_FillCompactionMoves<<<(N_holes + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			departingLocalIdxs, tailSourcesScratch, N_holes, N_retained,
+			compactionMoves);
+		GPU::CheckLastKernel("K_FillCompactionMoves()");
+		return N_holes;
 	}
 
 	void Launch_CountFluidSyncSendEntries(

@@ -13,13 +13,16 @@
 #include <glm/vec3.hpp>
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
+#include <tbb/parallel_sort.h>
 
 // internal
 #include "source/base/helpers.h"
+#include "source/base/parallel_checks.h"
 #include "source/simulation/core/particle_types.h"
 #include "source/simulation/distributed/domain_decomp.h"
 #include "source/simulation/distributed/parallel_utils.h"
 #include "source/simulation/distributed/particle_routing.h"
+#include "source/simulation/sync/state_sim.h"
 
 
 
@@ -30,6 +33,16 @@ namespace Dist
 	// owned particles routed per chunk, so workers fill disjoint output ranges
 	// TODO: fine-tune chunk size by trying out 1024, 2048, 4096, 8192, 16384, 32768?
 	inline constexpr uint32_t PARTICLE_ROUTING_CHUNK_SIZE = 4096;
+
+	// routes of the owned particles of one species, in the owned index order within each destination
+	// (indexed by the destination rank, empty for this rank, whose halos are the local halos)
+	struct ParticleRoutes
+	{
+		std::vector<std::vector<uint32_t>> ownedLocalIdxs_ByDstRank;
+		std::vector<std::vector<uint32_t>> haloLocalIdxs_ByDstRank;
+		uint32_t N_keptOwned = 0;
+		std::vector<uint32_t> localHaloLocalIdxs;
+	};
 
 	// reusable scratch for parallel owned-particle routing
 	struct ParticleRoutingWorkBuffers
@@ -58,7 +71,7 @@ namespace Dist
 		const uint32_t N_owned,
 		const uint32_t N_local,
 		const PositionAtLocalIdx& positionAtLocalIdx,
-		const ParticleRouteOutputs& outputs,
+		ParticleRoutes& outputs,
 		ParticleRoutingWorkBuffers& workBuffers,
 		const IDomainDecomp& domainDecomp,
 		const int rank, const int N_ranks,
@@ -76,12 +89,8 @@ namespace Dist
 			if (failMsg) { *failMsg = std::string(particleTypeName) + " particle routing halo bounds do not match the rank count."; }
 			return false;
 		}
-		if (outputs.ownedLocalIdxs_ByDstRank.size() != static_cast<uint64_t>(N_ranks) ||
-			outputs.haloLocalIdxs_ByDstRank.size() != static_cast<uint64_t>(N_ranks))
-		{
-			if (failMsg) { *failMsg = std::string(particleTypeName) + " particle routes do not match the rank count."; }
-			return false;
-		}
+		outputs.ownedLocalIdxs_ByDstRank.resize(static_cast<uint64_t>(N_ranks));
+		outputs.haloLocalIdxs_ByDstRank.resize(static_cast<uint64_t>(N_ranks));
 
 		const uint32_t N_ranks_U32 = static_cast<uint32_t>(N_ranks);
 		const uint32_t N_buckets = 2 * N_ranks_U32;
@@ -336,6 +345,106 @@ namespace Dist
 				}
 			}
 		});
+
+		return true;
+	}
+
+	// sparse compaction construction, filling the slots of departing owned particles
+	// inside the retained prefix with the retained particles above it
+	inline bool BuildCompactionMoves(
+		const uint32_t N_oldOwned,
+		const uint32_t N_oldLocal,
+		const uint32_t N_retained,
+		const std::vector<std::vector<uint32_t>>& departingLocalIdxs_ByDstRank,
+		std::vector<uint32_t>& departingOldLocalIdxs,
+		std::vector<Sync::ParticleCompactionMove>& compactionMoves,
+		const float extraAllocCapacityPct,
+		std::string* failMsg)
+	{
+		if (N_oldOwned > N_oldLocal || N_retained > N_oldOwned)
+		{
+			if (failMsg) { *failMsg = "Retained particle count exceeds old local particle count."; }
+			return false;
+		}
+
+		// gather the departing owned particles of all destinations in ascending old local index order
+		uint64_t N_departing_U64 = 0;
+		for (const auto& departingLocalIdxs : departingLocalIdxs_ByDstRank)
+		{
+			N_departing_U64 += departingLocalIdxs.size();
+		}
+		if (static_cast<uint64_t>(N_retained) + N_departing_U64 != N_oldOwned)
+		{
+			if (failMsg) { *failMsg = "Retained and departing particle counts do not cover the old owned particles."; }
+			return false;
+		}
+		const uint32_t N_departing = static_cast<uint32_t>(N_departing_U64);
+
+		ResizeVectorWithExtraCapacity(
+			departingOldLocalIdxs,
+			N_departing,
+			extraAllocCapacityPct);
+		uint32_t departingIdx = 0;
+		for (const auto& departingLocalIdxs : departingLocalIdxs_ByDstRank)
+		{
+			std::copy(
+				departingLocalIdxs.begin(),
+				departingLocalIdxs.end(),
+				departingOldLocalIdxs.begin() + departingIdx);
+			departingIdx += static_cast<uint32_t>(departingLocalIdxs.size());
+		}
+		tbb::parallel_sort(departingOldLocalIdxs.begin(), departingOldLocalIdxs.end());
+
+		if (N_departing > 0 && departingOldLocalIdxs.back() >= N_oldOwned)
+		{
+			if (failMsg) { *failMsg = "Departing particle local index is invalid or duplicated."; }
+			return false;
+		}
+
+		#if defined(_DEBUG)
+		// exhaustively validate that no particle departs twice
+		if (Check::CountAdjacentViolations(
+			0,
+			N_departing,
+			[&](const uint32_t previousIdx, const uint32_t currentIdx)
+			{
+				return departingOldLocalIdxs[previousIdx] >= departingOldLocalIdxs[currentIdx];
+			}) != 0)
+		{
+			if (failMsg) { *failMsg = "Departing particle local index is invalid or duplicated."; }
+			return false;
+		}
+		#endif
+
+		// departing particles inside the retained prefix leave the holes, which precede the departing tail
+		const uint32_t N_holes = static_cast<uint32_t>(
+			std::lower_bound(
+				departingOldLocalIdxs.begin(),
+				departingOldLocalIdxs.end(),
+				N_retained) - departingOldLocalIdxs.begin());
+
+		ResizeVectorWithExtraCapacity(
+			compactionMoves,
+			N_holes,
+			extraAllocCapacityPct);
+
+		// holes in order take the retained particles of the old tail from the top down, skipping its departing particles
+		uint32_t sourceOldLocalIdx = N_oldOwned;
+		departingIdx = N_departing;
+		for (uint32_t holeIdx = 0; holeIdx != N_holes; holeIdx++)
+		{
+			sourceOldLocalIdx--;
+			while (departingIdx > N_holes &&
+				departingOldLocalIdxs[departingIdx - 1] == sourceOldLocalIdx)
+			{
+				departingIdx--;
+				sourceOldLocalIdx--;
+			}
+
+			compactionMoves[holeIdx] = {
+				.newLocalIdx = departingOldLocalIdxs[holeIdx],
+				.oldLocalIdx = sourceOldLocalIdx };
+		}
 
 		return true;
 	}

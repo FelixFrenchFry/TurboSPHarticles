@@ -108,7 +108,7 @@ namespace Sim
 		uint64_t size_ = 0;
 	};
 
-	// device payload storage of one species, segment after segment, each one's ids then its field blocks
+	// device routes, compaction moves, payload storage of one species, each segment its ids then its field blocks
 	// (segment begins count particles, a segment's fields start at N_fields times its begin,
 	// received owners fill the first half of the receive segments, the local halos the last send segment)
 	struct PayloadSegmentDeviceStorage
@@ -116,24 +116,28 @@ namespace Sim
 		explicit PayloadSegmentDeviceStorage(const uint32_t N_payloadFields) : N_fields(N_payloadFields) {}
 
 		uint32_t N_fields = 0;
+		// local indices of the latest routing grouped into the send segments,
+		// with its kept owned particle count, the moves of the following mutation
 		DeviceBuffer<uint32_t> packLocalIdxs;
 		DeviceBuffer<uint32_t> sendSegmentBegins;
+		uint32_t N_keptOwned = 0;
+		DeviceBuffer<Sync::ParticleCompactionMove> compactionMoves;
+		uint32_t N_compactionMoves = 0;
 		DeviceBuffer<uint64_t> sendIds;
 		DeviceBuffer<float> sendFields;
 		DeviceBuffer<uint64_t> recvIds;
 		DeviceBuffer<float> recvFields;
-		std::vector<uint32_t> h_packLocalIdxs;
 		std::vector<uint32_t> h_sendSegmentBegins{ 0 };
 		std::vector<uint32_t> h_recvSegmentBegins{ 0 };
 
-		// uploads the concatenated local indices with the segment begins and sizes the send storage
-		uint32_t UploadSendLocalIdxs(
-			std::span<const std::span<const uint32_t>> localIdxs_BySegment, float extraAllocCapacityPct, cudaStream_t stream);
+		// sizes the send storage for the routed segments, returns their particle count
+		uint32_t ReserveSends(float extraAllocCapacityPct, cudaStream_t stream);
 		void ReserveReceives(
 			std::span<const uint32_t> N_particles_BySegment, float extraAllocCapacityPct, cudaStream_t stream);
 		PayloadSegmentBytes SendSegment(uint32_t segmentIdx);
 		PayloadSegmentBytes RecvSegment(uint32_t segmentIdx);
 
+		uint32_t N_sendSegments() const { return static_cast<uint32_t>(h_sendSegmentBegins.size() - 1); }
 		uint32_t N_recvSegments() const { return static_cast<uint32_t>(h_recvSegmentBegins.size() - 1); }
 		uint32_t N_recvOwned() const { return h_recvSegmentBegins[N_recvSegments() / 2]; }
 		uint32_t N_recv() const { return h_recvSegmentBegins.back(); }
@@ -219,11 +223,9 @@ namespace Sim
 
 		bool RouteOwnedFluidParticles(
 			uint32_t N_ownedF, uint32_t N_localF,
-			const Dist::ParticleRouteOutputs& outputs,
-			float extraAllocCapacityPct,
+			std::span<uint32_t> N_particles_ByRouteBucket,
 			std::string* failMsg) override;
-		void PackFluidRedistributionPayloads(
-			std::span<const std::span<const uint32_t>> localIdxs_BySegment) override;
+		void PackFluidRedistributionPayloads() override;
 		void ReserveFluidRedistributionReceives(
 			std::span<const uint32_t> N_particles_BySegment) override;
 		PayloadSegmentBytes GetFluidRedistributionSendSegment(uint32_t segmentIdx) override;
@@ -231,11 +233,9 @@ namespace Sim
 
 		bool RouteOwnedBoundaryParticles(
 			uint32_t N_ownedB, uint32_t N_localB,
-			const Dist::ParticleRouteOutputs& outputs,
-			float extraAllocCapacityPct,
+			std::span<uint32_t> N_particles_ByRouteBucket,
 			std::string* failMsg) override;
-		void PackBoundaryRedistributionPayloads(
-			std::span<const std::span<const uint32_t>> localIdxs_BySegment) override;
+		void PackBoundaryRedistributionPayloads() override;
 		void ReserveBoundaryRedistributionReceives(
 			std::span<const uint32_t> N_particles_BySegment) override;
 		PayloadSegmentBytes GetBoundaryRedistributionSendSegment(uint32_t segmentIdx) override;
@@ -243,11 +243,9 @@ namespace Sim
 
 		bool RouteOwnedRigidParticles(
 			uint32_t N_ownedR, uint32_t N_localR,
-			const Dist::ParticleRouteOutputs& outputs,
-			float extraAllocCapacityPct,
+			std::span<uint32_t> N_particles_ByRouteBucket,
 			std::string* failMsg) override;
-		void PackRigidRedistributionPayloads(
-			std::span<const std::span<const uint32_t>> localIdxs_BySegment) override;
+		void PackRigidRedistributionPayloads() override;
 		void ReserveRigidRedistributionReceives(
 			std::span<const uint32_t> N_particles_BySegment) override;
 		PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t segmentIdx) override;
@@ -501,7 +499,6 @@ namespace Sim
 
 		// distributed particle redistribution
 		static constexpr float particleFieldExtraAllocCapacityPct_ = 5.0f; // TODO: fine-tune
-		DeviceBuffer<Sync::ParticleCompactionMove> d_compactionMoves_; // compaction moves of one species at a time
 		const Dist::IDomainDecomp* domainDecomp_ = nullptr;
 		int rank_ = 0;
 		int N_ranks_ = 0;
@@ -510,17 +507,15 @@ namespace Sim
 		// domain decomp lookup, uploaded by SetDomainDecomp
 		DomainDecompLookupDeviceData d_domainDecompLookup_;
 		GPU::DomainDecompLookupDevice domainDecompLookup_{};
-		// owned particle routes of one species at a time, decided on the device and grouped by destination on the host
+		// owned particle routes of one species at a time, decided on the device and grouped into its send segments there
 		DeviceBuffer<uint32_t> d_routeDepartingLocalIdxs_;
 		DeviceBuffer<int> d_routeDepartingOwnerRanks_;
 		DeviceBuffer<uint32_t> d_routeOuterLocalIdxs_;
 		DeviceBuffer<int> d_routeHaloDstRanks_;
 		DeviceBuffer<uint32_t> d_routeHaloLocalIdxs_;
-		std::vector<uint32_t> h_routeDepartingLocalIdxs_;
-		std::vector<int> h_routeDepartingOwnerRanks_;
-		std::vector<int> h_routeHaloDstRanks_;
-		std::vector<uint32_t> h_routeHaloLocalIdxs_;
-		std::vector<uint32_t> h_routeCounts_ByDstRank_;
+		DeviceBuffer<uint32_t> d_routeSegmentKeys_;
+		DeviceBuffer<uint8_t> d_routeTailFlags_;
+		DeviceBuffer<uint32_t> d_routeTailSources_;
 		// per-particle counts and their prefix ends, shared by the routing and the solver sync list build
 		// (the counts also hold the sorted body indices of the rigid body membership rebuild)
 		// (inside the shared neighbor search scratch, one entry per counted particle each)
@@ -649,12 +644,13 @@ namespace Sim
 		void ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(bool computeFirstHaloLayerPressAcc);
 		void BuildDistributedSolverChunkIdxs(bool computeFirstHaloLayerPressAcc);
 
-		// routes the owned particles at the given device positions to their new owner and halo ranks
+		// routes the owned particles at the given device positions to their new owner and halo ranks,
+		// grouped into the send segments of the given storage with the compaction moves of the following mutation
 		bool RouteOwnedParticlesOnDevice(
 			const float* xPos, const float* yPos, const float* zPos,
 			uint32_t N_owned,
-			const Dist::ParticleRouteOutputs& outputs,
-			float extraAllocCapacityPct,
+			PayloadSegmentDeviceStorage& payloads,
+			std::span<uint32_t> N_particles_ByRouteBucket,
 			const char* particleTypeName,
 			std::string* failMsg);
 

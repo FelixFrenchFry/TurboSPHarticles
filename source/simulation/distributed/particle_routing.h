@@ -15,14 +15,6 @@
 
 namespace Dist
 {
-	struct ParticleRouteOutputs
-	{
-		std::vector<std::vector<uint32_t>>& ownedLocalIdxs_ByDstRank;
-		std::vector<std::vector<uint32_t>>& haloLocalIdxs_ByDstRank;
-		uint32_t& N_keptOwned;
-		std::vector<uint32_t>& localHaloLocalIdxs;
-	};
-
 	// owned extent of the rank with the halo extent of every neighbor clipped off along the axis that removes the least
 	// (owned particles strictly inside stay on the rank without halo destinations, empty for the cell regions of the SFC decomp)
 	inline AABB InnerExtentAABB(const IDomainDecomp& domainDecomp, const int rank)

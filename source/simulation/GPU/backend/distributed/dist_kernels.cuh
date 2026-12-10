@@ -122,6 +122,28 @@ namespace GPU
 		int* haloDstRanks,
 		uint32_t* haloLocalIdxs);
 
+	// groups departing, halo routes into send segments, per destination rank owned then halo, the local halos last,
+	// keeping owned index order within every segment (segment begins hold 2 * N_ranks + 2 entries)
+	void Launch_GroupOwnedParticleRoutesBySegment(
+		const uint32_t* departingLocalIdxs, const int* departingOwnerRanks, uint32_t N_departing,
+		const uint32_t* haloLocalIdxs, const int* haloDstRanks, uint32_t N_haloRoutes,
+		int rank, int N_ranks,
+		cudaStream_t stream,
+		// destinations
+		uint32_t* segmentKeys,
+		uint32_t* segmentLocalIdxs,
+		uint32_t* segmentBegins);
+
+	// builds the moves filling departing holes inside the retained prefix with the old tail's remaining particles,
+	// returns the move count (departing local indices ascending, scratch of N_departing entries each)
+	uint32_t Launch_BuildCompactionMoves(
+		const uint32_t* departingLocalIdxs, uint32_t N_departing, uint32_t N_oldOwned,
+		cudaStream_t stream,
+		uint8_t* tailFlagsScratch,
+		uint32_t* tailSourcesScratch,
+		// destinations
+		Sync::ParticleCompactionMove* compactionMoves);
+
 	// device view of the solver sync list input, passed to kernels by value
 	// (bounds as 6 floats each, min x, y, z, then max x, y, z)
 	struct FluidSolverSyncListDevice

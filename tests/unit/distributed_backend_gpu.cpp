@@ -5,16 +5,19 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <gtest/gtest.h>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 // internal
 #include "source/eval/stats/statistics.h"
 #include "source/simulation/CPU/backend/cpu_backend.h"
+#include "source/simulation/distributed/domain_decomp.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 #include "source/simulation/GPU/backend/gpu_backend.h"
 #endif
@@ -77,6 +80,52 @@ namespace
 		}
 		return state;
 	}
+
+	// two slab ranks split at x = 0.75, each halo box reaching 0.3 past the wall
+	class TwoSlabDecomp final : public Dist::IDomainDecomp
+	{
+	public:
+
+		const char* Name() const override { return "TwoSlabs"; }
+		void Build(const Dist::DomainDecompInput&) override {}
+		const Dist::AABB& GlobalExtentAABB() const override { return globalBounds_; }
+		int OwnerRank(const glm::vec3& position) const override { return position.x < wall_ ? 0 : 1; }
+		const std::vector<int>& NeighborRanks(const int rank) const override { return neighborRanks_[rank]; }
+		Dist::AABB OwnedExtentAABB(const int rank) const override
+		{
+			Dist::AABB bounds = globalBounds_;
+			(rank == 0 ? bounds.max : bounds.min).x = wall_;
+			return bounds;
+		}
+		Dist::AABB HaloExtentAABB(const int rank) const override
+		{
+			Dist::AABB bounds = globalBounds_;
+			(rank == 0 ? bounds.max.x : bounds.min.x) = rank == 0 ? wall_ + haloRadius_ : wall_ - haloRadius_;
+			return bounds;
+		}
+		bool IsValidForRankCount(const int N_ranks) const override { return N_ranks == 2; }
+		void FillProfileBinning(Dist::DomainDecompProfileBinning&) const override {}
+		void Repartition(const Dist::DomainDecompRepartitionProfile&, std::span<const double>,
+			Base::LoadBalanceWeightModel) override {}
+		void FillLookupData(Dist::DomainDecompLookupData& data) const override
+		{
+			data = {};
+			data.method = Base::DomainDecompMethod::AABB_Slabs;
+			data.N_ranks = 2;
+			data.splitAxis = 0;
+			data.splitPositions = { globalBounds_.min.x, wall_, globalBounds_.max.x };
+			data.haloExtentAABB_ByRank = { HaloExtentAABB(0), HaloExtentAABB(1) };
+			data.neighborRankOffsets_ByRank = { 0, 1, 2 };
+			data.neighborRanks = { 1, 0 };
+		}
+
+	private:
+
+		static constexpr float wall_ = 0.75f;
+		static constexpr float haloRadius_ = 0.3f;
+		const Dist::AABB globalBounds_{ glm::vec3(-4.0f), glm::vec3(4.0f) };
+		const std::vector<int> neighborRanks_[2] = { { 1 }, { 0 } };
+	};
 
 	// writes particles of a host fluid block as one receive segment of a backend's fluid payload storage
 	void WriteFluidRecvSegment(
@@ -758,7 +807,7 @@ namespace
 		EXPECT_GT(recordGPU.stats[Stats::GetIdx(Stats::StatMetric::VelMag_Max)], 0.0);
 	}
 
-	// compaction, growth past the old count, and appends match the CPU backend for the same mutation
+	// routing, compaction, growth past the old count, and appends match the CPU backend for the same decomp
 	TEST_F(DistributedBackendGpuTests, AppliesParticleRedistributionLikeCpu)
 	{
 		const auto makeBackend = [&]<typename Backend>()
@@ -772,88 +821,118 @@ namespace
 		const auto backendCPU = makeBackend.template operator()<Sim::SimBackend_CPU>();
 		const auto backendGPU = makeBackend.template operator()<Sim::SimBackend_GPU>();
 
-		// fluid: 8 of 12 retained, holes 2 and 5 filled from the old tail, 6 appended (14 > 12 grows the fields)
-		const std::vector<Sync::ParticleCompactionMove> movesF{ { 2, 9 }, { 5, 11 } };
+		// as rank 1 of x >= 0.75, the particles below the wall migrate to rank 0, the ones near it are halos
+		const TwoSlabDecomp decomp;
+		constexpr int rank = 1;
+		constexpr int N_ranks = 2;
+		backendCPU->SetDomainDecomp(decomp, rank, N_ranks);
+		backendGPU->SetDomainDecomp(decomp, rank, N_ranks);
+
+		// counts per route bucket, [ dstRank ] migrated (this rank kept), [ N_ranks + dstRank ] halos (this rank local)
+		using RouteCounts = std::array<uint32_t, 2 * N_ranks>;
+		const auto route = [&](Sim::I_DistributedParticleBackend& backend,
+			RouteCounts& countsF, RouteCounts& countsB, RouteCounts& countsR)
+		{
+			std::string failMsg;
+			EXPECT_TRUE(backend.RouteOwnedFluidParticles(12, 12, countsF, &failMsg)) << failMsg;
+			EXPECT_TRUE(backend.RouteOwnedBoundaryParticles(3, 3, countsB, &failMsg)) << failMsg;
+			EXPECT_TRUE(backend.RouteOwnedRigidParticles(4, 4, countsR, &failMsg)) << failMsg;
+			backend.PackFluidRedistributionPayloads();
+			backend.PackBoundaryRedistributionPayloads();
+			backend.PackRigidRedistributionPayloads();
+		};
+		RouteCounts countsF_CPU{}, countsB_CPU{}, countsR_CPU{};
+		RouteCounts countsF_GPU{}, countsB_GPU{}, countsR_GPU{};
+		route(*backendCPU, countsF_CPU, countsB_CPU, countsR_CPU);
+		route(*backendGPU, countsF_GPU, countsB_GPU, countsR_GPU);
+
+		// fluid x in { 0, 0.5, 1 }: 8 migrate, 4 stay and are halos of rank 0, the 4 migrating at 0.5 stay as local halos
+		EXPECT_EQ(countsF_CPU, (RouteCounts{ 8, 4, 4, 4 }));
+		EXPECT_EQ(countsF_GPU, countsF_CPU);
+		// boundary x in { 0, 0.5, 1 }
+		EXPECT_EQ(countsB_CPU, (RouteCounts{ 2, 1, 1, 1 }));
+		EXPECT_EQ(countsB_GPU, countsB_CPU);
+		// rigid x in { -0.5, -0.25, 1.25, 1.5 }, the two staying ones inside the inner box
+		EXPECT_EQ(countsR_CPU, (RouteCounts{ 2, 2, 0, 0 }));
+		EXPECT_EQ(countsR_GPU, countsR_CPU);
+
+		// both backends pack the same send segments, per destination rank owned then halo, then the local halos
+		const auto expectSameSendSegments = [&](const auto& sendSegmentOf)
+		{
+			for (uint32_t segmentIdx = 0; segmentIdx != 2 * N_ranks + 1; segmentIdx++)
+			{
+				SCOPED_TRACE(segmentIdx);
+				const Sim::PayloadSegmentBytes segmentCPU = sendSegmentOf(static_cast<Sim::I_DistributedParticleBackend&>(*backendCPU), segmentIdx);
+				const Sim::PayloadSegmentBytes segmentGPU = sendSegmentOf(static_cast<Sim::I_DistributedParticleBackend&>(*backendGPU), segmentIdx);
+				ASSERT_EQ(segmentGPU.ids.size(), segmentCPU.ids.size());
+				ASSERT_EQ(segmentGPU.fields.size(), segmentCPU.fields.size());
+				std::vector<std::byte> idsGPU(segmentGPU.ids.size());
+				std::vector<std::byte> fieldsGPU(segmentGPU.fields.size());
+				ASSERT_EQ(cudaMemcpy(idsGPU.data(), segmentGPU.ids.data(), idsGPU.size(), cudaMemcpyDeviceToHost), cudaSuccess);
+				ASSERT_EQ(cudaMemcpy(fieldsGPU.data(), segmentGPU.fields.data(), fieldsGPU.size(), cudaMemcpyDeviceToHost), cudaSuccess);
+				EXPECT_TRUE(std::equal(idsGPU.begin(), idsGPU.end(), segmentCPU.ids.begin()));
+				EXPECT_TRUE(std::equal(fieldsGPU.begin(), fieldsGPU.end(), segmentCPU.fields.begin()));
+			}
+		};
+		expectSameSendSegments([](Sim::I_DistributedParticleBackend& backend, const uint32_t segmentIdx)
+			{ return backend.GetFluidRedistributionSendSegment(segmentIdx); });
+		expectSameSendSegments([](Sim::I_DistributedParticleBackend& backend, const uint32_t segmentIdx)
+			{ return backend.GetBoundaryRedistributionSendSegment(segmentIdx); });
+		expectSameSendSegments([](Sim::I_DistributedParticleBackend& backend, const uint32_t segmentIdx)
+			{ return backend.GetRigidRedistributionSendSegment(segmentIdx); });
+
+		// receive segments per source rank owned, then per source rank halo, all from rank 0
 		Sync::FluidParticles appendedF;
 		appendedF.resizeAll(6);
 		for (uint32_t i = 0; i < 6; i++)
 		{
 			appendedF.id[i] = 2000 + i;
-			appendedF.xPos[i] = -1.0f - 0.25f * static_cast<float>(i);
+			appendedF.xPos[i] = 1.0f + 0.25f * static_cast<float>(i);
 			appendedF.yPos[i] = 0.75f;
 			appendedF.zPos[i] = 0.125f * static_cast<float>(i);
 			appendedF.xVel[i] = 0.5f;
 			appendedF.zVel[i] = -0.25f * static_cast<float>(i);
 			appendedF.pressure[i] = 10.0f + static_cast<float>(i);
 		}
-		const Sim::FluidRedistributionMutation mutationF{ 8, 9, movesF };
-
-		// the first appended particle arrives as a migrated owner, the others as halos, without local halos
-		const std::array<std::span<const uint32_t>, 3> noSendSegments{};
-		const std::array<uint32_t, 2> N_recvSegments{ 1, 5 };
-		for (const bool onDevice : { false, true })
-		{
-			Sim::I_DistributedParticleBackend& backend = onDevice
-				? static_cast<Sim::I_DistributedParticleBackend&>(*backendGPU)
-				: static_cast<Sim::I_DistributedParticleBackend&>(*backendCPU);
-			backend.PackFluidRedistributionPayloads(noSendSegments);
-			backend.ReserveFluidRedistributionReceives(N_recvSegments);
-			ASSERT_NO_FATAL_FAILURE(WriteFluidRecvSegment(backend, onDevice, 0, appendedF, 0, 1));
-			ASSERT_NO_FATAL_FAILURE(WriteFluidRecvSegment(backend, onDevice, 1, appendedF, 1, 5));
-		}
-
-		// boundary: 2 of 3 retained, hole 0 filled from the old tail, 1 appended
-		const std::vector<Sync::ParticleCompactionMove> movesB{ { 0, 2 } };
 		Sync::BoundaryParticles appendedB;
 		appendedB.resizeAll(1);
 		appendedB.id[0] = 3000;
-		appendedB.xPos[0] = 2.0f;
+		appendedB.xPos[0] = 0.6f;
 		appendedB.volB[0] = 0.5f;
 		appendedB.psiB[0] = 500.0f;
-		const Sim::BoundaryRedistributionMutation mutationB{ 2, 2, movesB };
-
-		// the appended boundary particle arrives as a halo
-		const std::array<uint32_t, 2> N_recvSegmentsB{ 0, 1 };
-		for (const bool onDevice : { false, true })
-		{
-			Sim::I_DistributedParticleBackend& backend = onDevice
-				? static_cast<Sim::I_DistributedParticleBackend&>(*backendGPU)
-				: static_cast<Sim::I_DistributedParticleBackend&>(*backendCPU);
-			backend.PackBoundaryRedistributionPayloads(noSendSegments);
-			backend.ReserveBoundaryRedistributionReceives(N_recvSegmentsB);
-			ASSERT_NO_FATAL_FAILURE(WriteBoundaryRecvSegment(backend, onDevice, 1, appendedB, 0, 1));
-		}
-
-		// rigid: 3 of 4 retained, hole 1 filled from the old tail, 1 appended to the second body
-		const std::vector<Sync::ParticleCompactionMove> movesR{ { 1, 3 } };
 		Sync::RigidParticles appendedR;
 		appendedR.resizeAll(1);
 		appendedR.id[0] = 4000;
 		appendedR.bodyId[0] = 1;
-		appendedR.xPosRel[0] = 1.75f;
+		appendedR.xPosRel[0] = 0.6f;
 		appendedR.volR[0] = 1.0f;
 		appendedR.psiR[0] = 1000.0f;
-		const Sim::RigidRedistributionMutation mutationR{ 3, 3, movesR };
-
-		// the appended rigid particle arrives as a halo
-		const std::array<uint32_t, 2> N_recvSegmentsR{ 0, 1 };
 		for (const bool onDevice : { false, true })
 		{
 			Sim::I_DistributedParticleBackend& backend = onDevice
 				? static_cast<Sim::I_DistributedParticleBackend&>(*backendGPU)
 				: static_cast<Sim::I_DistributedParticleBackend&>(*backendCPU);
-			backend.PackRigidRedistributionPayloads(noSendSegments);
-			backend.ReserveRigidRedistributionReceives(N_recvSegmentsR);
-			ASSERT_NO_FATAL_FAILURE(WriteRigidRecvSegment(backend, onDevice, 1, appendedR, 0, 1));
+			// the first appended fluid particle arrives as a migrated owner, the others as halos
+			backend.ReserveFluidRedistributionReceives(std::array<uint32_t, 4>{ 1, 0, 5, 0 });
+			ASSERT_NO_FATAL_FAILURE(WriteFluidRecvSegment(backend, onDevice, 0, appendedF, 0, 1));
+			ASSERT_NO_FATAL_FAILURE(WriteFluidRecvSegment(backend, onDevice, 2, appendedF, 1, 5));
+			backend.ReserveBoundaryRedistributionReceives(std::array<uint32_t, 4>{ 0, 0, 1, 0 });
+			ASSERT_NO_FATAL_FAILURE(WriteBoundaryRecvSegment(backend, onDevice, 2, appendedB, 0, 1));
+			backend.ReserveRigidRedistributionReceives(std::array<uint32_t, 4>{ 0, 0, 1, 0 });
+			ASSERT_NO_FATAL_FAILURE(WriteRigidRecvSegment(backend, onDevice, 2, appendedR, 0, 1));
 		}
 
+		// kept owners compact through the moves of the routing, then the received owners, local halos, and received halos
+		const Sim::FluidRedistributionMutation mutationF{ .N_retained = countsF_CPU[rank], .N_owned = countsF_CPU[rank] + 1 };
+		const Sim::BoundaryRedistributionMutation mutationB{ .N_retained = countsB_CPU[rank], .N_owned = countsB_CPU[rank] };
+		const Sim::RigidRedistributionMutation mutationR{ .N_retained = countsR_CPU[rank], .N_owned = countsR_CPU[rank] };
 		backendCPU->ApplyParticleRedistribution(mutationF, &mutationB, mutationR, params_);
 		backendGPU->ApplyParticleRedistribution(mutationF, &mutationB, mutationR, params_);
 
 		// appended rows only define the transferred fields, the solver fields are compared on the retained prefix
 		const auto F_CPU = backendCPU->GetFluidParticleView();
 		const auto F_GPU = backendGPU->GetFluidParticleView();
-		ASSERT_EQ(F_GPU.N_, 14u);
+		ASSERT_EQ(F_GPU.N_, 4u + 1u + 4u + 5u);
 		ASSERT_EQ(F_CPU.N_, F_GPU.N_);
 		const auto expectSameF = [](const std::span<const float> actual, const std::span<const float> expected,
 			const uint32_t N)
@@ -874,7 +953,7 @@ namespace
 
 		const auto B_CPU = backendCPU->GetBoundaryParticleView();
 		const auto B_GPU = backendGPU->GetBoundaryParticleView();
-		ASSERT_EQ(B_GPU.N_, 3u);
+		ASSERT_EQ(B_GPU.N_, 1u + 1u + 1u);
 		ExpectSameValues(B_GPU.id, std::vector<uint64_t>(B_CPU.id.begin(), B_CPU.id.end()));
 		ExpectSameValues(B_GPU.xPos, std::vector<float>(B_CPU.xPos.begin(), B_CPU.xPos.end()));
 		ExpectSameValues(B_GPU.volB, std::vector<float>(B_CPU.volB.begin(), B_CPU.volB.end()));
@@ -882,11 +961,11 @@ namespace
 
 		const auto R_CPU = backendCPU->GetRigidParticleView();
 		const auto R_GPU = backendGPU->GetRigidParticleView();
-		ASSERT_EQ(R_GPU.N_, 4u);
+		ASSERT_EQ(R_GPU.N_, 2u + 1u);
 		ExpectSameValues(R_GPU.id, std::vector<uint64_t>(R_CPU.id.begin(), R_CPU.id.end()));
 		ExpectSameValues(R_GPU.bodyId, std::vector<uint32_t>(R_CPU.bodyId.begin(), R_CPU.bodyId.end()));
-		EXPECT_EQ(R_GPU.id[3], 4000u);
-		EXPECT_EQ(R_GPU.bodyId[3], 1u);
+		EXPECT_EQ(R_GPU.id[2], 4000u);
+		EXPECT_EQ(R_GPU.bodyId[2], 1u);
 		ExpectSameValues(R_GPU.xPosRel, std::vector<float>(R_CPU.xPosRel.begin(), R_CPU.xPosRel.end()));
 		const auto worldR_CPU = backendCPU->GetRigidParticleWorldPositionView();
 		const auto worldR_GPU = backendGPU->GetRigidParticleWorldPositionView();
