@@ -1,0 +1,613 @@
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_vx=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for this output (/usr/share/lmod/lmod/init/bash)
+Shell debugging restarted
++ unset __lmod_vx
++ profile=horeka2/SS
++ sceneNames=(small medium big)
++ sceneLengths=(1000 2000 4000)
++ sceneHeight=500
++ reps=1
++ maxParticlesPerNode=2400000000
++ halo=0
++ weightModels=(MemoryWeighted ComputeTimeCalibrated)
++ ranksPerNodeList=(8)
++ coresPerNode=192
++ module purge
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ module load GCC/15.2.0
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ module load OpenMPI/5.0.10-GCC-15.2.0
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
++ export CC=gcc
++ CC=gcc
++ export CXX=g++
++ CXX=g++
++ export SLURM_EXPORT_ENV=ALL
++ SLURM_EXPORT_ENV=ALL
++ cd /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-x86
++ echo '--- [ slurm job information ] --------------------------------------------------'
++ echo 'job id               = 152384 (SS_Onyx_N008)'
++ echo 'partition            = cpu'
++ echo 'allocated nodes      = hk2n[1033-1038,1041-1042] (8 nodes)'
++ echo 'ranks per node       = 8 (192 cores per node)'
++ echo 'config profile       = horeka2/SS'
++ echo 'scenes               = small medium big (lengths 1000 2000 4000, height 500, 1 repetitions)'
++ echo 'halo mode            = 0'
++ echo 'weight models        = MemoryWeighted ComputeTimeCalibrated'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'start time           = 2026-12-09 22:21:37'
+++ pwd
++ echo 'working directory    = /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-x86'
++ echo ''
++ echo '--- [ loaded modules ] ---------------------------------------------------------'
++ module list
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+
+Currently Loaded Modules:
+  1) GCCcore/15.2.0                     9) OpenSSL/3
+  2) zlib/2.3.2-GCCcore-15.2.0         10) libevent/2.1.12-GCCcore-15.2.0
+  3) binutils/2.45-GCCcore-15.2.0      11) UCX/1.20.0-GCCcore-15.2.0
+  4) GCC/15.2.0                        12) libfabric/2.5.0-GCCcore-15.2.0
+  5) numactl/2.0.19-GCCcore-15.2.0     13) PMIx/6.1.0-GCCcore-15.2.0
+  6) libxml2/2.15.1-GCCcore-15.2.0     14) PRRTE/4.1.0-GCCcore-15.2.0
+  7) libpciaccess/0.19-GCCcore-15.2.0  15) UCC/1.7.0-GCCcore-15.2.0
+  8) hwloc/2.13.0-GCCcore-15.2.0       16) OpenMPI/5.0.10-GCC-15.2.0
+
+ 
+
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ echo ''
++ echo '--- [ node hardware snapshot ] -------------------------------------------------'
++ lscpu
++ grep -E 'Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3'
++ numactl --hardware
++ free -h
++ echo ''
++ rcAll=0
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=64
++ cpusPerRank=24
+++ seq 1 1
++ for rep in $(seq 1 "$reps")
++ for i in "${!sceneNames[@]}"
++ scene=small
++ n=1000
++ h=500
++ N_particlesPerNode=62500000
++ '[' 62500000 -gt 2400000000 ']'
+++ awk -v n=1000 'BEGIN { printf "%.2f", n * 0.01 }'
++ length=10.00
+++ awk -v h=500 'BEGIN { printf "%.2f", h * 0.01 }'
++ height=5.00
+++ awk -v n=1000 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tankLength=20.00
+++ awk -v h=500 'BEGIN { printf "%.2f", 2 * h * 0.01 }'
++ tankHeight=10.00
+++ awk -v n=1000 'BEGIN { printf "%.2f", -n * 0.01 }'
+++ awk -v n=1000 'BEGIN { printf "%.2f", -0.5 * n * 0.01 }'
++ origin='[-10.00,0.0,-5.00]'
++ for weightModel in "${weightModels[@]}"
+++ printf SS_Onyx_N%03d_R%03d_%s_H%d_%s_rep%d 8 64 small 0 MemoryWeighted 1
++ exportDir=SS_Onyx_N008_R064_small_H0_MemoryWeighted_rep1
++ echo '--- [ run SS_Onyx_N008_R064_small_H0_MemoryWeighted_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model MemoryWeighted, fluid 10.00 x 5.00 x 10.00 m, tank 20.00 x 10.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 22:21:37'
++ srun --nodes=8 --ntasks=64 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=90 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=MemoryWeighted --sim exportDir=SS_Onyx_N008_R064_small_H0_MemoryWeighted_rep1 --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=5.00 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=10.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1034, task  8  0 [2550908]: mask 0xffffff set
+cpu-bind=MASK - hk2n1036, task 24  0 [1308116]: mask 0xffffff set
+cpu-bind=MASK - hk2n1042, task 56  0 [1329347]: mask 0xffffff set
+cpu-bind=MASK - hk2n1038, task 40  0 [1389312]: mask 0xffffff set
+cpu-bind=MASK - hk2n1034, task  9  1 [2550909]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1036, task 25  1 [1308117]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1042, task 57  1 [1329348]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1038, task 41  1 [1389313]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1034, task 10  2 [2550910]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1036, task 26  2 [1308118]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1042, task 58  2 [1329349]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1038, task 42  2 [1389314]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1034, task 11  3 [2550911]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 27  3 [1308119]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 59  3 [1329350]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 43  3 [1389315]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 12  4 [2550912]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 28  4 [1308120]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 60  4 [1329351]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 44  4 [1389316]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 13  5 [2550913]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 29  5 [1308121]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 61  5 [1329352]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 45  5 [1389317]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 14  6 [2550914]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 30  6 [1308122]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 62  6 [1329353]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 46  6 [1389318]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 15  7 [2550915]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 31  7 [1308123]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 63  7 [1329354]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 47  7 [1389319]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 48  0 [1425329]: mask 0xffffff set
+cpu-bind=MASK - hk2n1035, task 16  0 [1400923]: mask 0xffffff set
+cpu-bind=MASK - hk2n1041, task 49  1 [1425330]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1035, task 17  1 [1400924]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1041, task 50  2 [1425331]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1035, task 18  2 [1400925]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1041, task 51  3 [1425332]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 19  3 [1400926]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 52  4 [1425333]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 20  4 [1400927]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 53  5 [1425334]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 21  5 [1400928]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 54  6 [1425335]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 22  6 [1400929]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  0  0 [2137717]: mask 0xffffff set
+cpu-bind=MASK - hk2n1041, task 55  7 [1425336]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 23  7 [1400930]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  1  1 [2137718]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1033, task  2  2 [2137719]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1033, task  3  3 [2137720]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  4  4 [2137721]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  5  5 [2137722]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  6  6 [2137723]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  7  7 [2137724]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 32  0 [1362650]: mask 0xffffff set
+cpu-bind=MASK - hk2n1037, task 33  1 [1362651]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1037, task 34  2 [1362652]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1037, task 35  3 [1362653]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 36  4 [1362654]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 37  5 [1362655]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 38  6 [1362656]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 39  7 [1362657]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for weightModel in "${weightModels[@]}"
+++ printf SS_Onyx_N%03d_R%03d_%s_H%d_%s_rep%d 8 64 small 0 ComputeTimeCalibrated 1
++ exportDir=SS_Onyx_N008_R064_small_H0_ComputeTimeCalibrated_rep1
++ echo '--- [ run SS_Onyx_N008_R064_small_H0_ComputeTimeCalibrated_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model ComputeTimeCalibrated, fluid 10.00 x 5.00 x 10.00 m, tank 20.00 x 10.00 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 22:22:26'
++ srun --nodes=8 --ntasks=64 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=90 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=ComputeTimeCalibrated --sim exportDir=SS_Onyx_N008_R064_small_H0_ComputeTimeCalibrated_rep1 --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=5.00 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=10.00 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - hk2n1033, task  0  0 [2138128]: mask 0xffffff set
+cpu-bind=MASK - hk2n1033, task  1  1 [2138129]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1033, task  2  2 [2138130]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1033, task  3  3 [2138131]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  4  4 [2138132]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  5  5 [2138133]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  6  6 [2138134]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  7  7 [2138135]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 48  0 [1425695]: mask 0xffffff set
+cpu-bind=MASK - hk2n1035, task 16  0 [1401363]: mask 0xffffff set
+cpu-bind=MASK - hk2n1034, task  8  0 [2551267]: mask 0xffffff set
+cpu-bind=MASK - hk2n1042, task 56  0 [1329705]: mask 0xffffff set
+cpu-bind=MASK - hk2n1041, task 49  1 [1425696]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1035, task 17  1 [1401364]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1034, task  9  1 [2551268]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1042, task 57  1 [1329706]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1041, task 50  2 [1425697]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1035, task 18  2 [1401365]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1034, task 10  2 [2551269]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1041, task 51  3 [1425698]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 19  3 [1401366]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 11  3 [2551270]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 52  4 [1425699]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 12  4 [2551271]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 53  5 [1425700]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 13  5 [2551272]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 54  6 [1425701]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 58  2 [1329707]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1034, task 14  6 [2551273]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 20  4 [1401367]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 59  3 [1329708]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 21  5 [1401368]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 60  4 [1329709]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 22  6 [1401369]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 55  7 [1425702]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 61  5 [1329710]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 32  0 [1363009]: mask 0xffffff set
+cpu-bind=MASK - hk2n1042, task 62  6 [1329711]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 33  1 [1363010]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1037, task 34  2 [1363011]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1037, task 35  3 [1363012]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 36  4 [1363013]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 15  7 [2551274]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 37  5 [1363014]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 23  7 [1401370]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 38  6 [1363015]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 63  7 [1329712]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 39  7 [1363016]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 40  0 [1389671]: mask 0xffffff set
+cpu-bind=MASK - hk2n1038, task 41  1 [1389672]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1038, task 42  2 [1389673]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1038, task 43  3 [1389674]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 44  4 [1389675]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 45  5 [1389676]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 46  6 [1389677]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 47  7 [1389678]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 24  0 [1308474]: mask 0xffffff set
+cpu-bind=MASK - hk2n1036, task 25  1 [1308475]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1036, task 26  2 [1308476]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1036, task 27  3 [1308477]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 28  4 [1308478]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 29  5 [1308479]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 30  6 [1308480]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 31  7 [1308481]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for i in "${!sceneNames[@]}"
++ scene=medium
++ n=2000
++ h=500
++ N_particlesPerNode=250000000
++ '[' 250000000 -gt 2400000000 ']'
+++ awk -v n=2000 'BEGIN { printf "%.2f", n * 0.01 }'
++ length=20.00
+++ awk -v h=500 'BEGIN { printf "%.2f", h * 0.01 }'
++ height=5.00
+++ awk -v n=2000 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tankLength=40.00
+++ awk -v h=500 'BEGIN { printf "%.2f", 2 * h * 0.01 }'
++ tankHeight=10.00
+++ awk -v n=2000 'BEGIN { printf "%.2f", -n * 0.01 }'
+++ awk -v n=2000 'BEGIN { printf "%.2f", -0.5 * n * 0.01 }'
++ origin='[-20.00,0.0,-10.00]'
++ for weightModel in "${weightModels[@]}"
+++ printf SS_Onyx_N%03d_R%03d_%s_H%d_%s_rep%d 8 64 medium 0 MemoryWeighted 1
++ exportDir=SS_Onyx_N008_R064_medium_H0_MemoryWeighted_rep1
++ echo '--- [ run SS_Onyx_N008_R064_medium_H0_MemoryWeighted_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model MemoryWeighted, fluid 20.00 x 5.00 x 20.00 m, tank 40.00 x 10.00 x 20.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 22:23:16'
++ srun --nodes=8 --ntasks=64 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=90 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=MemoryWeighted --sim exportDir=SS_Onyx_N008_R064_medium_H0_MemoryWeighted_rep1 --scene 'BreakingDam.fluid.origin=[-20.00,0.0,-10.00]' --scene BreakingDam.fluid.uLen=20.00 --scene BreakingDam.fluid.vLen=5.00 --scene BreakingDam.fluid.wLen=20.00 --scene 'BreakingDam.container.origin=[-20.00,0.0,-10.00]' --scene BreakingDam.container.uLen=40.00 --scene BreakingDam.container.vLen=10.00 --scene BreakingDam.container.wLen=20.00
+cpu-bind=MASK - hk2n1042, task 56  0 [1330107]: mask 0xffffff set
+cpu-bind=MASK - hk2n1042, task 57  1 [1330108]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1042, task 58  2 [1330109]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1042, task 59  3 [1330110]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 60  4 [1330111]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 61  5 [1330112]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 62  6 [1330113]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 24  0 [1308876]: mask 0xffffff set
+cpu-bind=MASK - hk2n1036, task 25  1 [1308877]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1042, task 63  7 [1330114]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task  8  0 [2551674]: mask 0xffffff set
+cpu-bind=MASK - hk2n1036, task 26  2 [1308878]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1041, task 48  0 [1426089]: mask 0xffffff set
+cpu-bind=MASK - hk2n1035, task 16  0 [1401841]: mask 0xffffff set
+cpu-bind=MASK - hk2n1034, task  9  1 [2551675]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1036, task 27  3 [1308879]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 49  1 [1426090]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1035, task 17  1 [1401842]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1034, task 10  2 [2551676]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1036, task 28  4 [1308880]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 50  2 [1426091]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1035, task 18  2 [1401843]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1034, task 11  3 [2551677]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 29  5 [1308881]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 51  3 [1426092]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 12  4 [2551678]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 30  6 [1308882]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 52  4 [1426093]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 13  5 [2551679]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 31  7 [1308883]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 53  5 [1426094]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 14  6 [2551680]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 54  6 [1426095]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 15  7 [2551681]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 55  7 [1426096]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 19  3 [1401844]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 20  4 [1401845]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 21  5 [1401846]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 22  6 [1401847]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 40  0 [1390074]: mask 0xffffff set
+cpu-bind=MASK - hk2n1038, task 41  1 [1390075]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1038, task 42  2 [1390076]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1038, task 43  3 [1390077]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 44  4 [1390078]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 45  5 [1390079]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 23  7 [1401848]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 46  6 [1390080]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  0  0 [2138537]: mask 0xffffff set
+cpu-bind=MASK - hk2n1033, task  1  1 [2138538]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1033, task  2  2 [2138539]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1033, task  3  3 [2138540]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  4  4 [2138541]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  5  5 [2138542]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 47  7 [1390081]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  6  6 [2138543]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 32  0 [1363406]: mask 0xffffff set
+cpu-bind=MASK - hk2n1037, task 33  1 [1363407]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1037, task 34  2 [1363408]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1033, task  7  7 [2138544]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 35  3 [1363409]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 36  4 [1363410]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 37  5 [1363411]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 38  6 [1363412]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 39  7 [1363413]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for weightModel in "${weightModels[@]}"
+++ printf SS_Onyx_N%03d_R%03d_%s_H%d_%s_rep%d 8 64 medium 0 ComputeTimeCalibrated 1
++ exportDir=SS_Onyx_N008_R064_medium_H0_ComputeTimeCalibrated_rep1
++ echo '--- [ run SS_Onyx_N008_R064_medium_H0_ComputeTimeCalibrated_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model ComputeTimeCalibrated, fluid 20.00 x 5.00 x 20.00 m, tank 40.00 x 10.00 x 20.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 22:25:58'
++ srun --nodes=8 --ntasks=64 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=90 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=ComputeTimeCalibrated --sim exportDir=SS_Onyx_N008_R064_medium_H0_ComputeTimeCalibrated_rep1 --scene 'BreakingDam.fluid.origin=[-20.00,0.0,-10.00]' --scene BreakingDam.fluid.uLen=20.00 --scene BreakingDam.fluid.vLen=5.00 --scene BreakingDam.fluid.wLen=20.00 --scene 'BreakingDam.container.origin=[-20.00,0.0,-10.00]' --scene BreakingDam.container.uLen=40.00 --scene BreakingDam.container.vLen=10.00 --scene BreakingDam.container.wLen=20.00
+cpu-bind=MASK - hk2n1035, task 16  0 [1402676]: mask 0xffffff set
+cpu-bind=MASK - hk2n1036, task 24  0 [1309438]: mask 0xffffff set
+cpu-bind=MASK - hk2n1035, task 17  1 [1402677]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1036, task 25  1 [1309439]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1035, task 18  2 [1402678]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1036, task 26  2 [1309440]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1035, task 19  3 [1402679]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 27  3 [1309441]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 20  4 [1402680]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 28  4 [1309442]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 21  5 [1402681]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 29  5 [1309443]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 22  6 [1402682]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 23  7 [1402683]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 40  0 [1390637]: mask 0xffffff set
+cpu-bind=MASK - hk2n1036, task 30  6 [1309444]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 41  1 [1390638]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1038, task 42  2 [1390639]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1038, task 43  3 [1390640]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 44  4 [1390641]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 45  5 [1390642]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 46  6 [1390643]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 31  7 [1309445]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 47  7 [1390644]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task  8  0 [2552233]: mask 0xffffff set
+cpu-bind=MASK - hk2n1034, task  9  1 [2552234]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1034, task 10  2 [2552235]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1041, task 48  0 [1426669]: mask 0xffffff set
+cpu-bind=MASK - hk2n1037, task 32  0 [1363969]: mask 0xffffff set
+cpu-bind=MASK - hk2n1033, task  0  0 [2139181]: mask 0xffffff set
+cpu-bind=MASK - hk2n1034, task 11  3 [2552236]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 49  1 [1426670]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1037, task 33  1 [1363970]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1034, task 12  4 [2552237]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  1  1 [2139182]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1041, task 50  2 [1426671]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1037, task 34  2 [1363971]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1034, task 13  5 [2552238]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  2  2 [2139183]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1041, task 51  3 [1426672]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 35  3 [1363972]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 14  6 [2552239]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  3  3 [2139184]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 52  4 [1426673]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 36  4 [1363973]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  4  4 [2139185]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 53  5 [1426674]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 37  5 [1363974]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  5  5 [2139186]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 38  6 [1363975]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 54  6 [1426675]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  6  6 [2139187]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 15  7 [2552240]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 55  7 [1426676]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 39  7 [1363976]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  7  7 [2139188]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 56  0 [1330668]: mask 0xffffff set
+cpu-bind=MASK - hk2n1042, task 57  1 [1330669]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1042, task 58  2 [1330670]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1042, task 59  3 [1330671]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 60  4 [1330672]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 61  5 [1330673]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 62  6 [1330674]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 63  7 [1330675]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for i in "${!sceneNames[@]}"
++ scene=big
++ n=4000
++ h=500
++ N_particlesPerNode=1000000000
++ '[' 1000000000 -gt 2400000000 ']'
+++ awk -v n=4000 'BEGIN { printf "%.2f", n * 0.01 }'
++ length=40.00
+++ awk -v h=500 'BEGIN { printf "%.2f", h * 0.01 }'
++ height=5.00
+++ awk -v n=4000 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tankLength=80.00
+++ awk -v h=500 'BEGIN { printf "%.2f", 2 * h * 0.01 }'
++ tankHeight=10.00
+++ awk -v n=4000 'BEGIN { printf "%.2f", -n * 0.01 }'
+++ awk -v n=4000 'BEGIN { printf "%.2f", -0.5 * n * 0.01 }'
++ origin='[-40.00,0.0,-20.00]'
++ for weightModel in "${weightModels[@]}"
+++ printf SS_Onyx_N%03d_R%03d_%s_H%d_%s_rep%d 8 64 big 0 MemoryWeighted 1
++ exportDir=SS_Onyx_N008_R064_big_H0_MemoryWeighted_rep1
++ echo '--- [ run SS_Onyx_N008_R064_big_H0_MemoryWeighted_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model MemoryWeighted, fluid 40.00 x 5.00 x 40.00 m, tank 80.00 x 10.00 x 40.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 22:28:41'
++ srun --nodes=8 --ntasks=64 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=90 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=MemoryWeighted --sim exportDir=SS_Onyx_N008_R064_big_H0_MemoryWeighted_rep1 --scene 'BreakingDam.fluid.origin=[-40.00,0.0,-20.00]' --scene BreakingDam.fluid.uLen=40.00 --scene BreakingDam.fluid.vLen=5.00 --scene BreakingDam.fluid.wLen=40.00 --scene 'BreakingDam.container.origin=[-40.00,0.0,-20.00]' --scene BreakingDam.container.uLen=80.00 --scene BreakingDam.container.vLen=10.00 --scene BreakingDam.container.wLen=40.00
+cpu-bind=MASK - hk2n1036, task 24  0 [1310059]: mask 0xffffff set
+cpu-bind=MASK - hk2n1036, task 25  1 [1310060]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1036, task 26  2 [1310061]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1036, task 27  3 [1310062]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 28  4 [1310063]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 29  5 [1310064]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 32  0 [1364584]: mask 0xffffff set
+cpu-bind=MASK - hk2n1036, task 30  6 [1310065]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 33  1 [1364585]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1037, task 34  2 [1364586]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1037, task 35  3 [1364587]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 36  4 [1364588]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 37  5 [1364589]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 38  6 [1364590]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 16  0 [1403567]: mask 0xffffff set
+cpu-bind=MASK - hk2n1036, task 31  7 [1310066]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 48  0 [1427305]: mask 0xffffff set
+cpu-bind=MASK - hk2n1035, task 17  1 [1403568]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1041, task 49  1 [1427306]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1035, task 18  2 [1403569]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1042, task 56  0 [1331286]: mask 0xffffff set
+cpu-bind=MASK - hk2n1041, task 50  2 [1427307]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1035, task 19  3 [1403570]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 57  1 [1331287]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1035, task 20  4 [1403571]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 51  3 [1427308]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 58  2 [1331288]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1035, task 21  5 [1403572]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 52  4 [1427309]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 59  3 [1331289]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 39  7 [1364591]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 22  6 [1403573]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 53  5 [1427310]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 60  4 [1331290]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task  8  0 [2552853]: mask 0xffffff set
+cpu-bind=MASK - hk2n1042, task 61  5 [1331291]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 54  6 [1427311]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task  9  1 [2552854]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1042, task 62  6 [1331292]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 10  2 [2552855]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1034, task 11  3 [2552856]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 12  4 [2552857]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  0  0 [2139852]: mask 0xffffff set
+cpu-bind=MASK - hk2n1034, task 13  5 [2552858]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 14  6 [2552859]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  1  1 [2139853]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1033, task  2  2 [2139854]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1035, task 23  7 [1403574]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  3  3 [2139855]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 55  7 [1427312]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  4  4 [2139856]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 63  7 [1331293]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  5  5 [2139857]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  6  6 [2139858]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 15  7 [2552860]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  7  7 [2139859]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 40  0 [1391254]: mask 0xffffff set
+cpu-bind=MASK - hk2n1038, task 41  1 [1391255]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1038, task 42  2 [1391256]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1038, task 43  3 [1391257]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 44  4 [1391258]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 45  5 [1391259]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 46  6 [1391260]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 47  7 [1391261]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for weightModel in "${weightModels[@]}"
+++ printf SS_Onyx_N%03d_R%03d_%s_H%d_%s_rep%d 8 64 big 0 ComputeTimeCalibrated 1
++ exportDir=SS_Onyx_N008_R064_big_H0_ComputeTimeCalibrated_rep1
++ echo '--- [ run SS_Onyx_N008_R064_big_H0_ComputeTimeCalibrated_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model ComputeTimeCalibrated, fluid 40.00 x 5.00 x 40.00 m, tank 80.00 x 10.00 x 40.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 22:38:23'
++ srun --nodes=8 --ntasks=64 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=90 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=ComputeTimeCalibrated --sim exportDir=SS_Onyx_N008_R064_big_H0_ComputeTimeCalibrated_rep1 --scene 'BreakingDam.fluid.origin=[-40.00,0.0,-20.00]' --scene BreakingDam.fluid.uLen=40.00 --scene BreakingDam.fluid.vLen=5.00 --scene BreakingDam.fluid.wLen=40.00 --scene 'BreakingDam.container.origin=[-40.00,0.0,-20.00]' --scene BreakingDam.container.uLen=80.00 --scene BreakingDam.container.vLen=10.00 --scene BreakingDam.container.wLen=40.00
+cpu-bind=MASK - hk2n1034, task  8  0 [2554418]: mask 0xffffff set
+cpu-bind=MASK - hk2n1034, task  9  1 [2554419]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1034, task 10  2 [2554420]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1034, task 11  3 [2554421]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 12  4 [2554422]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 13  5 [2554423]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1034, task 14  6 [2554424]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  0  0 [2141503]: mask 0xffffff set
+cpu-bind=MASK - hk2n1034, task 15  7 [2554425]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  1  1 [2141504]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1033, task  2  2 [2141505]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1035, task 16  0 [1406017]: mask 0xffffff set
+cpu-bind=MASK - hk2n1036, task 24  0 [1311629]: mask 0xffffff set
+cpu-bind=MASK - hk2n1038, task 40  0 [1392820]: mask 0xffffff set
+cpu-bind=MASK - hk2n1033, task  3  3 [2141506]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 17  1 [1406018]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1036, task 25  1 [1311630]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1038, task 41  1 [1392821]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1033, task  4  4 [2141507]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 18  2 [1406019]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1036, task 26  2 [1311631]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1038, task 42  2 [1392822]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1033, task  5  5 [2141508]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 19  3 [1406020]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 27  3 [1311632]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 43  3 [1392823]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  6  6 [2141509]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 20  4 [1406021]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 28  4 [1311633]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 44  4 [1392824]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1033, task  7  7 [2141510]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 21  5 [1406022]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 29  5 [1311634]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 45  5 [1392825]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 22  6 [1406023]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 30  6 [1311635]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 46  6 [1392826]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1036, task 31  7 [1311636]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1035, task 23  7 [1406024]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1038, task 47  7 [1392827]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 32  0 [1366315]: mask 0xffffff set
+cpu-bind=MASK - hk2n1037, task 33  1 [1366316]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1037, task 34  2 [1366317]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1037, task 35  3 [1366318]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 36  4 [1366319]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 37  5 [1366320]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 38  6 [1366321]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 56  0 [1332856]: mask 0xffffff set
+cpu-bind=MASK - hk2n1042, task 57  1 [1332857]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1042, task 58  2 [1332858]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1042, task 59  3 [1332859]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 60  4 [1332860]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1037, task 39  7 [1366322]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 61  5 [1332861]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 62  6 [1332862]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 48  0 [1428822]: mask 0xffffff set
+cpu-bind=MASK - hk2n1041, task 49  1 [1428823]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1041, task 50  2 [1428824]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1041, task 51  3 [1428825]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 52  4 [1428826]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1042, task 63  7 [1332863]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 53  5 [1428827]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 54  6 [1428828]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1041, task 55  7 [1428829]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ echo '--- [ job completion ] ---------------------------------------------------------'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'finish time          = 2026-12-09 22:48:11'
++ echo 'exit code            = 0'
++ exit 0

@@ -1,0 +1,489 @@
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_vx=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for this output (/usr/share/lmod/lmod/init/bash)
+Shell debugging restarted
++ unset __lmod_vx
++ profile=horeka2/WS
++ blockEdges=(100 200 400)
++ reps=2
++ halo=0
++ weightModels=(MemoryWeighted ComputeTimeCalibrated)
++ ranksPerNodeList=(8)
++ coresPerNode=192
++ module purge
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ module load GCC/15.2.0
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ module load OpenMPI/5.0.10-GCC-15.2.0
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
++ export CC=gcc
++ CC=gcc
++ export CXX=g++
++ CXX=g++
++ export SLURM_EXPORT_ENV=ALL
++ SLURM_EXPORT_ENV=ALL
++ cd /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-x86
++ echo '--- [ slurm job information ] --------------------------------------------------'
++ echo 'job id               = 152376 (WS_Onyx_N002)'
++ echo 'partition            = cpu'
++ echo 'allocated nodes      = hk2n[1203-1204] (2 nodes)'
++ echo 'ranks per node       = 8 (192 cores per node)'
++ echo 'config profile       = horeka2/WS'
++ echo 'block edges          = 100 200 400 (one block per rank, 2 repetitions)'
++ echo 'halo mode            = 0'
++ echo 'weight models        = MemoryWeighted ComputeTimeCalibrated'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'start time           = 2026-12-09 19:46:56'
+++ pwd
++ echo 'working directory    = /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-x86'
++ echo ''
++ echo '--- [ loaded modules ] ---------------------------------------------------------'
++ module list
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+
+Currently Loaded Modules:
+  1) GCCcore/15.2.0                     9) OpenSSL/3
+  2) zlib/2.3.2-GCCcore-15.2.0         10) libevent/2.1.12-GCCcore-15.2.0
+  3) binutils/2.45-GCCcore-15.2.0      11) UCX/1.20.0-GCCcore-15.2.0
+  4) GCC/15.2.0                        12) libfabric/2.5.0-GCCcore-15.2.0
+  5) numactl/2.0.19-GCCcore-15.2.0     13) PMIx/6.1.0-GCCcore-15.2.0
+  6) libxml2/2.15.1-GCCcore-15.2.0     14) PRRTE/4.1.0-GCCcore-15.2.0
+  7) libpciaccess/0.19-GCCcore-15.2.0  15) UCC/1.7.0-GCCcore-15.2.0
+  8) hwloc/2.13.0-GCCcore-15.2.0       16) OpenMPI/5.0.10-GCC-15.2.0
+
+ 
+
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ echo ''
++ echo '--- [ node hardware snapshot ] -------------------------------------------------'
++ lscpu
++ grep -E 'Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3'
++ numactl --hardware
++ free -h
++ echo ''
++ rcAll=0
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=16
++ cpusPerRank=24
++ N_blocks=16
+++ seq 1 2
++ for rep in $(seq 1 "$reps")
++ for n in "${blockEdges[@]}"
+++ awk -v n=100 'BEGIN { printf "%.2f", n * 0.01 }'
++ edge=1.00
+++ awk -v n=100 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tank=2.00
+++ awk -v n=100 -v b=16 'BEGIN { printf "%.2f", b * n * 0.01 }'
++ width=16.00
+++ awk -v n=100 -v b=16 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }'
++ origin='[0.0,0.0,-8.00]'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 100 0 MemoryWeighted 1
++ exportDir=WS_Onyx_N002_R016_B100_H0_MemoryWeighted_rep1
++ echo '--- [ run WS_Onyx_N002_R016_B100_H0_MemoryWeighted_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model MemoryWeighted, fluid 1.00 x 1.00 x 16.00 m, tank 2.00 x 2.00 x 16.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:46:56'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=MemoryWeighted --sim exportDir=WS_Onyx_N002_R016_B100_H0_MemoryWeighted_rep1 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-8.00]' --scene BreakingDam.fluid.uLen=1.00 --scene BreakingDam.fluid.vLen=1.00 --scene BreakingDam.fluid.wLen=16.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-8.00]' --scene BreakingDam.container.uLen=2.00 --scene BreakingDam.container.vLen=2.00 --scene BreakingDam.container.wLen=16.00
+cpu-bind=MASK - hk2n1204, task  8  0 [2749937]: mask 0xffffff set
+cpu-bind=MASK - hk2n1204, task  9  1 [2749938]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2749939]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2749940]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2749941]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2749942]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2749943]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2749944]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  0  0 [1131736]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1131737]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1131738]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1131739]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1131740]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1131741]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  6  6 [1131742]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1131743]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 100 0 ComputeTimeCalibrated 1
++ exportDir=WS_Onyx_N002_R016_B100_H0_ComputeTimeCalibrated_rep1
++ echo '--- [ run WS_Onyx_N002_R016_B100_H0_ComputeTimeCalibrated_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model ComputeTimeCalibrated, fluid 1.00 x 1.00 x 16.00 m, tank 2.00 x 2.00 x 16.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:47:06'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=ComputeTimeCalibrated --sim exportDir=WS_Onyx_N002_R016_B100_H0_ComputeTimeCalibrated_rep1 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-8.00]' --scene BreakingDam.fluid.uLen=1.00 --scene BreakingDam.fluid.vLen=1.00 --scene BreakingDam.fluid.wLen=16.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-8.00]' --scene BreakingDam.container.uLen=2.00 --scene BreakingDam.container.vLen=2.00 --scene BreakingDam.container.wLen=16.00
+cpu-bind=MASK - hk2n1203, task  0  0 [1132019]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1132020]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1132021]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1132022]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1132023]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1132024]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task  8  0 [2750184]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  6  6 [1132025]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task  9  1 [2750185]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2750186]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2750187]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2750188]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2750189]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2750190]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1132026]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2750191]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for n in "${blockEdges[@]}"
+++ awk -v n=200 'BEGIN { printf "%.2f", n * 0.01 }'
++ edge=2.00
+++ awk -v n=200 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tank=4.00
+++ awk -v n=200 -v b=16 'BEGIN { printf "%.2f", b * n * 0.01 }'
++ width=32.00
+++ awk -v n=200 -v b=16 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }'
++ origin='[0.0,0.0,-16.00]'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 200 0 MemoryWeighted 1
++ exportDir=WS_Onyx_N002_R016_B200_H0_MemoryWeighted_rep1
++ echo '--- [ run WS_Onyx_N002_R016_B200_H0_MemoryWeighted_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model MemoryWeighted, fluid 2.00 x 2.00 x 32.00 m, tank 4.00 x 4.00 x 32.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:47:15'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=MemoryWeighted --sim exportDir=WS_Onyx_N002_R016_B200_H0_MemoryWeighted_rep1 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-16.00]' --scene BreakingDam.fluid.uLen=2.00 --scene BreakingDam.fluid.vLen=2.00 --scene BreakingDam.fluid.wLen=32.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-16.00]' --scene BreakingDam.container.uLen=4.00 --scene BreakingDam.container.vLen=4.00 --scene BreakingDam.container.wLen=32.00
+cpu-bind=MASK - hk2n1204, task  8  0 [2750446]: mask 0xffffff set
+cpu-bind=MASK - hk2n1204, task  9  1 [2750447]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2750448]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2750449]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2750450]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2750451]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2750452]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  0  0 [1132324]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1132325]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1132326]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2750453]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1132327]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1132328]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1132329]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  6  6 [1132330]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1132331]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 200 0 ComputeTimeCalibrated 1
++ exportDir=WS_Onyx_N002_R016_B200_H0_ComputeTimeCalibrated_rep1
++ echo '--- [ run WS_Onyx_N002_R016_B200_H0_ComputeTimeCalibrated_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model ComputeTimeCalibrated, fluid 2.00 x 2.00 x 32.00 m, tank 4.00 x 4.00 x 32.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:47:56'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=ComputeTimeCalibrated --sim exportDir=WS_Onyx_N002_R016_B200_H0_ComputeTimeCalibrated_rep1 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-16.00]' --scene BreakingDam.fluid.uLen=2.00 --scene BreakingDam.fluid.vLen=2.00 --scene BreakingDam.fluid.wLen=32.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-16.00]' --scene BreakingDam.container.uLen=4.00 --scene BreakingDam.container.vLen=4.00 --scene BreakingDam.container.wLen=32.00
+cpu-bind=MASK - hk2n1204, task  8  0 [2750794]: mask 0xffffff set
+cpu-bind=MASK - hk2n1204, task  9  1 [2750795]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2750796]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2750797]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2750798]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2750799]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2750800]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  0  0 [1132652]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1132653]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1132654]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1132655]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1132656]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1132657]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  6  6 [1132658]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2750801]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1132659]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for n in "${blockEdges[@]}"
+++ awk -v n=400 'BEGIN { printf "%.2f", n * 0.01 }'
++ edge=4.00
+++ awk -v n=400 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tank=8.00
+++ awk -v n=400 -v b=16 'BEGIN { printf "%.2f", b * n * 0.01 }'
++ width=64.00
+++ awk -v n=400 -v b=16 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }'
++ origin='[0.0,0.0,-32.00]'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 400 0 MemoryWeighted 1
++ exportDir=WS_Onyx_N002_R016_B400_H0_MemoryWeighted_rep1
++ echo '--- [ run WS_Onyx_N002_R016_B400_H0_MemoryWeighted_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model MemoryWeighted, fluid 4.00 x 4.00 x 64.00 m, tank 8.00 x 8.00 x 64.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:48:36'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=MemoryWeighted --sim exportDir=WS_Onyx_N002_R016_B400_H0_MemoryWeighted_rep1 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-32.00]' --scene BreakingDam.fluid.uLen=4.00 --scene BreakingDam.fluid.vLen=4.00 --scene BreakingDam.fluid.wLen=64.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-32.00]' --scene BreakingDam.container.uLen=8.00 --scene BreakingDam.container.vLen=8.00 --scene BreakingDam.container.wLen=64.00
+cpu-bind=MASK - hk2n1203, task  0  0 [1133033]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1133034]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task  8  0 [2751152]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  2  2 [1133035]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task  9  1 [2751153]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1133036]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2751154]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1133037]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2751155]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1133038]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2751156]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2751157]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  6  6 [1133039]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2751158]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1133040]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2751159]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 400 0 ComputeTimeCalibrated 1
++ exportDir=WS_Onyx_N002_R016_B400_H0_ComputeTimeCalibrated_rep1
++ echo '--- [ run WS_Onyx_N002_R016_B400_H0_ComputeTimeCalibrated_rep1: 8 ranks/node x 24 cpus, halo mode 0, weight model ComputeTimeCalibrated, fluid 4.00 x 4.00 x 64.00 m, tank 8.00 x 8.00 x 64.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:53:24'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=ComputeTimeCalibrated --sim exportDir=WS_Onyx_N002_R016_B400_H0_ComputeTimeCalibrated_rep1 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-32.00]' --scene BreakingDam.fluid.uLen=4.00 --scene BreakingDam.fluid.vLen=4.00 --scene BreakingDam.fluid.wLen=64.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-32.00]' --scene BreakingDam.container.uLen=8.00 --scene BreakingDam.container.vLen=8.00 --scene BreakingDam.container.wLen=64.00
+cpu-bind=MASK - hk2n1203, task  0  0 [1133968]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1133969]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1133970]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1133971]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1133972]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1133973]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  6  6 [1133974]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1133975]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task  8  0 [2752055]: mask 0xffffff set
+cpu-bind=MASK - hk2n1204, task  9  1 [2752056]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2752057]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2752058]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2752059]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2752060]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2752061]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2752062]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for rep in $(seq 1 "$reps")
++ for n in "${blockEdges[@]}"
+++ awk -v n=100 'BEGIN { printf "%.2f", n * 0.01 }'
++ edge=1.00
+++ awk -v n=100 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tank=2.00
+++ awk -v n=100 -v b=16 'BEGIN { printf "%.2f", b * n * 0.01 }'
++ width=16.00
+++ awk -v n=100 -v b=16 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }'
++ origin='[0.0,0.0,-8.00]'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 100 0 MemoryWeighted 2
++ exportDir=WS_Onyx_N002_R016_B100_H0_MemoryWeighted_rep2
++ echo '--- [ run WS_Onyx_N002_R016_B100_H0_MemoryWeighted_rep2: 8 ranks/node x 24 cpus, halo mode 0, weight model MemoryWeighted, fluid 1.00 x 1.00 x 16.00 m, tank 2.00 x 2.00 x 16.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:58:08'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=MemoryWeighted --sim exportDir=WS_Onyx_N002_R016_B100_H0_MemoryWeighted_rep2 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-8.00]' --scene BreakingDam.fluid.uLen=1.00 --scene BreakingDam.fluid.vLen=1.00 --scene BreakingDam.fluid.wLen=16.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-8.00]' --scene BreakingDam.container.uLen=2.00 --scene BreakingDam.container.vLen=2.00 --scene BreakingDam.container.wLen=16.00
+cpu-bind=MASK - hk2n1203, task  0  0 [1134882]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1134883]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1134884]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1134885]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1134886]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1134887]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  6  6 [1134888]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1134889]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task  8  0 [2752867]: mask 0xffffff set
+cpu-bind=MASK - hk2n1204, task  9  1 [2752868]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2752869]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2752870]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2752871]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2752872]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2752873]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2752874]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 100 0 ComputeTimeCalibrated 2
++ exportDir=WS_Onyx_N002_R016_B100_H0_ComputeTimeCalibrated_rep2
++ echo '--- [ run WS_Onyx_N002_R016_B100_H0_ComputeTimeCalibrated_rep2: 8 ranks/node x 24 cpus, halo mode 0, weight model ComputeTimeCalibrated, fluid 1.00 x 1.00 x 16.00 m, tank 2.00 x 2.00 x 16.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:58:17'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=ComputeTimeCalibrated --sim exportDir=WS_Onyx_N002_R016_B100_H0_ComputeTimeCalibrated_rep2 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-8.00]' --scene BreakingDam.fluid.uLen=1.00 --scene BreakingDam.fluid.vLen=1.00 --scene BreakingDam.fluid.wLen=16.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-8.00]' --scene BreakingDam.container.uLen=2.00 --scene BreakingDam.container.vLen=2.00 --scene BreakingDam.container.wLen=16.00
+cpu-bind=MASK - hk2n1204, task  8  0 [2753178]: mask 0xffffff set
+cpu-bind=MASK - hk2n1204, task  9  1 [2753179]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2753180]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2753181]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2753182]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2753183]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2753184]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2753185]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  0  0 [1135179]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1135180]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1135181]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1135182]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1135183]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1135184]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  6  6 [1135185]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1135186]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for n in "${blockEdges[@]}"
+++ awk -v n=200 'BEGIN { printf "%.2f", n * 0.01 }'
++ edge=2.00
+++ awk -v n=200 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tank=4.00
+++ awk -v n=200 -v b=16 'BEGIN { printf "%.2f", b * n * 0.01 }'
++ width=32.00
+++ awk -v n=200 -v b=16 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }'
++ origin='[0.0,0.0,-16.00]'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 200 0 MemoryWeighted 2
++ exportDir=WS_Onyx_N002_R016_B200_H0_MemoryWeighted_rep2
++ echo '--- [ run WS_Onyx_N002_R016_B200_H0_MemoryWeighted_rep2: 8 ranks/node x 24 cpus, halo mode 0, weight model MemoryWeighted, fluid 2.00 x 2.00 x 32.00 m, tank 4.00 x 4.00 x 32.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:58:27'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=MemoryWeighted --sim exportDir=WS_Onyx_N002_R016_B200_H0_MemoryWeighted_rep2 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-16.00]' --scene BreakingDam.fluid.uLen=2.00 --scene BreakingDam.fluid.vLen=2.00 --scene BreakingDam.fluid.wLen=32.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-16.00]' --scene BreakingDam.container.uLen=4.00 --scene BreakingDam.container.vLen=4.00 --scene BreakingDam.container.wLen=32.00
+cpu-bind=MASK - hk2n1203, task  0  0 [1135442]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1135443]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1135444]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1135445]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1135446]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1135447]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  6  6 [1135448]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1135449]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task  8  0 [2753465]: mask 0xffffff set
+cpu-bind=MASK - hk2n1204, task  9  1 [2753466]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2753467]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2753468]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2753469]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2753470]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2753471]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2753472]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 200 0 ComputeTimeCalibrated 2
++ exportDir=WS_Onyx_N002_R016_B200_H0_ComputeTimeCalibrated_rep2
++ echo '--- [ run WS_Onyx_N002_R016_B200_H0_ComputeTimeCalibrated_rep2: 8 ranks/node x 24 cpus, halo mode 0, weight model ComputeTimeCalibrated, fluid 2.00 x 2.00 x 32.00 m, tank 4.00 x 4.00 x 32.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:59:08'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=ComputeTimeCalibrated --sim exportDir=WS_Onyx_N002_R016_B200_H0_ComputeTimeCalibrated_rep2 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-16.00]' --scene BreakingDam.fluid.uLen=2.00 --scene BreakingDam.fluid.vLen=2.00 --scene BreakingDam.fluid.wLen=32.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-16.00]' --scene BreakingDam.container.uLen=4.00 --scene BreakingDam.container.vLen=4.00 --scene BreakingDam.container.wLen=32.00
+cpu-bind=MASK - hk2n1203, task  0  0 [1135779]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1135780]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1135781]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task  8  0 [2753773]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  3  3 [1135782]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task  9  1 [2753774]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1135783]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2753775]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1135784]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2753776]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  6  6 [1135785]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2753777]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2753778]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2753779]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1135786]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2753780]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for n in "${blockEdges[@]}"
+++ awk -v n=400 'BEGIN { printf "%.2f", n * 0.01 }'
++ edge=4.00
+++ awk -v n=400 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tank=8.00
+++ awk -v n=400 -v b=16 'BEGIN { printf "%.2f", b * n * 0.01 }'
++ width=64.00
+++ awk -v n=400 -v b=16 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }'
++ origin='[0.0,0.0,-32.00]'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 400 0 MemoryWeighted 2
++ exportDir=WS_Onyx_N002_R016_B400_H0_MemoryWeighted_rep2
++ echo '--- [ run WS_Onyx_N002_R016_B400_H0_MemoryWeighted_rep2: 8 ranks/node x 24 cpus, halo mode 0, weight model MemoryWeighted, fluid 4.00 x 4.00 x 64.00 m, tank 8.00 x 8.00 x 64.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 19:59:49'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=MemoryWeighted --sim exportDir=WS_Onyx_N002_R016_B400_H0_MemoryWeighted_rep2 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-32.00]' --scene BreakingDam.fluid.uLen=4.00 --scene BreakingDam.fluid.vLen=4.00 --scene BreakingDam.fluid.wLen=64.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-32.00]' --scene BreakingDam.container.uLen=8.00 --scene BreakingDam.container.vLen=8.00 --scene BreakingDam.container.wLen=64.00
+cpu-bind=MASK - hk2n1204, task  8  0 [2754097]: mask 0xffffff set
+cpu-bind=MASK - hk2n1204, task  9  1 [2754098]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2754099]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2754100]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2754101]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2754102]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2754103]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  0  0 [1136144]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1136145]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1136146]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1136147]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1136148]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1136149]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2754104]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  6  6 [1136150]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1136151]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_B%d_H%d_%s_rep%d 2 16 400 0 ComputeTimeCalibrated 2
++ exportDir=WS_Onyx_N002_R016_B400_H0_ComputeTimeCalibrated_rep2
++ echo '--- [ run WS_Onyx_N002_R016_B400_H0_ComputeTimeCalibrated_rep2: 8 ranks/node x 24 cpus, halo mode 0, weight model ComputeTimeCalibrated, fluid 4.00 x 4.00 x 64.00 m, tank 8.00 x 8.00 x 64.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-09 20:04:38'
++ srun --nodes=2 --ntasks=16 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceWeightModel=ComputeTimeCalibrated --sim exportDir=WS_Onyx_N002_R016_B400_H0_ComputeTimeCalibrated_rep2 --scene 'BreakingDam.fluid.origin=[0.0,0.0,-32.00]' --scene BreakingDam.fluid.uLen=4.00 --scene BreakingDam.fluid.vLen=4.00 --scene BreakingDam.fluid.wLen=64.00 --scene 'BreakingDam.container.origin=[0.0,0.0,-32.00]' --scene BreakingDam.container.uLen=8.00 --scene BreakingDam.container.vLen=8.00 --scene BreakingDam.container.wLen=64.00
+cpu-bind=MASK - hk2n1203, task  0  0 [1137058]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  1  1 [1137059]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1203, task  2  2 [1137060]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1203, task  3  3 [1137061]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  4  4 [1137062]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  5  5 [1137063]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task  8  0 [2755006]: mask 0xffffff set
+cpu-bind=MASK - hk2n1203, task  6  6 [1137064]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task  9  1 [2755007]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1204, task 10  2 [2755008]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1204, task 11  3 [2755009]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 12  4 [2755010]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1203, task  7  7 [1137065]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 13  5 [2755011]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 14  6 [2755012]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1204, task 15  7 [2755013]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ echo '--- [ job completion ] ---------------------------------------------------------'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'finish time          = 2026-12-09 20:09:22'
++ echo 'exit code            = 0'
++ exit 0
