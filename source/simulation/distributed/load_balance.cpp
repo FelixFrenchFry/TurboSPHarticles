@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 #include <spdlog/spdlog.h>
@@ -27,6 +28,9 @@ namespace
 
 	// weight of the latest step in the time measured moving averages
 	constexpr double TIME_AVERAGE_STEP_WEIGHT = 1.0 / 32.0;
+
+	// evaluation after a rebalance that sees the redistribution into the new layout (the benchmarks are one step old)
+	constexpr uint32_t REBALANCE_FOLLOW_UP_EVALUATION = 2;
 }
 
 uint64_t Dist::ComputeTimeCalibratedProfileScale(
@@ -118,8 +122,10 @@ bool SustainedImbalanceTrigger::ShouldRebalance(const LoadBalanceSnapshot& snaps
 
 CostBenefitTrigger::CostBenefitTrigger(
 	const double imbalanceThreshold,
+	const uint32_t floorSteps,
 	const uint32_t cooldownSteps)
 	: imbalanceThreshold_(imbalanceThreshold)
+	, floorSteps_(floorSteps)
 	, cooldownSteps_(cooldownSteps)
 {
 	if (!std::isfinite(imbalanceThreshold_) || imbalanceThreshold_ < 0.0)
@@ -141,8 +147,16 @@ bool CostBenefitTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
 	// a step without measured compute times has no lost time to weigh against a cost
 	if (!(snapshot.meanComputeTimeNs > 0.0)) { return false; }
 
-	// imbalance above the threshold costs its share of every mean step
-	const double excessImbalance = std::max(snapshot.relativeImbalance - imbalanceThreshold_, 0.0);
+	// the lowest imbalance since the last rebalance is the floor, measured over the floor steps before any lost time counts
+	if (hasRebalanced_)
+	{
+		imbalanceFloor_ = std::min(imbalanceFloor_, snapshot.relativeImbalance);
+		if (stepsSinceRebalance_ <= floorSteps_) { return false; }
+	}
+
+	// imbalance above the threshold or the floor, whichever is larger, costs its share of every mean step
+	const double excessImbalance = std::max(
+		snapshot.relativeImbalance - std::max(imbalanceThreshold_, imbalanceFloor_), 0.0);
 	lostTimeNs_ += excessImbalance * snapshot.meanComputeTimeNs;
 
 	// one mean step stands in for the cost before the first measured rebalance
@@ -158,6 +172,8 @@ bool CostBenefitTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
 
 	lostTimeNs_ = 0.0;
 	stepsSinceRebalance_ = 0;
+	hasRebalanced_ = true;
+	imbalanceFloor_ = std::numeric_limits<double>::infinity();
 	return true;
 }
 
@@ -180,6 +196,7 @@ std::unique_ptr<IRebalanceTrigger> Dist::MakeRebalanceTrigger(
 	case Base::LoadBalanceTrigger::CostBenefit:
 		return std::make_unique<CostBenefitTrigger>(
 			imbalanceThreshold,
+			sustainSteps,
 			cooldownSteps);
 	}
 
@@ -200,6 +217,9 @@ bool LoadBalanceMgr::Configure(
 	N_computeTimeSamples_ = 0;
 	prevWeightedLoad_ = 0.0;
 	lastRebalanceNs_ = 0;
+	redistributionAvgNs_ = 0.0;
+	N_redistributionSamples_ = 0;
+	evaluationsUntilFollowUp_ = 0;
 	if (!Enabled()) { return true; }
 
 	try
@@ -282,6 +302,26 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	{
 		*failMsg = "Load balance manager has no rebalance trigger.";
 	}
+	// the redistribution into a new layout adds its excess over the average redistribution to the rebalance cost
+	const bool isRebalanceFollowUp = evaluationsUntilFollowUp_ == 1;
+	if (evaluationsUntilFollowUp_ > 0) { evaluationsUntilFollowUp_ -= 1; }
+	if (localSample.redistributionTimeNs > 0)
+	{
+		const double redistributionNs = static_cast<double>(localSample.redistributionTimeNs);
+		if (isRebalanceFollowUp)
+		{
+			lastRebalanceNs_ += static_cast<uint64_t>(std::llround(std::max(redistributionNs - redistributionAvgNs_, 0.0)));
+		}
+		else
+		{
+			// plain mean over the first samples, until its step weight falls to the moving one
+			N_redistributionSamples_ += 1;
+			const double stepWeight =
+				std::max(TIME_AVERAGE_STEP_WEIGHT, 1.0 / static_cast<double>(N_redistributionSamples_));
+			redistributionAvgNs_ += stepWeight * (redistributionNs - redistributionAvgNs_);
+		}
+	}
+
 	// integer loads plus times reduce exactly in any order, identical on every rank
 	// (the last maximum flags a failed evaluation on any rank)
 	std::array<uint64_t, 3> maxValues
@@ -411,6 +451,7 @@ bool LoadBalanceMgr::Rebalance(
 	const bool ok = mpiContext.AllTrue(localOk);
 	lastRebalanceNs_ = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 		std::chrono::steady_clock::now() - rebalanceStart).count());
+	evaluationsUntilFollowUp_ = REBALANCE_FOLLOW_UP_EVALUATION;
 	return ok;
 }
 

@@ -637,4 +637,85 @@ namespace
 		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(0.0, 100.0, 100.0, 400.0), one);
 		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(30.0, 0.0, 100.0, 400.0), one);
 	}
+
+	// snapshot with a 100 ns mean step, only the imbalance and the rebalance cost vary
+	Dist::LoadBalanceSnapshot CostBenefitSnapshot(const double relativeImbalance, const double rebalanceCostNs)
+	{
+		return Dist::LoadBalanceSnapshot{
+			.relativeImbalance = relativeImbalance,
+			.meanComputeTimeNs = 100.0,
+			.rebalanceCostNs = rebalanceCostNs
+		};
+	}
+
+	// steps until the trigger fires on a repeated snapshot, zero when it stays quiet for the step limit
+	uint32_t StepsUntilRebalance(
+		Dist::CostBenefitTrigger& trigger,
+		const Dist::LoadBalanceSnapshot& snapshot,
+		const uint32_t N_maxSteps)
+	{
+		for (uint32_t step = 1; step <= N_maxSteps; step++)
+		{
+			if (trigger.ShouldRebalance(snapshot)) { return step; }
+		}
+		return 0;
+	}
+
+	// 0.25 imbalance above the threshold loses 25 ns per step, paying for a 500 ns rebalance after 20 steps
+	TEST(LoadBalanceTriggerTests, CostBenefitRebalancesOnceLostTimeCoversTheCost)
+	{
+		Dist::CostBenefitTrigger trigger(0.125, 3, 0);
+		EXPECT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.375, 500.0), 100), 20u);
+	}
+
+	// one mean step stands in for the cost before the first measured rebalance
+	TEST(LoadBalanceTriggerTests, CostBenefitUsesOneMeanStepWithoutMeasuredCost)
+	{
+		Dist::CostBenefitTrigger trigger(0.125, 3, 0);
+		EXPECT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.375, 0.0), 100), 4u);
+	}
+
+	// steps without measured compute times never fire, even without a cooldown
+	TEST(LoadBalanceTriggerTests, CostBenefitWaitsForMeasuredTimes)
+	{
+		Dist::CostBenefitTrigger trigger(0.125, 3, 0);
+		const Dist::LoadBalanceSnapshot untimedSnapshot{ .relativeImbalance = 0.375 };
+		EXPECT_EQ(StepsUntilRebalance(trigger, untimedSnapshot, 100), 0u);
+		EXPECT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.375, 0.0), 100), 4u);
+	}
+
+	// lost time keeps adding up during the cooldown, the trigger fires on its first step after it
+	TEST(LoadBalanceTriggerTests, CostBenefitWaitsForTheCooldown)
+	{
+		Dist::CostBenefitTrigger trigger(0.125, 0, 30);
+		EXPECT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.375, 0.0), 100), 31u);
+	}
+
+	// imbalance the new layout keeps becomes the floor, never counting as lost time
+	TEST(LoadBalanceTriggerTests, CostBenefitIgnoresImbalanceAtTheFloor)
+	{
+		Dist::CostBenefitTrigger trigger(0.125, 3, 0);
+		ASSERT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.375, 500.0), 100), 20u);
+		EXPECT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.375, 500.0), 1000), 0u);
+	}
+
+	// growth above the floor counts once the floor steps are over
+	TEST(LoadBalanceTriggerTests, CostBenefitCountsGrowthAboveTheFloor)
+	{
+		Dist::CostBenefitTrigger trigger(0.125, 3, 0);
+		ASSERT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.375, 500.0), 100), 20u);
+		ASSERT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.25, 500.0), 3), 0u);
+		EXPECT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.5, 500.0), 100), 20u);
+	}
+
+	// the floor is the lowest imbalance of the floor steps, a single high step does not raise it
+	TEST(LoadBalanceTriggerTests, CostBenefitFloorIsTheLowestImbalance)
+	{
+		Dist::CostBenefitTrigger trigger(0.125, 3, 0);
+		ASSERT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.375, 500.0), 100), 20u);
+		ASSERT_FALSE(trigger.ShouldRebalance(CostBenefitSnapshot(0.375, 500.0)));
+		ASSERT_FALSE(trigger.ShouldRebalance(CostBenefitSnapshot(0.25, 500.0)));
+		ASSERT_FALSE(trigger.ShouldRebalance(CostBenefitSnapshot(0.375, 500.0)));
+		EXPECT_EQ(StepsUntilRebalance(trigger, CostBenefitSnapshot(0.375, 500.0), 100), 40u);
+	}
 }

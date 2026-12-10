@@ -38,6 +38,9 @@ namespace Dist
 
 		// backend step time minus the halo field exchange, previous step
 		uint64_t computeTimeNs = 0;
+
+		// particle redistribution time, previous step
+		uint64_t redistributionTimeNs = 0;
 	};
 
 	// time measured profile bin factor (fixed point), compute time per weighted load
@@ -110,13 +113,14 @@ namespace Dist
 		uint32_t cooldownRemaining_ = 0;
 	};
 
-	// decides to rebalance once the time lost to imbalance above the threshold since the last rebalance exceeds its cost
+	// decides to rebalance once the time lost to imbalance above the threshold or the floor exceeds the rebalance cost
 	class CostBenefitTrigger final : public IRebalanceTrigger
 	{
 	public:
 
 		CostBenefitTrigger(
 			double imbalanceThreshold,
+			uint32_t floorSteps,
 			uint32_t cooldownSteps);
 
 		const char* Name() const override;
@@ -125,10 +129,13 @@ namespace Dist
 	private:
 
 		double imbalanceThreshold_ = 0.0;
+		uint32_t floorSteps_ = 0; // steps after a rebalance that only measure the imbalance floor
 		uint32_t cooldownSteps_ = 0;
 
-		double lostTimeNs_ = 0.0; // time lost to imbalance above the threshold since the last rebalance
+		double lostTimeNs_ = 0.0; // time lost to imbalance above the threshold or the floor since the last rebalance
 		uint32_t stepsSinceRebalance_ = 0;
+		bool hasRebalanced_ = false;
+		double imbalanceFloor_ = 0.0; // lowest imbalance since the last rebalance, zero before the first one
 	};
 
 	std::unique_ptr<IRebalanceTrigger> MakeRebalanceTrigger(
@@ -172,7 +179,13 @@ namespace Dist
 		Base::LoadBalanceWeightModel weightModel_ =
 			Base::LoadBalanceWeightModel::Disabled;
 
-		uint64_t lastRebalanceNs_ = 0; // wall time of the latest rebalance on this rank
+		// wall time of the latest rebalance on this rank, plus the excess of the redistribution that followed it
+		uint64_t lastRebalanceNs_ = 0;
+
+		// moving average of the redistribution time outside the steps that follow a rebalance
+		double redistributionAvgNs_ = 0.0;
+		uint32_t N_redistributionSamples_ = 0; // samples in the moving average
+		uint32_t evaluationsUntilFollowUp_ = 0; // evaluations until the one that sees the follow-up redistribution
 
 		// moving averages of the compute time and the weighted load of the same steps
 		double computeTimeAvgNs_ = 0.0;

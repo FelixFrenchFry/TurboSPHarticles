@@ -113,7 +113,7 @@ namespace Sim
 
 		// distributed load balancing
 		float loadBalanceThreshold = 0.1f; // relative max/mean imbalance
-		uint32_t loadBalanceSustainSteps = 3;
+		uint32_t loadBalanceSustainSteps = 3; // imbalanced steps before a SustainedImbalance rebalance, floor steps after a CostBenefit one
 		uint32_t loadBalanceCooldownSteps = 20;
 		uint32_t loadBalanceIntervalSteps = 50;
 
