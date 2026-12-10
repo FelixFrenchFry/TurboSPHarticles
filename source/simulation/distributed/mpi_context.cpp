@@ -31,6 +31,9 @@ namespace
 {
 	constexpr uint64_t MPI_WAIT_CLOCK_CHECK_INTERVAL = 64;
 
+	// first of the two sparse all-to-all tags, which alternate between consecutive calls
+	constexpr int MPI_SPARSE_ALL_TO_ALL_TAG = 7300;
+
 	int64_t CurrentProcessId()
 	{
 	#ifdef _WIN32
@@ -594,6 +597,125 @@ void MpiContext::AllToAllInts(
 			&request),
 		"MPI_Ialltoall(int)");
 	Wait(&request, 1, "MPI int all-to-all", nullptr);
+}
+
+void MpiContext::SparseAllToAllInts(
+	const std::vector<int>& sendValues,
+	std::vector<int>& recvValues,
+	const int N_valuesPerRank) const
+{
+	if (N_valuesPerRank <= 0)
+	{
+		throw std::runtime_error("MPI sparse all-to-all values-per-rank must be positive.");
+	}
+
+	const uint64_t N_rowValues = static_cast<uint64_t>(N_valuesPerRank);
+	const uint64_t N_expectedValues = static_cast<uint64_t>(N_ranks_) * N_rowValues;
+	if (sendValues.size() != N_expectedValues)
+	{
+		throw std::runtime_error("MPI sparse all-to-all int send buffer size does not match world size.");
+	}
+
+	const int tag = MPI_SPARSE_ALL_TO_ALL_TAG + static_cast<int>(N_sparseAllToAllCalls_++ % 2);
+
+	// rows of ranks without a message stay zero, the own row is copied
+	try { recvValues.assign(N_expectedValues, 0); }
+	catch (...) { Abort("Failed to allocate MPI sparse all-to-all receives"); }
+	const uint64_t ownRowBegin = static_cast<uint64_t>(rank_) * N_rowValues;
+	std::copy_n(sendValues.begin() + ownRowBegin, N_rowValues, recvValues.begin() + ownRowBegin);
+
+	// synchronous sends of the nonzero rows, which complete only once their receiver matched them
+	sparseSendRequests_.clear();
+	try { sparseSendRequests_.reserve(static_cast<uint64_t>(N_ranks_)); }
+	catch (...) { Abort("Failed to allocate MPI sparse all-to-all send requests"); }
+	for (int dstRank = 0; dstRank != N_ranks_; dstRank++)
+	{
+		if (dstRank == rank_) { continue; }
+
+		const int* const row = sendValues.data() + static_cast<uint64_t>(dstRank) * N_rowValues;
+		if (std::all_of(row, row + N_rowValues, [](const int value) { return value == 0; })) { continue; }
+
+		MPI_Request& request = sparseSendRequests_.emplace_back(MPI_REQUEST_NULL);
+		CheckMpiResult(
+			MPI_Issend(row, N_valuesPerRank, MPI_INT, dstRank, tag, MPI_COMM_WORLD, &request),
+			"MPI_Issend(sparse all-to-all)");
+	}
+
+	// receives every incoming row, entering a barrier once the own sends are matched,
+	// until the barrier completes on every rank (Hoefler et al. 2010, nonblocking consensus)
+	const auto exchangeStart = std::chrono::steady_clock::now();
+	bool warningPrinted = false;
+	uint64_t N_polls = 0;
+	MPI_Request barrierRequest = MPI_REQUEST_NULL;
+	bool isBarrierActive = false;
+	while (true)
+	{
+		int hasMessage = 0;
+		MPI_Status status{};
+		CheckMpiResult(
+			MPI_Iprobe(MPI_ANY_SOURCE, tag, MPI_COMM_WORLD, &hasMessage, &status),
+			"MPI_Iprobe(sparse all-to-all)");
+		if (hasMessage)
+		{
+			int* const row = recvValues.data() + static_cast<uint64_t>(status.MPI_SOURCE) * N_rowValues;
+			CheckMpiResult(
+				MPI_Recv(row, N_valuesPerRank, MPI_INT, status.MPI_SOURCE, tag, MPI_COMM_WORLD, MPI_STATUS_IGNORE),
+				"MPI_Recv(sparse all-to-all)");
+		}
+
+		if (isBarrierActive)
+		{
+			int isBarrierDone = 0;
+			CheckMpiResult(
+				MPI_Test(&barrierRequest, &isBarrierDone, MPI_STATUS_IGNORE),
+				"MPI_Test(sparse all-to-all barrier)");
+			if (isBarrierDone) { return; }
+		}
+		else
+		{
+			int areSendsDone = 0;
+			CheckMpiResult(
+				MPI_Testall(
+					static_cast<int>(sparseSendRequests_.size()),
+					sparseSendRequests_.data(),
+					&areSendsDone,
+					MPI_STATUSES_IGNORE),
+				"MPI_Testall(sparse all-to-all sends)");
+			if (areSendsDone)
+			{
+				CheckMpiResult(MPI_Ibarrier(MPI_COMM_WORLD, &barrierRequest), "MPI_Ibarrier(sparse all-to-all)");
+				isBarrierActive = true;
+			}
+		}
+
+		N_polls += 1;
+		if (N_polls % MPI_WAIT_CLOCK_CHECK_INTERVAL != 0) { continue; }
+
+		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - exchangeStart);
+		if (!warningPrinted && elapsed >= waitConfig_.warningTimeout)
+		{
+			warningPrinted = true;
+			std::fprintf(
+				stderr,
+				"[rank %d/%d host=%s pid=%lld] MPI wait is still pending after %lld ms: MPI sparse int all-to-all.\n",
+				rank_, N_ranks_, processorName_.c_str(),
+				static_cast<long long>(processId_),
+				static_cast<long long>(elapsed.count()));
+			std::fflush(stderr);
+		}
+
+		if (elapsed >= waitConfig_.abortTimeout)
+		{
+			std::fprintf(
+				stderr,
+				"[rank %d/%d host=%s pid=%lld] MPI wait timed out after %lld ms: MPI sparse int all-to-all.\n",
+				rank_, N_ranks_, processorName_.c_str(),
+				static_cast<long long>(processId_),
+				static_cast<long long>(elapsed.count()));
+			Abort("MPI wait timed out");
+		}
+	}
 }
 
 void MpiContext::IRecvBytes(

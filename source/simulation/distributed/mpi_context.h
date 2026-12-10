@@ -87,6 +87,7 @@ namespace Dist
 		void AllReduceSumUint32s(std::vector<uint32_t>& values) const;
 		void AllReduceSumFloats(std::vector<float>& values) const;
 		void AllToAllInts(const std::vector<int>& sendValues, std::vector<int>& recvValues, int N_valuesPerRank = 1) const;
+		void SparseAllToAllInts(const std::vector<int>& sendValues, std::vector<int>& recvValues, int N_valuesPerRank = 1) const;
 
 		// collective file operations, called in the same order by every rank
 		// (empty ranks participate too, but with zero-byte writes)
@@ -163,6 +164,9 @@ namespace Dist
 		bool ownsMpiLifetime_ = false;
 		// reused by timed waits, so request-status diagnostics do not allocate per exchange
 		mutable std::vector<MPI_Status> waitStatuses_;
+		// sparse all-to-all calls so far, alternating its tag, plus its reused send requests
+		mutable uint64_t N_sparseAllToAllCalls_ = 0;
+		mutable std::vector<MPI_Request> sparseSendRequests_;
 	};
 
 } // namespace Dist

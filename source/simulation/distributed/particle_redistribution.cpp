@@ -597,7 +597,7 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 	// exchange migration and halo particle counts and resize all receive buffers accordingly
 	try
 	{
-		mpiContext.AllToAllInts(
+		mpiContext.SparseAllToAllInts(
 			sendCounts_, recvCounts_,
 			PARTICLE_REDISTRIBUTION_LANE_COUNT);
 		localOk = PrepareReceiveBuffers(distParticleBackend, rank, N_ranks, failMsg);
