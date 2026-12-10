@@ -7,13 +7,11 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <string>
 #include <vector>
 #include <glm/vec3.hpp>
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
-#include <tbb/parallel_sort.h>
 
 // internal
 #include "source/base/helpers.h"
@@ -28,36 +26,47 @@
 
 namespace Dist
 {
-	// TODO: rework this to follow the GPU-backend's approach?
-
 	// owned particles routed per chunk, so workers fill disjoint output ranges
 	// TODO: fine-tune chunk size by trying out 1024, 2048, 4096, 8192, 16384, 32768?
 	inline constexpr uint32_t PARTICLE_ROUTING_CHUNK_SIZE = 4096;
 
-	// routes of the owned particles of one species, in the owned index order within each destination
-	// (indexed by the destination rank, empty for this rank, whose halos are the local halos)
+	// route kinds counted per chunk, departing owned particles then halo routes
+	inline constexpr uint32_t ROUTE_KIND_DEPARTING = 0;
+	inline constexpr uint32_t ROUTE_KIND_HALO = 1;
+	inline constexpr uint32_t N_ROUTE_KINDS = 2;
+
+	// route flags of one owned particle, set by the counting pass
+	inline constexpr uint8_t ROUTE_FLAG_DEPARTING = 1;
+	inline constexpr uint8_t ROUTE_FLAG_OUTER = 2;
+
+	// routes of the owned particles of one species, as local indices grouped into send segments in owned index order
+	// (segment 2 * dstRank owned, 2 * dstRank + 1 halo, both empty for this rank, then the local halos)
 	struct ParticleRoutes
 	{
-		std::vector<std::vector<uint32_t>> ownedLocalIdxs_ByDstRank;
-		std::vector<std::vector<uint32_t>> haloLocalIdxs_ByDstRank;
+		std::vector<uint32_t> packLocalIdxs;
+		std::vector<uint32_t> sendSegmentBegins; // one begin per segment, then the route count
+		std::vector<uint32_t> departingLocalIdxs; // ascending
 		uint32_t N_keptOwned = 0;
-		std::vector<uint32_t> localHaloLocalIdxs;
 	};
 
 	// reusable scratch for parallel owned-particle routing
 	struct ParticleRoutingWorkBuffers
 	{
-		// per chunk bucket counts and write offsets, indexed by [chunkIdx * N_buckets + bucketIdx]
-		std::vector<uint32_t> routeCounts_ByChunkBucket;
-		std::vector<uint32_t> routeWriteOffsets_ByChunkBucket;
-		std::vector<uint32_t> routeTotals;
+		// per chunk route kind counts and write offsets, indexed by [chunkIdx * N_ROUTE_KINDS + routeKind]
+		std::vector<uint32_t> routeCounts_ByChunkKind;
+		std::vector<uint32_t> routeWriteOffsets_ByChunkKind;
+		std::vector<uint32_t> routeTotals_ByKind;
 
-		// destinations decided by the counting pass, indexed by position in the owned index list
-		std::vector<uint16_t> ownerRank_ByOwnedIdx;
+		// route flags of the counting pass, indexed by owned index
+		std::vector<uint8_t> routeFlags_ByOwnedIdx;
 
-		// set when any neighbor needs the particle as halo data, indexed by local particle index
-		// (only owned entries carry a value)
-		std::vector<uint8_t> isOuterOwned_ByLocalIdx;
+		// owner ranks of the departing particles, then the halo routes, all in owned index order
+		std::vector<int> departingOwnerRanks;
+		std::vector<int> haloDstRanks;
+		std::vector<uint32_t> haloLocalIdxs;
+
+		// write positions of the send segments while grouping the routes
+		std::vector<uint32_t> sendSegmentWriteIdxs;
 
 		// rank halo bounds re-read by the halo destination test of every routed particle
 		std::vector<AABB> haloExtentAABB_ByRank;
@@ -69,7 +78,6 @@ namespace Dist
 	template <bool CheckFinitePosition, typename PositionAtLocalIdx>
 	bool RouteOwnedParticleIndices_Parallel(
 		const uint32_t N_owned,
-		const uint32_t N_local,
 		const PositionAtLocalIdx& positionAtLocalIdx,
 		ParticleRoutes& outputs,
 		ParticleRoutingWorkBuffers& workBuffers,
@@ -79,51 +87,32 @@ namespace Dist
 		const char* const particleTypeName,
 		std::string* failMsg)
 	{
-		if (N_ranks - 1 > std::numeric_limits<uint16_t>::max())
-		{
-			if (failMsg) { *failMsg = std::string(particleTypeName) + " particle owner rank exceeds uint16_t."; }
-			return false;
-		}
 		if (workBuffers.haloExtentAABB_ByRank.size() != static_cast<uint64_t>(N_ranks))
 		{
 			if (failMsg) { *failMsg = std::string(particleTypeName) + " particle routing halo bounds do not match the rank count."; }
 			return false;
 		}
-		outputs.ownedLocalIdxs_ByDstRank.resize(static_cast<uint64_t>(N_ranks));
-		outputs.haloLocalIdxs_ByDstRank.resize(static_cast<uint64_t>(N_ranks));
 
-		const uint32_t N_ranks_U32 = static_cast<uint32_t>(N_ranks);
-		const uint32_t N_buckets = 2 * N_ranks_U32;
 		const uint32_t N_chunks = N_owned > 0
 			? 1 + (N_owned - 1) / PARTICLE_ROUTING_CHUNK_SIZE
 			: 0;
-		const uint64_t N_chunkBuckets = static_cast<uint64_t>(N_chunks) * N_buckets;
-		// self-rank buckets are stored in the retained and local-halo routes
-		outputs.ownedLocalIdxs_ByDstRank[rank].clear();
-		outputs.haloLocalIdxs_ByDstRank[rank].clear();
+		const uint64_t N_chunkKinds = static_cast<uint64_t>(N_chunks) * N_ROUTE_KINDS;
 
 		Base::ResizeGrowScratchVector(
-			workBuffers.routeCounts_ByChunkBucket,
-			N_chunkBuckets,
+			workBuffers.routeCounts_ByChunkKind,
+			N_chunkKinds,
 			extraAllocCapacityPct);
 		Base::ResizeGrowScratchVector(
-			workBuffers.routeWriteOffsets_ByChunkBucket,
-			N_chunkBuckets,
+			workBuffers.routeWriteOffsets_ByChunkKind,
+			N_chunkKinds,
 			extraAllocCapacityPct);
 		Base::ResizeGrowScratchVector(
-			workBuffers.routeTotals,
-			N_buckets,
+			workBuffers.routeTotals_ByKind,
+			N_ROUTE_KINDS,
 			extraAllocCapacityPct);
 		Base::ResizeGrowScratchVector(
-			workBuffers.ownerRank_ByOwnedIdx,
+			workBuffers.routeFlags_ByOwnedIdx,
 			N_owned,
-			extraAllocCapacityPct);
-
-		// used to skip halo checks for inner particles in the scatter pass
-		auto& isOuterOwned_ByLocalIdx = workBuffers.isOuterOwned_ByLocalIdx;
-		Base::ResizeGrowScratchVector(
-			isOuterOwned_ByLocalIdx,
-			N_local,
 			extraAllocCapacityPct);
 
 		// filled when the domain decomp is set
@@ -136,11 +125,40 @@ namespace Dist
 
 		// particles inside the own box keep this rank without an owner lookup
 		const AABB ownedExtentAABB = sfcCells ? AABB{} : domainDecomp.OwnedExtentAABB(rank);
+		const auto OwnerRankAt = [&](const glm::vec3& position, SfcCellOwnerCache& sfcCache)
+		{
+			if (ownedExtentAABB.ContainsHalfOpen(position)) { return rank; }
+			return sfcCells
+				? SfcOwnerRank(*sfcCells, position, sfcCache)
+				: domainDecomp.OwnerRank(position);
+		};
+
+		// every neighbor halo of the owner holding the position, boundaries inclusive like the solver exchange plan
+		const auto ForEachHaloRank = [&](
+			const glm::vec3& position, const int ownerRank, SfcCellOwnerCache& sfcCache, const auto& onHaloRank)
+		{
+			if (sfcCells)
+			{
+				std::array<int, SFC_HILBERT_MAX_NEAR_RANKS> nearRanks{};
+				std::array<bool, SFC_HILBERT_MAX_NEAR_RANKS> isSingleNear{};
+				const uint32_t N_near = SfcNearRanks(
+					*sfcCells, position, ownerRank, sfcCells->grid.storedHaloRadius,
+					sfcCache, nearRanks, isSingleNear);
+				for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++) { onHaloRank(nearRanks[nearIdx]); }
+				return;
+			}
+			for (const int haloRank : domainDecomp.NeighborRanks(ownerRank))
+			{
+				if (!haloExtentAABB_ByRank[haloRank].Contains(position)) { continue; }
+				onHaloRank(haloRank);
+			}
+		};
 
 		// first failure seen by the counting pass, reported once it completes
 		std::atomic<const char*> routeFailMsg{ nullptr };
 
-		// decide every destination and count each bucket per chunk
+		// decide the new owner and the halo destinations of every owned particle
+		// (counted per chunk, flagged per particle, the owner of a flagged particle found again by the listing)
 		tbb::parallel_for(
 			tbb::blocked_range<uint32_t>(0, N_chunks),
 			[&](const tbb::blocked_range<uint32_t>& range)
@@ -153,22 +171,18 @@ namespace Dist
 						PARTICLE_ROUTING_CHUNK_SIZE,
 						N_owned - beginOwnedIdx);
 				uint32_t* const chunkCounts =
-					workBuffers.routeCounts_ByChunkBucket.data() +
-					static_cast<uint64_t>(chunkIdx) * N_buckets;
-				std::fill(chunkCounts, chunkCounts + N_buckets, uint32_t{ 0 });
+					workBuffers.routeCounts_ByChunkKind.data() +
+					static_cast<uint64_t>(chunkIdx) * N_ROUTE_KINDS;
+				std::fill(chunkCounts, chunkCounts + N_ROUTE_KINDS, uint32_t{ 0 });
 				SfcCellOwnerCache sfcCache;
 
 				for (uint32_t ownedIdx = beginOwnedIdx; ownedIdx != endOwnedIdx; ownedIdx++)
 				{
-					const uint32_t localIdx = ownedIdx;
-
-					const glm::vec3 position = positionAtLocalIdx(localIdx);
+					const glm::vec3 position = positionAtLocalIdx(ownedIdx);
 					// particles strictly inside the inner box stay on this rank without halo destinations
 					if (innerExtentAABB.ContainsStrictly(position))
 					{
-						workBuffers.ownerRank_ByOwnedIdx[ownedIdx] = static_cast<uint16_t>(rank);
-						chunkCounts[static_cast<uint32_t>(rank)]++;
-						isOuterOwned_ByLocalIdx[localIdx] = 0;
+						workBuffers.routeFlags_ByOwnedIdx[ownedIdx] = 0;
 						continue;
 					}
 					if constexpr (CheckFinitePosition)
@@ -179,13 +193,7 @@ namespace Dist
 							continue;
 						}
 					}
-					int ownerRank = rank;
-					if (!ownedExtentAABB.ContainsHalfOpen(position))
-					{
-						ownerRank = sfcCells
-							? SfcOwnerRank(*sfcCells, position, sfcCache)
-							: domainDecomp.OwnerRank(position);
-					}
+					const int ownerRank = OwnerRankAt(position, sfcCache);
 					if (ownerRank < 0 || ownerRank >= N_ranks)
 					{
 						routeFailMsg.store(
@@ -193,45 +201,27 @@ namespace Dist
 						continue;
 					}
 
-					workBuffers.ownerRank_ByOwnedIdx[ownedIdx] = static_cast<uint16_t>(ownerRank);
-					chunkCounts[static_cast<uint32_t>(ownerRank)]++;
-
-					// testing every neighbor halo directly, so inclusive halo boundaries stay
-					// symmetric with the distributed solver exchange plan
-					uint8_t isOuterOwned = 0;
-					if (sfcCells)
+					uint8_t routeFlags = 0;
+					if (ownerRank != rank)
 					{
-						std::array<int, SFC_HILBERT_MAX_NEAR_RANKS> nearRanks{};
-						std::array<bool, SFC_HILBERT_MAX_NEAR_RANKS> isSingleNear{};
-						const uint32_t N_near = SfcNearRanks(
-							*sfcCells, position, ownerRank, sfcCells->grid.storedHaloRadius,
-							sfcCache, nearRanks, isSingleNear);
-						for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++)
-						{
-							isOuterOwned = 1;
-							chunkCounts[N_ranks_U32 + static_cast<uint32_t>(nearRanks[nearIdx])]++;
-						}
-						isOuterOwned_ByLocalIdx[localIdx] = isOuterOwned;
-						continue;
+						routeFlags |= ROUTE_FLAG_DEPARTING;
+						chunkCounts[ROUTE_KIND_DEPARTING]++;
 					}
-					for (const int haloRank : domainDecomp.NeighborRanks(ownerRank))
+					ForEachHaloRank(position, ownerRank, sfcCache, [&]([[maybe_unused]] const int haloRank)
 					{
 						#if defined(_DEBUG)
 						if (haloRank < 0 || haloRank >= N_ranks || haloRank == ownerRank)
 						{
 							routeFailMsg.store(
 								" halo destination rank is invalid.", std::memory_order_relaxed);
-							continue;
+							return;
 						}
 						#endif
 
-						if (!haloExtentAABB_ByRank[haloRank].Contains(position)) { continue; }
-
-						isOuterOwned = 1;
-						chunkCounts[N_ranks_U32 + static_cast<uint32_t>(haloRank)]++;
-					}
-
-					isOuterOwned_ByLocalIdx[localIdx] = isOuterOwned;
+						routeFlags |= ROUTE_FLAG_OUTER;
+						chunkCounts[ROUTE_KIND_HALO]++;
+					});
+					workBuffers.routeFlags_ByOwnedIdx[ownedIdx] = routeFlags;
 				}
 			}
 		});
@@ -243,36 +233,20 @@ namespace Dist
 		}
 
 		PrefixCountsByChunkAndBucket_ParallelScan(
-			workBuffers.routeCounts_ByChunkBucket,
-			workBuffers.routeWriteOffsets_ByChunkBucket,
-			workBuffers.routeTotals,
+			workBuffers.routeCounts_ByChunkKind,
+			workBuffers.routeWriteOffsets_ByChunkKind,
+			workBuffers.routeTotals_ByKind,
 			N_chunks,
-			N_buckets);
+			N_ROUTE_KINDS);
 
-		outputs.N_keptOwned = workBuffers.routeTotals[static_cast<uint32_t>(rank)];
-		Base::ResizeScratchVector(
-			outputs.localHaloLocalIdxs,
-			workBuffers.routeTotals[N_ranks_U32 + static_cast<uint32_t>(rank)],
-			extraAllocCapacityPct);
+		const uint32_t N_departing = workBuffers.routeTotals_ByKind[ROUTE_KIND_DEPARTING];
+		const uint32_t N_haloRoutes = workBuffers.routeTotals_ByKind[ROUTE_KIND_HALO];
+		Base::ResizeScratchVector(outputs.departingLocalIdxs, N_departing, extraAllocCapacityPct);
+		Base::ResizeScratchVector(workBuffers.departingOwnerRanks, N_departing, extraAllocCapacityPct);
+		Base::ResizeScratchVector(workBuffers.haloDstRanks, N_haloRoutes, extraAllocCapacityPct);
+		Base::ResizeScratchVector(workBuffers.haloLocalIdxs, N_haloRoutes, extraAllocCapacityPct);
 
-		for (int dstRank = 0; dstRank != N_ranks; dstRank++)
-		{
-			if (dstRank == rank) { continue; }
-
-			Base::ResizeScratchVector(
-				outputs.ownedLocalIdxs_ByDstRank[dstRank],
-				workBuffers.routeTotals[static_cast<uint32_t>(dstRank)],
-				extraAllocCapacityPct);
-			Base::ResizeScratchVector(
-				outputs.haloLocalIdxs_ByDstRank[dstRank],
-				workBuffers.routeTotals[N_ranks_U32 + static_cast<uint32_t>(dstRank)],
-				extraAllocCapacityPct);
-		}
-
-		uint32_t* const localHaloDst = outputs.localHaloLocalIdxs.data();
-		const uint32_t rank_U32 = static_cast<uint32_t>(rank);
-
-		// scatter into the reserved ranges, preserving owned index order within every bucket
+		// list the departing particles, then the halo routes of the outer ones
 		tbb::parallel_for(
 			tbb::blocked_range<uint32_t>(0, N_chunks),
 			[&](const tbb::blocked_range<uint32_t>& range)
@@ -287,64 +261,73 @@ namespace Dist
 
 				// each chunk owns its offset row and advances it in place while writing
 				uint32_t* const chunkWriteIdxs =
-					workBuffers.routeWriteOffsets_ByChunkBucket.data() +
-					static_cast<uint64_t>(chunkIdx) * N_buckets;
+					workBuffers.routeWriteOffsets_ByChunkKind.data() +
+					static_cast<uint64_t>(chunkIdx) * N_ROUTE_KINDS;
 				SfcCellOwnerCache sfcCache;
 
 				for (uint32_t ownedIdx = beginOwnedIdx; ownedIdx != endOwnedIdx; ownedIdx++)
 				{
-					const int ownerRank = workBuffers.ownerRank_ByOwnedIdx[ownedIdx];
-					const uint32_t localIdx = ownedIdx;
+					const uint8_t routeFlags = workBuffers.routeFlags_ByOwnedIdx[ownedIdx];
+					if (routeFlags == 0) { continue; }
 
-					if (ownerRank != rank) [[unlikely]]
+					const glm::vec3 position = positionAtLocalIdx(ownedIdx);
+					const int ownerRank = OwnerRankAt(position, sfcCache);
+					if (routeFlags & ROUTE_FLAG_DEPARTING)
 					{
-						outputs.ownedLocalIdxs_ByDstRank[ownerRank][
-							chunkWriteIdxs[static_cast<uint32_t>(ownerRank)]++] = localIdx;
+						const uint32_t departingIdx = chunkWriteIdxs[ROUTE_KIND_DEPARTING]++;
+						outputs.departingLocalIdxs[departingIdx] = ownedIdx;
+						workBuffers.departingOwnerRanks[departingIdx] = ownerRank;
 					}
+					if (!(routeFlags & ROUTE_FLAG_OUTER)) { continue; }
 
-					if (isOuterOwned_ByLocalIdx[localIdx] == 0) { continue; }
-
-					// halo destinations are re-tested on the outer subset
-					const glm::vec3 position = positionAtLocalIdx(localIdx);
-					if (sfcCells)
+					ForEachHaloRank(position, ownerRank, sfcCache, [&](const int haloRank)
 					{
-						std::array<int, SFC_HILBERT_MAX_NEAR_RANKS> nearRanks{};
-						std::array<bool, SFC_HILBERT_MAX_NEAR_RANKS> isSingleNear{};
-						const uint32_t N_near = SfcNearRanks(
-							*sfcCells, position, ownerRank, sfcCells->grid.storedHaloRadius,
-							sfcCache, nearRanks, isSingleNear);
-						for (uint32_t nearIdx = 0; nearIdx != N_near; nearIdx++)
-						{
-							const int haloRank = nearRanks[nearIdx];
-							if (haloRank == rank)
-							{
-								localHaloDst[chunkWriteIdxs[N_ranks_U32 + rank_U32]++] = localIdx;
-							}
-							else
-							{
-								outputs.haloLocalIdxs_ByDstRank[haloRank][
-									chunkWriteIdxs[N_ranks_U32 + static_cast<uint32_t>(haloRank)]++] = localIdx;
-							}
-						}
-						continue;
-					}
-					for (const int haloRank : domainDecomp.NeighborRanks(ownerRank))
-					{
-						if (!haloExtentAABB_ByRank[haloRank].Contains(position)) { continue; }
-
-						if (haloRank == rank)
-						{
-							localHaloDst[chunkWriteIdxs[N_ranks_U32 + rank_U32]++] = localIdx;
-						}
-						else
-						{
-							outputs.haloLocalIdxs_ByDstRank[haloRank][
-								chunkWriteIdxs[N_ranks_U32 + static_cast<uint32_t>(haloRank)]++] = localIdx;
-						}
-					}
+						const uint32_t haloRouteIdx = chunkWriteIdxs[ROUTE_KIND_HALO]++;
+						workBuffers.haloDstRanks[haloRouteIdx] = haloRank;
+						workBuffers.haloLocalIdxs[haloRouteIdx] = ownedIdx;
+					});
 				}
 			}
 		});
+
+		// group the routes into the send segments, per destination rank owned then halo, then the local halos
+		// (a stable counting sort, which keeps the owned index order within each segment)
+		const uint64_t N_segments = 2 * static_cast<uint64_t>(N_ranks) + 1;
+		const uint64_t localHaloSegment = N_segments - 1;
+		const auto HaloSegment = [&](const int haloRank)
+		{
+			return haloRank == rank ? localHaloSegment : 2 * static_cast<uint64_t>(haloRank) + 1;
+		};
+		std::vector<uint32_t>& sendSegmentBegins = outputs.sendSegmentBegins;
+		Base::ResizeScratchVector(sendSegmentBegins, N_segments + 1, extraAllocCapacityPct);
+		std::fill(sendSegmentBegins.begin(), sendSegmentBegins.end(), uint32_t{ 0 });
+		for (uint32_t departingIdx = 0; departingIdx != N_departing; departingIdx++)
+		{
+			sendSegmentBegins[2 * static_cast<uint64_t>(workBuffers.departingOwnerRanks[departingIdx]) + 1]++;
+		}
+		for (uint32_t haloRouteIdx = 0; haloRouteIdx != N_haloRoutes; haloRouteIdx++)
+		{
+			sendSegmentBegins[HaloSegment(workBuffers.haloDstRanks[haloRouteIdx]) + 1]++;
+		}
+		for (uint64_t segmentIdx = 0; segmentIdx != N_segments; segmentIdx++)
+		{
+			sendSegmentBegins[segmentIdx + 1] += sendSegmentBegins[segmentIdx];
+		}
+
+		Base::ResizeScratchVector(outputs.packLocalIdxs, sendSegmentBegins.back(), extraAllocCapacityPct);
+		Base::ResizeGrowScratchVector(workBuffers.sendSegmentWriteIdxs, N_segments, extraAllocCapacityPct);
+		std::copy(sendSegmentBegins.begin(), sendSegmentBegins.begin() + N_segments, workBuffers.sendSegmentWriteIdxs.begin());
+		for (uint32_t departingIdx = 0; departingIdx != N_departing; departingIdx++)
+		{
+			const uint64_t segmentIdx = 2 * static_cast<uint64_t>(workBuffers.departingOwnerRanks[departingIdx]);
+			outputs.packLocalIdxs[workBuffers.sendSegmentWriteIdxs[segmentIdx]++] = outputs.departingLocalIdxs[departingIdx];
+		}
+		for (uint32_t haloRouteIdx = 0; haloRouteIdx != N_haloRoutes; haloRouteIdx++)
+		{
+			const uint64_t segmentIdx = HaloSegment(workBuffers.haloDstRanks[haloRouteIdx]);
+			outputs.packLocalIdxs[workBuffers.sendSegmentWriteIdxs[segmentIdx]++] = workBuffers.haloLocalIdxs[haloRouteIdx];
+		}
+		outputs.N_keptOwned = N_owned - N_departing;
 
 		return true;
 	}
@@ -355,8 +338,7 @@ namespace Dist
 		const uint32_t N_oldOwned,
 		const uint32_t N_oldLocal,
 		const uint32_t N_retained,
-		const std::vector<std::vector<uint32_t>>& departingLocalIdxs_ByDstRank,
-		std::vector<uint32_t>& departingOldLocalIdxs,
+		const std::vector<uint32_t>& departingOldLocalIdxs,
 		std::vector<Sync::ParticleCompactionMove>& compactionMoves,
 		const float extraAllocCapacityPct,
 		std::string* failMsg)
@@ -367,33 +349,13 @@ namespace Dist
 			return false;
 		}
 
-		// gather the departing owned particles of all destinations in ascending old local index order
-		uint64_t N_departing_U64 = 0;
-		for (const auto& departingLocalIdxs : departingLocalIdxs_ByDstRank)
-		{
-			N_departing_U64 += departingLocalIdxs.size();
-		}
-		if (static_cast<uint64_t>(N_retained) + N_departing_U64 != N_oldOwned)
+		// the departing owned particles come in ascending old local index order
+		if (static_cast<uint64_t>(N_retained) + departingOldLocalIdxs.size() != N_oldOwned)
 		{
 			if (failMsg) { *failMsg = "Retained and departing particle counts do not cover the old owned particles."; }
 			return false;
 		}
-		const uint32_t N_departing = static_cast<uint32_t>(N_departing_U64);
-
-		ResizeVectorWithExtraCapacity(
-			departingOldLocalIdxs,
-			N_departing,
-			extraAllocCapacityPct);
-		uint32_t departingIdx = 0;
-		for (const auto& departingLocalIdxs : departingLocalIdxs_ByDstRank)
-		{
-			std::copy(
-				departingLocalIdxs.begin(),
-				departingLocalIdxs.end(),
-				departingOldLocalIdxs.begin() + departingIdx);
-			departingIdx += static_cast<uint32_t>(departingLocalIdxs.size());
-		}
-		tbb::parallel_sort(departingOldLocalIdxs.begin(), departingOldLocalIdxs.end());
+		const uint32_t N_departing = static_cast<uint32_t>(departingOldLocalIdxs.size());
 
 		if (N_departing > 0 && departingOldLocalIdxs.back() >= N_oldOwned)
 		{
@@ -430,7 +392,7 @@ namespace Dist
 
 		// holes in order take the retained particles of the old tail from the top down, skipping its departing particles
 		uint32_t sourceOldLocalIdx = N_oldOwned;
-		departingIdx = N_departing;
+		uint32_t departingIdx = N_departing;
 		for (uint32_t holeIdx = 0; holeIdx != N_holes; holeIdx++)
 		{
 			sourceOldLocalIdx--;

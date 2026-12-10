@@ -197,7 +197,7 @@ namespace Sim
 		// reserves the redistribution growth slack of every fluid field before the first distributed step
 		void ReserveFluidParticleFieldsForRedistribution();
 
-		// hands out the route counts of the latest routing of one species, then builds its compaction moves
+		// builds the compaction moves of the latest routing of one species, then hands out its route counts
 		bool FinishOwnedParticleRoutes(
 			uint32_t N_owned, uint32_t N_local,
 			const Dist::ParticleRoutes& routes,
@@ -415,7 +415,6 @@ namespace Sim
 		std::vector<Sync::ParticleCompactionMove> compactionMovesF_;
 		std::vector<Sync::ParticleCompactionMove> compactionMovesB_;
 		std::vector<Sync::ParticleCompactionMove> compactionMovesR_;
-		std::vector<uint32_t> departingOldLocalIdxScratch_;
 		std::vector<std::span<const uint32_t>> routeSendSegmentsScratch_;
 		// fluid redistribution payloads, segment after segment, each one's ids then its payload field blocks
 		// (segment begins count particles, a segment's fields start at N_FLUID_PAYLOAD_FIELDS times its begin)

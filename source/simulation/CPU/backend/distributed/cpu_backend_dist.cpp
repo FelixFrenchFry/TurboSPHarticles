@@ -171,34 +171,49 @@ bool SimBackend_CPU::FinishOwnedParticleRoutes(
 	const char* particleTypeName,
 	std::string* failMsg)
 {
-	// the route totals of the routing are the counts per route bucket
-	// (the totals keep their size from routings with more ranks)
-	const uint64_t N_buckets = 2 * static_cast<uint64_t>(N_ranks_);
-	const std::vector<uint32_t>& routeTotals = routingWorkBuffers_.routeTotals;
-	if (N_particles_ByRouteBucket.size() != N_buckets || routeTotals.size() < N_buckets)
+	const int rank = rank_;
+	const int N_ranks = N_ranks_;
+	if (N_particles_ByRouteBucket.size() != 2 * static_cast<uint64_t>(N_ranks))
 	{
 		if (failMsg) { *failMsg = std::string(particleTypeName) + " particle route counts do not match the rank count."; }
 		return false;
 	}
-	std::copy(routeTotals.begin(), routeTotals.begin() + N_buckets, N_particles_ByRouteBucket.begin());
 
-	return Dist::BuildCompactionMoves(
-		N_owned, N_local, routes.N_keptOwned, routes.ownedLocalIdxs_ByDstRank,
-		departingOldLocalIdxScratch_, compactionMoves, particleFieldExtraAllocCapacityPct_, failMsg);
+	// fill the holes of the departing particles inside the retained prefix from the old tail
+	if (!Dist::BuildCompactionMoves(
+		N_owned, N_local, routes.N_keptOwned, routes.departingLocalIdxs,
+		compactionMoves, particleFieldExtraAllocCapacityPct_, failMsg))
+	{
+		return false;
+	}
+
+	// counts per route bucket, where this rank counts the kept owned particles and the local halos
+	const std::vector<uint32_t>& segmentBegins = routes.sendSegmentBegins;
+	const uint64_t N_segments = 2 * static_cast<uint64_t>(N_ranks) + 1;
+	for (int dstRank = 0; dstRank != N_ranks; dstRank++)
+	{
+		const uint64_t ownedSegment = 2 * static_cast<uint64_t>(dstRank);
+		N_particles_ByRouteBucket[dstRank] = segmentBegins[ownedSegment + 1] - segmentBegins[ownedSegment];
+		N_particles_ByRouteBucket[N_ranks + dstRank] = segmentBegins[ownedSegment + 2] - segmentBegins[ownedSegment + 1];
+	}
+	N_particles_ByRouteBucket[rank] = routes.N_keptOwned;
+	N_particles_ByRouteBucket[N_ranks + rank] = segmentBegins[N_segments] - segmentBegins[N_segments - 1];
+
+	return true;
 }
 
 std::span<const std::span<const uint32_t>> SimBackend_CPU::RouteSendSegments(
 	const Dist::ParticleRoutes& routes)
 {
 	// the segments of this rank stay empty, its halos are the local halos of the last segment
-	const uint64_t N_ranks = static_cast<uint64_t>(N_ranks_);
-	routeSendSegmentsScratch_.assign(2 * N_ranks + 1, {});
-	for (uint64_t dstRank = 0; dstRank != N_ranks; dstRank++)
+	const uint64_t N_segments = 2 * static_cast<uint64_t>(N_ranks_) + 1;
+	routeSendSegmentsScratch_.resize(N_segments);
+	for (uint64_t segmentIdx = 0; segmentIdx != N_segments; segmentIdx++)
 	{
-		routeSendSegmentsScratch_[2 * dstRank] = routes.ownedLocalIdxs_ByDstRank[dstRank];
-		routeSendSegmentsScratch_[2 * dstRank + 1] = routes.haloLocalIdxs_ByDstRank[dstRank];
+		routeSendSegmentsScratch_[segmentIdx] = std::span<const uint32_t>(
+			routes.packLocalIdxs.data() + routes.sendSegmentBegins[segmentIdx],
+			routes.sendSegmentBegins[segmentIdx + 1] - routes.sendSegmentBegins[segmentIdx]);
 	}
-	routeSendSegmentsScratch_.back() = routes.localHaloLocalIdxs;
 	return routeSendSegmentsScratch_;
 }
 
@@ -219,7 +234,7 @@ bool SimBackend_CPU::RouteOwnedFluidParticles(
 	}
 
 	return Dist::RouteOwnedParticleIndices_Parallel<false>(
-		N_ownedF, N_F_,
+		N_ownedF,
 		[&](const uint32_t localIdx)
 		{
 			return glm::vec3(xPosF_[localIdx], yPosF_[localIdx], zPosF_[localIdx]);
@@ -309,7 +324,7 @@ bool SimBackend_CPU::RouteOwnedBoundaryParticles(
 	}
 
 	return Dist::RouteOwnedParticleIndices_Parallel<false>(
-		N_ownedB, N_B_,
+		N_ownedB,
 		[&](const uint32_t localIdx)
 		{
 			return glm::vec3(xPosB_[localIdx], yPosB_[localIdx], zPosB_[localIdx]);
@@ -397,7 +412,7 @@ bool SimBackend_CPU::RouteOwnedRigidParticles(
 	}
 
 	return Dist::RouteOwnedParticleIndices_Parallel<true>(
-		N_ownedR, N_R_,
+		N_ownedR,
 		[&](const uint32_t localIdx)
 		{
 			return glm::vec3(xPosR_[localIdx], yPosR_[localIdx], zPosR_[localIdx]);
