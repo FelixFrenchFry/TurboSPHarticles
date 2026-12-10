@@ -356,8 +356,17 @@ AABBSlabLayout::BuildSlabSubdomains(
 				subdomains[otherRank].ownedBounds))
 			{
 				subdomains[rank].neighborRanks.push_back(otherRank);
+				subdomains[otherRank].neighborRanks.push_back(rank);
 			}
 		}
+	}
+
+	// ranks found from both sides are listed twice
+	for (AABBRankSubdomain& subdomain : subdomains)
+	{
+		std::vector<int>& neighborRanks = subdomain.neighborRanks;
+		std::sort(neighborRanks.begin(), neighborRanks.end());
+		neighborRanks.erase(std::unique(neighborRanks.begin(), neighborRanks.end()), neighborRanks.end());
 	}
 
 	return subdomains;

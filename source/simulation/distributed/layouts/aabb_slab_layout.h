@@ -64,7 +64,7 @@ namespace Dist
 			int rank = 0;
 			AABB ownedBounds; // domain bounds owned by this rank
 			AABB haloBounds; // particle halo, unbounded past outer global faces
-			std::vector<int> neighborRanks; // ranks whose owned bounds overlap this halo
+			std::vector<int> neighborRanks; // ranks with halo overlap in either direction
 		};
 
 		const AABBRankSubdomain& Subdomain(int rank) const;
