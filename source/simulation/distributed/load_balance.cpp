@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numeric>
 #include <stdexcept>
 #include <vector>
 #include <spdlog/spdlog.h>
@@ -232,11 +231,16 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	{
 		*failMsg = "Load balance manager has no rebalance trigger.";
 	}
-	// negative loads signal failed evaluation
-	std::vector<double>& loadByRank = loadByRank_;
-	mpiContext.AllGatherDouble(localOk ? localLoad : -1.0, loadByRank);
-	if (std::any_of(loadByRank.begin(), loadByRank.end(),
-		[](const double load) { return load < 0.0; }))
+	// integer loads reduce exactly in any order, identical on every rank
+	// (the last maximum flags a failed evaluation on any rank)
+	std::array<uint64_t, 2> maxValues
+	{
+		localOk ? static_cast<uint64_t>(std::llround(localLoad)) : 0,
+		localOk ? 0u : 1u
+	};
+	std::array<uint64_t, 1> sumValues{ maxValues[0] };
+	mpiContext.AllReduceMaxSumUint64s(maxValues, sumValues);
+	if (maxValues[1] != 0)
 	{
 		if (failMsg && failMsg->empty())
 		{
@@ -245,47 +249,32 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 		return false;
 	}
 
-	// build trigger inputs from the gathered loads
-	const double totalLoad = std::accumulate(loadByRank.begin(), loadByRank.end(), 0.0);
-	const double meanLoad = totalLoad / static_cast<double>(loadByRank.size());
-	const double maxLoad = *std::max_element(loadByRank.begin(), loadByRank.end());
+	// build trigger inputs from the reduced loads
+	const double meanLoad = static_cast<double>(sumValues[0]) / static_cast<double>(mpiContext.Size());
+	const double maxLoad = static_cast<double>(maxValues[0]);
 	const double relativeImbalance = meanLoad > 0.0
 		? maxLoad / meanLoad - 1.0
 		: 0.0;
+	loadByRank_.assign(static_cast<uint64_t>(mpiContext.Size()), meanLoad);
 
 	const LoadBalanceSnapshot snapshot
 	{
 		.step = localSample.step,
-		.loadByRank = loadByRank,
 		.meanLoad = meanLoad,
 		.maxLoad = maxLoad,
 		.relativeImbalance = relativeImbalance
 	};
 
-	// evaluate the trigger on root and broadcast its decision
-	int rootDecision = 0;
-	if (mpiContext.IsRoot())
+	// every rank evaluates the trigger on the same reduced values, without a broadcast
+	try
 	{
-		try
-		{
-			rootDecision = rebalanceTrigger_->ShouldRebalance(snapshot) ? 1 : 0;
-		}
-		catch (const std::exception& ex)
-		{
-			if (failMsg) { *failMsg = ex.what(); }
-			rootDecision = -1;
-		}
+		shouldRebalance = rebalanceTrigger_->ShouldRebalance(snapshot);
 	}
-	mpiContext.BroadcastInt(rootDecision, mpiContext.RootRank());
-	if (rootDecision < 0)
+	catch (const std::exception& ex)
 	{
-		if (failMsg && failMsg->empty())
-		{
-			*failMsg = "Load balance trigger failed on root.";
-		}
+		if (failMsg) { *failMsg = ex.what(); }
 		return false;
 	}
-	shouldRebalance = rootDecision == 1;
 	return true;
 }
 

@@ -4,7 +4,6 @@
 // external
 #include <cstdint>
 #include <memory>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -55,7 +54,6 @@ namespace Dist
 	{
 		uint64_t step = 0;
 
-		std::span<const double> loadByRank{};
 		double meanLoad = 0.0;
 		double maxLoad = 0.0;
 		double relativeImbalance = 0.0;
@@ -123,14 +121,14 @@ namespace Dist
 			const Sim::SimParams& params,
 			std::string* failMsg = nullptr);
 
-		// [ rank-reduced ] evaluates the local weighted load, gathers the rank loads, and broadcasts the trigger decision
+		// [ rank-reduced ] reduces the weighted rank loads as integers, then every rank evaluates the trigger
 		bool EvaluateRebalanceTrigger(
 			const RankLoadSample& localSample,
 			const MpiContext& mpiContext,
 			bool& shouldRebalance,
 			std::string* failMsg = nullptr);
 
-		// [ rank-reduced ] builds a global particle profile and repartitions the domain with the latest gathered rank loads
+		// [ rank-reduced ] builds a global particle profile and repartitions the domain
 		// (the backend bins its owned particles into the local profile, scaled by measured time under ComputeTimeCalibrated)
 		bool Rebalance(
 			Sim::I_DistributedParticleBackend& distParticleBackend,
@@ -155,7 +153,7 @@ namespace Dist
 		uint32_t N_computeTimeSamples_ = 0; // samples in the moving averages
 		double prevWeightedLoad_ = 0.0; // weighted load of the previous step
 
-		// reusable gathered rank loads and spatial particle profile
+		// mean load per rank (the repartitions only validate it), plus the reusable spatial particle profile
 		std::vector<double> loadByRank_;
 		DomainDecompRepartitionProfile repartitionProfile_;
 	};

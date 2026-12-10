@@ -416,6 +416,34 @@ void MpiContext::AllReduceMaxUint32s(const std::span<uint32_t> values) const
 	Wait(&request, 1, "MPI uint32-array max reduction", nullptr);
 }
 
+void MpiContext::AllReduceMaxSumUint64s(
+	const std::span<uint64_t> maxValues,
+	const std::span<uint64_t> sumValues) const
+{
+	std::array<MPI_Request, 2> requests{ MPI_REQUEST_NULL, MPI_REQUEST_NULL };
+	CheckMpiResult(
+		MPI_Iallreduce(
+			MPI_IN_PLACE,
+			maxValues.data(),
+			CheckedMpiCount(maxValues.size()),
+			MPI_UINT64_T,
+			MPI_MAX,
+			MPI_COMM_WORLD,
+			&requests[0]),
+		"MPI_Iallreduce(uint64 max)");
+	CheckMpiResult(
+		MPI_Iallreduce(
+			MPI_IN_PLACE,
+			sumValues.data(),
+			CheckedMpiCount(sumValues.size()),
+			MPI_UINT64_T,
+			MPI_SUM,
+			MPI_COMM_WORLD,
+			&requests[1]),
+		"MPI_Iallreduce(uint64 sum)");
+	Wait(requests.data(), requests.size(), "MPI uint64-array max and sum reduction", nullptr);
+}
+
 float MpiContext::AllReduceMinFloat(const float value) const
 {
 	float result = 0.0f;

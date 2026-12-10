@@ -79,6 +79,7 @@ namespace Dist
 		void AllReduceSumUint64s(std::vector<uint64_t>& values) const;
 		void AllReduceSumDoubles(std::span<double> values, const char* context = nullptr) const;
 		void AllReduceMaxUint32s(std::span<uint32_t> values) const;
+		void AllReduceMaxSumUint64s(std::span<uint64_t> maxValues, std::span<uint64_t> sumValues) const;
 		float AllReduceMinFloat(float value) const;
 		float AllReduceMaxFloat(float value) const;
 		void AllGatherDouble(double localValue, std::vector<double>& values) const;
