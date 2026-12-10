@@ -8,15 +8,15 @@
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=01:00:00
+#SBATCH --time=01:30:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
 
 # strong scaling: fixed dam break scenes, fluid length x height x length in particles
 profile="horeka2/SS"
-sceneNames=(small medium big)
-sceneLengths=(1000 2000 4000)
+sceneNames=(small medium big huge)
+sceneLengths=(1000 2000 4000 8000)
 sceneHeight=500
 reps=1
 

@@ -15,8 +15,8 @@
 
 # strong scaling: fixed dam break scenes, fluid length x height x length in particles
 profile="horeka2/SS"
-sceneNames=(small medium big)
-sceneLengths=(1000 2000 4000)
+sceneNames=(small medium big huge)
+sceneLengths=(1000 2000 4000 8000)
 sceneHeight=500
 reps=1
 
