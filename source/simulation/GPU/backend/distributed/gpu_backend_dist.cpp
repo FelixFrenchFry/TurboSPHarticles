@@ -340,14 +340,17 @@ bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
 	// (the outer fluid list follows from the solver sync lists instead of the outer flags)
 	const uint32_t N_routes = N_departing + N_haloRoutes;
 	const uint32_t N_segments = 2 * static_cast<uint32_t>(N_ranks) + 1;
-	ReserveParticleFieldWithExtra(d_routeSegmentKeys_, N_routes, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(payloads.packLocalIdxs, N_routes, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(payloads.sendSegmentBegins, N_segments + 1ull, 0, extraPct, stream_);
+	// (the shared scratch holds nothing of the routing anymore, its halo route fill is done)
+	const uint64_t groupScratchBytes = GPU::QueryGroupOwnedParticleRoutesScratchBytes(N_routes, N_ranks);
+	EnsureNsSharedScratchCapacity(groupScratchBytes);
 	GPU::Launch_GroupOwnedParticleRoutesBySegment(
 		d_routeDepartingLocalIdxs_.Data(), d_routeDepartingOwnerRanks_.Data(), N_departing,
 		d_routeHaloLocalIdxs_.Data(), d_routeHaloDstRanks_.Data(), N_haloRoutes,
 		rank, N_ranks, stream_,
-		d_routeSegmentKeys_.Data(), payloads.packLocalIdxs.Data(), payloads.sendSegmentBegins.Data());
+		d_nsSharedScratch_.Data(), groupScratchBytes,
+		payloads.packLocalIdxs.Data(), payloads.sendSegmentBegins.Data());
 
 	// fill the holes of the departing particles inside the retained prefix from the old tail
 	ReserveParticleFieldWithExtra(d_routeTailFlags_, N_departing, 0, extraPct, stream_);
@@ -854,10 +857,11 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 		throw std::runtime_error("Invalid GPU rigid particle attachment.");
 	}
 	neighborSearch_->InvalidateReusableCellIds();
-	EnsureNsSharedScratchCapacity(static_cast<uint64_t>(N_ownedR) * sizeof(uint32_t));
+	const uint64_t membershipScratchBytes = GPU::QueryBuildRigidParticleIndicesByBodyScratchBytes(N_ownedR, N_RB_);
+	EnsureNsSharedScratchCapacity(membershipScratchBytes);
 	GPU::Launch_BuildRigidParticleIndicesByBody(
 		d_bodyIdR_.Data(), N_ownedR, N_RB_, stream_,
-		reinterpret_cast<uint32_t*>(d_nsSharedScratch_.Data()),
+		d_nsSharedScratch_.Data(), membershipScratchBytes,
 		d_particleOffsetsR_ByBody_.Data(), d_particleLocalIdxsR_ByBody_.Data());
 	UpdateRigidParticles();
 

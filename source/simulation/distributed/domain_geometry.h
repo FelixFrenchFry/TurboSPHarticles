@@ -22,6 +22,9 @@ namespace Dist
 		// (call on bounded owned extents before adding a halo radius)
 		[[nodiscard]] AABB ExtendedAtGlobalBounds(const AABB& globalBounds) const;
 
+		// shrinks one face past the other box, along the axis and side that removes the least
+		[[nodiscard]] AABB ClippedOff(const AABB& other) const;
+
 		// called per particle and halo destination by the particle routing
 		// (link-time optimization is off in CUDA builds)
 		[[nodiscard]] bool Contains(const glm::vec3& point) const

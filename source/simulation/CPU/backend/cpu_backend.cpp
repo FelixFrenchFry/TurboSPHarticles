@@ -1249,17 +1249,6 @@ void SimBackend_CPU::ExecuteNeighborSearch(const SimParams& params, const bool b
 	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
 }
 
-bool SimBackend_CPU::TryGetLastParticleReOrder(
-	std::span<const uint32_t>& oldFluidLocalIdx_FromNewLocalIdx,
-	std::span<const uint32_t>& oldBoundaryLocalIdx_FromNewLocalIdx) const
-{
-	if (!neighborSearch_) { return false; }
-
-	return neighborSearch_->TryGetLastParticleReOrder(
-		oldFluidLocalIdx_FromNewLocalIdx,
-		oldBoundaryLocalIdx_FromNewLocalIdx);
-}
-
 void SimBackend_CPU::PredictRigidParticleVelocities()
 {
 	xVelPredR_.resize(N_R_);

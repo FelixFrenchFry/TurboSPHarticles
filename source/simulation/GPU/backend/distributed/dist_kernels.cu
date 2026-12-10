@@ -1,7 +1,9 @@
 // dist_kernels.cu
 
 // external
+#include <stdexcept>
 #include <cuda_runtime.h>
+#include <cub/device/device_radix_sort.cuh>
 #include <thrust/binary_search.h>
 #include <thrust/copy.h>
 #include <thrust/count.h>
@@ -1473,7 +1475,7 @@ namespace GPU
 			thrust::device_pointer_cast(counts_ByLocalIdx),
 			thrust::device_pointer_cast(localIdxs));
 		thrust::inclusive_scan(
-			thrust::cuda::par.on(stream),
+			thrust::cuda::par_nosync.on(stream),
 			beginCount, beginCount + N_localIdxs,
 			thrust::device_pointer_cast(countEnds));
 
@@ -1505,17 +1507,93 @@ namespace GPU
 		GPU::CheckLastKernel("K_FillOwnedParticleHaloRoutes()");
 	}
 
+	// key bits holding keys up to maxKey, at least one
+	inline uint32_t SortKeyBitCount(const uint32_t maxKey)
+	{
+		uint32_t N_bits = 1;
+		while (N_bits < 32u && (maxKey >> N_bits) != 0u) { N_bits++; }
+		return N_bits;
+	}
+
+	// scratch of a uint32 pair sort, the alternate key/value buffers, then the CUB temp storage
+	inline uint64_t SortPairsU32ScratchBytes(const uint32_t N, const uint32_t maxKey)
+	{
+		if (N <= 1u) { return 0; }
+
+		cub::DoubleBuffer<uint32_t> keys;
+		cub::DoubleBuffer<uint32_t> values;
+		size_t tempBytes = 0;
+		GPU::Check(cub::DeviceRadixSort::SortPairs(
+			nullptr, tempBytes, keys, values,
+			static_cast<int>(N), 0, static_cast<int>(SortKeyBitCount(maxKey))));
+
+		return 2ull * N * sizeof(uint32_t) + tempBytes;
+	}
+
+	// stable radix sort of uint32 key/value pairs in place, over the key bits holding keys up to maxKey
+	// (the scratch holds the alternate buffers, then the CUB temp storage)
+	inline void SortPairsU32(
+		uint32_t* const keys, uint32_t* const values,
+		const uint32_t N, const uint32_t maxKey,
+		void* const scratch, const uint64_t scratchBytes,
+		cudaStream_t stream)
+	{
+		if (N <= 1u) { return; }
+
+		const uint64_t tempBegin = 2ull * N * sizeof(uint32_t);
+		if (scratchBytes < tempBegin)
+		{
+			throw std::length_error("Radix sort scratch is too small.");
+		}
+		uint32_t* const altKeys = static_cast<uint32_t*>(scratch);
+		uint32_t* const altValues = altKeys + N;
+		size_t tempBytes = static_cast<size_t>(scratchBytes - tempBegin);
+
+		cub::DoubleBuffer<uint32_t> keyBuffers(keys, altKeys);
+		cub::DoubleBuffer<uint32_t> valueBuffers(values, altValues);
+		GPU::Check(cub::DeviceRadixSort::SortPairs(
+			static_cast<uint8_t*>(scratch) + tempBegin, tempBytes, keyBuffers, valueBuffers,
+			static_cast<int>(N), 0, static_cast<int>(SortKeyBitCount(maxKey)), stream));
+
+		// an odd pass count leaves both results in the alternate buffers
+		if (keyBuffers.Current() != keys)
+		{
+			GPU::Check(cudaMemcpyAsync(
+				keys, altKeys, static_cast<size_t>(N) * sizeof(uint32_t),
+				cudaMemcpyDeviceToDevice, stream), "cudaMemcpyAsync() D to D");
+			GPU::Check(cudaMemcpyAsync(
+				values, altValues, static_cast<size_t>(N) * sizeof(uint32_t),
+				cudaMemcpyDeviceToDevice, stream), "cudaMemcpyAsync() D to D");
+		}
+	}
+
+	uint64_t QueryGroupOwnedParticleRoutesScratchBytes(const uint32_t N_routes, const int N_ranks)
+	{
+		return static_cast<uint64_t>(N_routes) * sizeof(uint32_t) +
+			SortPairsU32ScratchBytes(N_routes, 2u * static_cast<uint32_t>(N_ranks));
+	}
+
 	void Launch_GroupOwnedParticleRoutesBySegment(
 		const uint32_t* departingLocalIdxs, const int* departingOwnerRanks, const uint32_t N_departing,
 		const uint32_t* haloLocalIdxs, const int* haloDstRanks, const uint32_t N_haloRoutes,
 		const int rank, const int N_ranks,
 		cudaStream_t stream,
+		// scratch
+		void* scratch,
+		uint64_t scratchBytes,
 		// destinations
-		uint32_t* segmentKeys,
 		uint32_t* segmentLocalIdxs,
 		uint32_t* segmentBegins)
 	{
 		const uint32_t N_routes = N_departing + N_haloRoutes;
+		if (scratchBytes < QueryGroupOwnedParticleRoutesScratchBytes(N_routes, N_ranks))
+		{
+			throw std::length_error("Route grouping scratch is too small.");
+		}
+
+		// the segment keys lead the scratch, the sort scratch follows them
+		uint32_t* const segmentKeys = static_cast<uint32_t*>(scratch);
+		const uint64_t sortScratchBegin = static_cast<uint64_t>(N_routes) * sizeof(uint32_t);
 		if (N_routes > 0)
 		{
 			const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
@@ -1528,11 +1606,9 @@ namespace GPU
 			GPU::CheckLastKernel("K_BuildRouteSegmentKeys()");
 
 			// stable, so every segment keeps the owned index order of its routes
-			thrust::stable_sort_by_key(
-				thrust::cuda::par.on(stream),
-				thrust::device_pointer_cast(segmentKeys),
-				thrust::device_pointer_cast(segmentKeys) + N_routes,
-				thrust::device_pointer_cast(segmentLocalIdxs));
+			SortPairsU32(
+				segmentKeys, segmentLocalIdxs, N_routes, 2u * static_cast<uint32_t>(N_ranks),
+				static_cast<uint8_t*>(scratch) + sortScratchBegin, scratchBytes - sortScratchBegin, stream);
 		}
 
 		// every segment begins at the first route of its key
@@ -1698,7 +1774,7 @@ namespace GPU
 		if (N_counts == 0) { return; }
 
 		thrust::inclusive_scan(
-			thrust::cuda::par.on(stream),
+			thrust::cuda::par_nosync.on(stream),
 			thrust::device_pointer_cast(counts),
 			thrust::device_pointer_cast(counts) + N_counts,
 			thrust::device_pointer_cast(countEnds));
@@ -1923,13 +1999,20 @@ namespace GPU
 			beginBodyIdx, beginBodyIdx + N, IsInvalidBodyIdx{ N_bodies }));
 	}
 
+	uint64_t QueryBuildRigidParticleIndicesByBodyScratchBytes(const uint32_t N, const uint32_t N_bodies)
+	{
+		return static_cast<uint64_t>(N) * sizeof(uint32_t) +
+			SortPairsU32ScratchBytes(N, N_bodies > 0u ? N_bodies - 1u : 0u);
+	}
+
 	void Launch_BuildRigidParticleIndicesByBody(
 		const uint32_t* bodyIdR,
 		const uint32_t N,
 		const uint32_t N_bodies,
 		cudaStream_t stream,
 		// scratch
-		uint32_t* sortedBodyIdScratch,
+		void* scratch,
+		uint64_t scratchBytes,
 		// destinations
 		uint32_t* particleOffsetsR_ByBody,
 		uint32_t* particleLocalIdxsR_ByBody)
@@ -1939,25 +2022,33 @@ namespace GPU
 			GPU::MemsetZero(particleOffsetsR_ByBody, static_cast<size_t>(N_bodies) + 1, stream);
 			return;
 		}
+		if (scratchBytes < QueryBuildRigidParticleIndicesByBodyScratchBytes(N, N_bodies))
+		{
+			throw std::length_error("Rigid body membership scratch is too small.");
+		}
+
+		// the sorted body indices lead the scratch, the sort scratch follows them
+		uint32_t* const sortedBodyIdScratch = static_cast<uint32_t*>(scratch);
+		const uint64_t sortScratchBegin = static_cast<uint64_t>(N) * sizeof(uint32_t);
 
 		// a stable sort keeps the local indices of each body ascending
 		const thrust::device_ptr<uint32_t> beginSortedBodyIdx = thrust::device_pointer_cast(sortedBodyIdScratch);
 		const thrust::device_ptr<uint32_t> beginLocalIdx = thrust::device_pointer_cast(particleLocalIdxsR_ByBody);
 		thrust::copy(
-			thrust::cuda::par.on(stream),
+			thrust::cuda::par_nosync.on(stream),
 			thrust::device_pointer_cast(bodyIdR), thrust::device_pointer_cast(bodyIdR) + N,
 			beginSortedBodyIdx);
 		thrust::sequence(
-			thrust::cuda::par.on(stream),
+			thrust::cuda::par_nosync.on(stream),
 			beginLocalIdx, beginLocalIdx + N, 0u);
-		thrust::stable_sort_by_key(
-			thrust::cuda::par.on(stream),
-			beginSortedBodyIdx, beginSortedBodyIdx + N, beginLocalIdx);
+		SortPairsU32(
+			sortedBodyIdScratch, particleLocalIdxsR_ByBody, N, N_bodies > 0u ? N_bodies - 1u : 0u,
+			static_cast<uint8_t*>(scratch) + sortScratchBegin, scratchBytes - sortScratchBegin, stream);
 
 		// the particles of body b start at the first sorted body index not below b
 		const thrust::counting_iterator<uint32_t> beginBodyIdx(0u);
 		thrust::lower_bound(
-			thrust::cuda::par.on(stream),
+			thrust::cuda::par_nosync.on(stream),
 			beginSortedBodyIdx, beginSortedBodyIdx + N,
 			beginBodyIdx, beginBodyIdx + N_bodies + 1,
 			thrust::device_pointer_cast(particleOffsetsR_ByBody));

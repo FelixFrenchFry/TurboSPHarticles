@@ -122,6 +122,9 @@ namespace GPU
 		int* haloDstRanks,
 		uint32_t* haloLocalIdxs);
 
+	// scratch bytes of the route grouping, for the segment keys and their radix sort
+	uint64_t QueryGroupOwnedParticleRoutesScratchBytes(uint32_t N_routes, int N_ranks);
+
 	// groups departing, halo routes into send segments, per destination rank owned then halo, the local halos last,
 	// keeping owned index order within every segment (segment begins hold 2 * N_ranks + 2 entries)
 	void Launch_GroupOwnedParticleRoutesBySegment(
@@ -129,8 +132,10 @@ namespace GPU
 		const uint32_t* haloLocalIdxs, const int* haloDstRanks, uint32_t N_haloRoutes,
 		int rank, int N_ranks,
 		cudaStream_t stream,
+		// scratch
+		void* scratch,
+		uint64_t scratchBytes,
 		// destinations
-		uint32_t* segmentKeys,
 		uint32_t* segmentLocalIdxs,
 		uint32_t* segmentBegins);
 
@@ -347,6 +352,9 @@ namespace GPU
 		uint32_t N_bodies,
 		cudaStream_t stream);
 
+	// scratch bytes of the rigid body membership rebuild, for the sorted body indices and their radix sort
+	uint64_t QueryBuildRigidParticleIndicesByBodyScratchBytes(uint32_t N, uint32_t N_bodies);
+
 	// groups the rigid particle local indices by body, ascending within each body, matching Sync::BuildRigidParticleIndicesByBody
 	// (body indices must be valid, the sorted body indices go to the scratch)
 	void Launch_BuildRigidParticleIndicesByBody(
@@ -355,7 +363,8 @@ namespace GPU
 		uint32_t N_bodies,
 		cudaStream_t stream,
 		// scratch
-		uint32_t* sortedBodyIdScratch,
+		void* scratch,
+		uint64_t scratchBytes,
 		// destinations
 		uint32_t* particleOffsetsR_ByBody,
 		uint32_t* particleLocalIdxsR_ByBody);

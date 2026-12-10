@@ -107,38 +107,13 @@ namespace Dist
 		if (input.domainDecomp.SfcHilbertCellLookup()) { return AABB{}; }
 
 		AABB innerBounds = input.recvSingleBounds;
-		const auto clipOff = [&innerBounds](const AABB& sendBounds)
-		{
-			int clipAxis = 0;
-			bool clipLower = true;
-			float minRemoved = sendBounds.max[0] - innerBounds.min[0];
-			for (int axis = 0; axis != 3; axis++)
-			{
-				const float removedLower = sendBounds.max[axis] - innerBounds.min[axis];
-				const float removedUpper = innerBounds.max[axis] - sendBounds.min[axis];
-				if (removedLower < minRemoved) { minRemoved = removedLower; clipAxis = axis; clipLower = true; }
-				if (removedUpper < minRemoved) { minRemoved = removedUpper; clipAxis = axis; clipLower = false; }
-			}
-
-			if (clipLower) { innerBounds.min[clipAxis] = std::max(innerBounds.min[clipAxis], sendBounds.max[clipAxis]); }
-			else { innerBounds.max[clipAxis] = std::min(innerBounds.max[clipAxis], sendBounds.min[clipAxis]); }
-		};
-
 		const bool useDoubleHalo = input.distHaloMode == Base::DistHaloMode::DoubleHalo;
 		for (uint64_t peerIdx = 0; peerIdx != input.peerRanks.size(); peerIdx++)
 		{
-			clipOff(input.sendSingleBounds_ByPeer[peerIdx]);
-			if (useDoubleHalo) { clipOff(input.sendDoubleBounds_ByPeer[peerIdx]); }
+			innerBounds = innerBounds.ClippedOff(input.sendSingleBounds_ByPeer[peerIdx]);
+			if (useDoubleHalo) { innerBounds = innerBounds.ClippedOff(input.sendDoubleBounds_ByPeer[peerIdx]); }
 		}
 		return innerBounds;
-	}
-
-	// strict on every face, so a particle on a clipped face is not inside
-	inline bool IsStrictlyInsideFluidSolverSyncInnerBounds(const AABB& innerBounds, const glm::vec3& position)
-	{
-		return position.x > innerBounds.min.x && position.x < innerBounds.max.x
-			&& position.y > innerBounds.min.y && position.y < innerBounds.max.y
-			&& position.z > innerBounds.min.z && position.z < innerBounds.max.z;
 	}
 
 	// builds the outer list and the peer-major send and receive lists of both halo extents on the host,
@@ -240,7 +215,7 @@ namespace Dist
 				for (uint32_t localIdx = beginLocalIdx; localIdx != endLocalIdx; localIdx++)
 				{
 					const glm::vec3 position{ xPos[localIdx], yPos[localIdx], zPos[localIdx] };
-					if (IsStrictlyInsideFluidSolverSyncInnerBounds(innerBounds, position)) { continue; }
+					if (innerBounds.ContainsStrictly(position)) { continue; }
 
 					bool isOuterOwned = false;
 					if (sfcCells)
@@ -325,7 +300,7 @@ namespace Dist
 				for (uint32_t localIdx = beginLocalIdx; localIdx != endLocalIdx; localIdx++)
 				{
 					const glm::vec3 position{ xPos[localIdx], yPos[localIdx], zPos[localIdx] };
-					if (IsStrictlyInsideFluidSolverSyncInnerBounds(innerBounds, position)) { continue; }
+					if (innerBounds.ContainsStrictly(position)) { continue; }
 
 					const uint64_t particleId = particleIds[localIdx];
 					bool isOuterOwned = false;

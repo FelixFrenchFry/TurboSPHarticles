@@ -121,11 +121,6 @@ namespace Sim
 		// executes only the neighbor search (construction and query of the data NS structure)
 		void ExecuteNeighborSearch(const SimParams& params, bool bench = false) override;
 
-		// provides views onto the latest local re-order permutation, if neighbor search exposes it
-		// (valid until the next re-order or construction)
-		bool TryGetLastParticleReOrder(
-			std::span<const uint32_t>& oldFluidLocalIdx_FromNewLocalIdx,
-			std::span<const uint32_t>& oldBoundaryLocalIdx_FromNewLocalIdx) const;
 		bool ConfigureDistributedParticleLayout(
 			uint32_t N_ownedF,
 			uint32_t N_ownedB,

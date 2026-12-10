@@ -1122,7 +1122,6 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeOuterLocalIdxs_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeHaloDstRanks_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeHaloLocalIdxs_));
-		Add(usage, MemUsageOf_DeviceBuffer(d_routeSegmentKeys_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeTailFlags_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_routeTailSources_));
 		for (const PayloadSegmentDeviceStorage* payloads : { &redistPayloadsF_, &redistPayloadsB_, &redistPayloadsR_ })

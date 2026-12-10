@@ -2,7 +2,6 @@
 #pragma once
 
 // external
-#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -24,20 +23,7 @@ namespace Dist
 		AABB innerExtentAABB = domainDecomp.OwnedExtentAABB(rank);
 		for (const int haloRank : domainDecomp.NeighborRanks(rank))
 		{
-			const AABB haloExtentAABB = domainDecomp.HaloExtentAABB(haloRank);
-			int clipAxis = 0;
-			bool clipLower = true;
-			float minRemoved = haloExtentAABB.max[0] - innerExtentAABB.min[0];
-			for (int axis = 0; axis != 3; axis++)
-			{
-				const float removedLower = haloExtentAABB.max[axis] - innerExtentAABB.min[axis];
-				const float removedUpper = innerExtentAABB.max[axis] - haloExtentAABB.min[axis];
-				if (removedLower < minRemoved) { minRemoved = removedLower; clipAxis = axis; clipLower = true; }
-				if (removedUpper < minRemoved) { minRemoved = removedUpper; clipAxis = axis; clipLower = false; }
-			}
-
-			if (clipLower) { innerExtentAABB.min[clipAxis] = std::max(innerExtentAABB.min[clipAxis], haloExtentAABB.max[clipAxis]); }
-			else { innerExtentAABB.max[clipAxis] = std::min(innerExtentAABB.max[clipAxis], haloExtentAABB.min[clipAxis]); }
+			innerExtentAABB = innerExtentAABB.ClippedOff(domainDecomp.HaloExtentAABB(haloRank));
 		}
 		return innerExtentAABB;
 	}

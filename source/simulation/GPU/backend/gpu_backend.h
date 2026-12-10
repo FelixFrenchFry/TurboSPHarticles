@@ -513,7 +513,6 @@ namespace Sim
 		DeviceBuffer<uint32_t> d_routeOuterLocalIdxs_;
 		DeviceBuffer<int> d_routeHaloDstRanks_;
 		DeviceBuffer<uint32_t> d_routeHaloLocalIdxs_;
-		DeviceBuffer<uint32_t> d_routeSegmentKeys_;
 		DeviceBuffer<uint8_t> d_routeTailFlags_;
 		DeviceBuffer<uint32_t> d_routeTailSources_;
 		// per-particle counts and their prefix ends, shared by the routing and the solver sync list build
