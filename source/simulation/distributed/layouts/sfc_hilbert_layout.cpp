@@ -57,14 +57,15 @@ namespace
 		return N_cells < 2 ? 1u : static_cast<uint32_t>(std::bit_width(N_cells - 1));
 	}
 
-	// marks the owners of the cells of an aligned cube that lie in the one-cell shell around a core cube
+	// marks the owners of the cells of an aligned cube that lie in the one-cell shell around a core cube, listing new ones
 	void MarkShellOwners(
 		const SfcHilbertCells& cells,
 		const std::array<int64_t, 3>& corner,
 		const uint32_t level,
 		const std::array<int64_t, 3>& coreMin,
 		const std::array<int64_t, 3>& coreMax,
-		std::vector<uint8_t>& isOwner_ByRank)
+		std::vector<uint8_t>& isOwner_ByRank,
+		std::vector<int>& markedOwners)
 	{
 		const int64_t size = int64_t{ 1 } << level;
 		bool isInsideCore = true;
@@ -84,7 +85,12 @@ namespace
 		const int lastOwner = SfcOwnerOfKey(cells, firstKey + (uint64_t{ 1 } << (3 * level)) - 1);
 		if (firstOwner == lastOwner || level == 0)
 		{
-			for (int owner = firstOwner; owner <= lastOwner; owner++) { isOwner_ByRank[owner] = 1; }
+			for (int owner = firstOwner; owner <= lastOwner; owner++)
+			{
+				if (isOwner_ByRank[owner] != 0) { continue; }
+				isOwner_ByRank[owner] = 1;
+				markedOwners.push_back(owner);
+			}
 			return;
 		}
 
@@ -95,7 +101,7 @@ namespace
 				corner[0] + ((child & 1) ? half : 0),
 				corner[1] + ((child & 2) ? half : 0),
 				corner[2] + ((child & 4) ? half : 0) };
-			MarkShellOwners(cells, childCorner, level - 1, coreMin, coreMax, isOwner_ByRank);
+			MarkShellOwners(cells, childCorner, level - 1, coreMin, coreMax, isOwner_ByRank, markedOwners);
 		}
 	}
 
@@ -150,11 +156,15 @@ void SfcHilbertLayout::Rebuild(const std::vector<uint64_t>& firstKey_ByRank)
 		grid.N_cells_ByAxis[0], grid.N_cells_ByAxis[1], grid.N_cells_ByAxis[2] };
 
 	ownedExtent_ByRank_.assign(static_cast<uint64_t>(N_ranks), AABB{ grid.origin, grid.origin });
-	std::vector<std::vector<uint8_t>> isNeighbor_ByRank(
-		static_cast<uint64_t>(N_ranks), std::vector<uint8_t>(static_cast<uint64_t>(N_ranks), 0));
+	neighborRanks_ByRank_.assign(static_cast<uint64_t>(N_ranks), {});
+
+	// owners of the cells around one rank, flagged in one vector cleared after each rank
+	std::vector<uint8_t> isShellOwner_ByRank(static_cast<uint64_t>(N_ranks), 0);
+	std::vector<int> shellOwners;
 
 	for (int rank = 0; rank < N_ranks; rank++)
 	{
+		shellOwners.clear();
 		const uint64_t keyBegin = firstKey_ByRank_[rank];
 		const uint64_t keyStop = rank + 1 < N_ranks ? std::min(firstKey_ByRank_[rank + 1], keyEnd) : keyEnd;
 
@@ -200,12 +210,20 @@ void SfcHilbertLayout::Rebuild(const std::vector<uint64_t>& firstKey_ByRank)
 						const std::array<int64_t, 3> corner = {
 							coreMin[0] + dx * size, coreMin[1] + dy * size, coreMin[2] + dz * size };
 						if (corner[0] < 0 || corner[1] < 0 || corner[2] < 0) { continue; }
-						MarkShellOwners(cells_, corner, level, coreMin, coreMax, isNeighbor_ByRank[rank]);
+						MarkShellOwners(cells_, corner, level, coreMin, coreMax, isShellOwner_ByRank, shellOwners);
 					}
 				}
 			}
 		}
-		isNeighbor_ByRank[rank][rank] = 0;
+
+		// neighbors in either direction
+		for (const int owner : shellOwners)
+		{
+			isShellOwner_ByRank[owner] = 0;
+			if (owner == rank) { continue; }
+			neighborRanks_ByRank_[rank].push_back(owner);
+			neighborRanks_ByRank_[owner].push_back(rank);
+		}
 
 		// bounding box of the cells inside the grid, bounded by the global domain
 		if (cellMax[0] >= 0)
@@ -221,17 +239,11 @@ void SfcHilbertLayout::Rebuild(const std::vector<uint64_t>& firstKey_ByRank)
 		}
 	}
 
-	// neighbors in either direction
-	neighborRanks_ByRank_.assign(static_cast<uint64_t>(N_ranks), {});
-	for (int rank = 0; rank < N_ranks; rank++)
+	// ranks found from both sides are listed twice
+	for (std::vector<int>& neighborRanks : neighborRanks_ByRank_)
 	{
-		for (int other = 0; other < N_ranks; other++)
-		{
-			if (other != rank && (isNeighbor_ByRank[rank][other] || isNeighbor_ByRank[other][rank]))
-			{
-				neighborRanks_ByRank_[rank].push_back(other);
-			}
-		}
+		std::sort(neighborRanks.begin(), neighborRanks.end());
+		neighborRanks.erase(std::unique(neighborRanks.begin(), neighborRanks.end()), neighborRanks.end());
 	}
 }
 

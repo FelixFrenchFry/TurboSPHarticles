@@ -336,10 +336,18 @@ AABBSlabLayout::BuildSlabSubdomains(
 		subdomains.push_back(std::move(subdomain));
 	}
 
-	// connect ranks whose owned bounds overlap the halo on this rank
+	// connect ranks whose owned bounds overlap the halo on this rank, testing only the slabs
+	// whose split axis interval reaches the halo (found by binary search on the sorted split positions)
 	for (int rank = 0; rank < N_ranks; rank++)
 	{
-		for (int otherRank = 0; otherRank < N_ranks; otherRank++)
+		const AABB& haloBounds = subdomains[rank].haloBounds;
+		const int beginRank = static_cast<int>(
+			std::lower_bound(splitPositions.begin() + 1, splitPositions.begin() + 1 + N_ranks, haloBounds.min[splitAxis]) -
+			(splitPositions.begin() + 1));
+		const int endRank = static_cast<int>(
+			std::upper_bound(splitPositions.begin(), splitPositions.begin() + N_ranks, haloBounds.max[splitAxis]) -
+			splitPositions.begin());
+		for (int otherRank = beginRank; otherRank < endRank; otherRank++)
 		{
 			if (otherRank == rank) { continue; }
 

@@ -437,19 +437,38 @@ AABBOrbLayout::BuildOrbSubdomains(
 	}
 
 	// halo overlap can round differently in each direction
+	std::vector<int> nodeStack;
 	for (int rank = 0; rank < N_ranks; rank++)
 	{
-		AABBRankSubdomain& subdomain = subdomains[rank];
-		for (int otherRank = rank + 1; otherRank < N_ranks; otherRank++)
+		// descends to the leaves whose owned bounds the halo overlaps, skipping subtrees whose node bounds it misses
+		const AABB& haloBounds = subdomains[rank].haloBounds;
+		nodeStack.assign(1, 0);
+		while (!nodeStack.empty())
 		{
-			AABBRankSubdomain& otherSubdomain = subdomains[otherRank];
-			if (AABBIntersects(subdomain.haloBounds, otherSubdomain.ownedBounds) ||
-				AABBIntersects(otherSubdomain.haloBounds, subdomain.ownedBounds))
+			const int nodeIdx = nodeStack.back();
+			nodeStack.pop_back();
+			if (!AABBIntersects(haloBounds, nodeBounds[nodeIdx])) { continue; }
+
+			const AABBOrbNode& node = nodes[nodeIdx];
+			if (node.lowerNode >= 0)
 			{
-				subdomain.neighborRanks.push_back(otherRank);
-				otherSubdomain.neighborRanks.push_back(rank);
+				nodeStack.push_back(node.upperNode);
+				nodeStack.push_back(node.lowerNode);
+				continue;
 			}
+			if (node.rankBegin == rank) { continue; }
+
+			subdomains[rank].neighborRanks.push_back(node.rankBegin);
+			subdomains[node.rankBegin].neighborRanks.push_back(rank);
 		}
+	}
+
+	// ranks found from both sides are listed twice
+	for (AABBRankSubdomain& subdomain : subdomains)
+	{
+		std::vector<int>& neighborRanks = subdomain.neighborRanks;
+		std::sort(neighborRanks.begin(), neighborRanks.end());
+		neighborRanks.erase(std::unique(neighborRanks.begin(), neighborRanks.end()), neighborRanks.end());
 	}
 
 	return subdomains;
