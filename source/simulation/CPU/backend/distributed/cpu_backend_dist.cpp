@@ -2,14 +2,18 @@
 
 // external
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <chrono>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
 #include <spdlog/spdlog.h>
 #include <glm/vec3.hpp>
+#include <tbb/global_control.h>
 #include <tbb/parallel_for.h>
+#include <tbb/task_group.h>
 
 // internal
 #include "source/base/helpers.h"
@@ -1288,35 +1292,34 @@ void SimBackend_CPU::EndFluidFieldSync()
 }
 
 void SimBackend_CPU::ComputeInnerFluidChunksWithSyncProgress(
-	const Bench::BenchOp computeOp,
-	const std::function<void(std::span<const uint32_t> chunkIdxs, tbb::affinity_partitioner& affPart)>& compute)
+	const std::function<void()>& compute)
 {
-	// inner chunks of ranks with a small halo run in one piece
-	if (!sliceInnerFluidChunks_)
+	// without worker threads this thread computes right away
+	const uint64_t N_threads = tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism);
+	if (N_threads == 1)
 	{
-		compute(innerFluidChunkIdxs_, affinityParts_->inner);
+		compute();
 		return;
 	}
 
-	const uint64_t N_innerChunks = innerFluidChunkIdxs_.size();
-	for (uint32_t sliceIdx = 0; sliceIdx != N_innerFluidChunkSlices_; sliceIdx++)
+	// polling stops once the exchange is complete or the workers finished first
+	std::atomic<bool> computeDone{ false };
+	tbb::task_group computeGroup;
+	computeGroup.run([&]()
 	{
-		// every slice starts with progress calls, a short early poll before the first one
-		const uint32_t N_maxProgressCalls = sliceIdx == 0
-			? N_maxSolverSyncEarlyProgressCalls_
-			: N_maxSolverSyncProgressCalls_;
-		benchmarksTracker_.StopBench(computeOp);
-		benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
-		distributedFluidSolverSync_->ProgressFluidHaloExchange(N_maxProgressCalls);
-		benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
-		benchmarksTracker_.StartBench(computeOp);
-
-		const uint64_t beginIdx = N_innerChunks * sliceIdx / N_innerFluidChunkSlices_;
-		const uint64_t endIdx = N_innerChunks * (sliceIdx + 1) / N_innerFluidChunkSlices_;
-		compute(
-			std::span<const uint32_t>(innerFluidChunkIdxs_.data() + beginIdx, endIdx - beginIdx),
-			affinityParts_->innerSlices[sliceIdx]);
+		compute();
+		computeDone.store(true, std::memory_order_release);
+	});
+	const auto pollBegin = std::chrono::steady_clock::now();
+	while (!computeDone.load(std::memory_order_acquire))
+	{
+		if (distributedFluidSolverSync_->ProgressFluidHaloExchange()) { break; }
 	}
+	// the computation ran one thread short while polling, that share of the time counts as halo field exchange
+	const uint64_t pollNs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now() - pollBegin).count());
+	benchmarksTracker_.AddTimingSample(Bench::BenchOp::Dist_HaloFieldExchange, pollNs / N_threads);
+	computeGroup.wait();
 }
 
 void SimBackend_CPU::SynchronizeFluidParticleFlagsToHalos(
@@ -1409,9 +1412,4 @@ void SimBackend_CPU::BuildDistributedSolverChunkIdxs(
 			? outerFluidChunkIdxs_ : innerFluidChunkIdxs_;
 		dst.push_back(chunkIdx);
 	}
-
-	// ranks with a large single-halo exchange slice their inner chunks in every solver phase
-	const uint64_t N_singleHaloSendF = solverSyncSendLocalIdxsF_[Base::GetIdx(Base::DistHaloMode::SingleHalo)].size();
-	const uint64_t N_singleHaloRecvF = solverSyncRecvLocalIdxsF_[Base::GetIdx(Base::DistHaloMode::SingleHalo)].size();
-	sliceInnerFluidChunks_ = std::max(N_singleHaloSendF, N_singleHaloRecvF) * sizeof(float) >= solverSyncProgressMinBytes_;
 }

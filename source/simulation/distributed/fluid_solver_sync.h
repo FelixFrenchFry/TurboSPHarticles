@@ -69,7 +69,7 @@ namespace Dist
 			Base::DistHaloMode haloExtent,
 			Sim::FluidSolverSyncPhase phase) override;
 		void EndFluidHaloExchange() override;
-		void ProgressFluidHaloExchange(uint32_t N_maxProgressCalls) override;
+		bool ProgressFluidHaloExchange() override;
 
 		// sums rank-local solver errors, normalization happens in the solver
 		Sim::PressureSolveErrorSums GlobalizePressureSolveErrorSums(
@@ -96,6 +96,7 @@ namespace Dist
 		std::vector<MPI_Request> requests_;
 		std::vector<MpiRequestInfo> requestInfos_;
 		Sim::FluidSolverSyncPhase pendingPhase_ = Sim::FluidSolverSyncPhase::Density;
+		std::string pendingProgressContext_; // error context of the progress calls, built once per exchange
 		bool fluidFieldExchangePending_ = false;
 
 		// compact rank-to-peer lookup and send bounds handed to the backend list build

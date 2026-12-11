@@ -426,6 +426,7 @@ void FluidSolverSyncMgr::BeginFluidHaloExchange(
 			&requestInfos_);
 	}
 	pendingPhase_ = phase;
+	pendingProgressContext_ = FluidSolverSyncContext(phase);
 	fluidFieldExchangePending_ = true;
 }
 
@@ -445,16 +446,11 @@ void FluidSolverSyncMgr::EndFluidHaloExchange()
 	fluidFieldExchangePending_ = false;
 }
 
-void FluidSolverSyncMgr::ProgressFluidHaloExchange(
-	const uint32_t N_maxProgressCalls)
+bool FluidSolverSyncMgr::ProgressFluidHaloExchange()
 {
-	if (!mpiContext_ || !fluidFieldExchangePending_) { return; }
+	if (!mpiContext_ || !fluidFieldExchangePending_) { return true; }
 
-	const std::string progressContext = FluidSolverSyncContext(pendingPhase_);
-	for (uint32_t callIdx = 0; callIdx != N_maxProgressCalls; callIdx++)
-	{
-		if (mpiContext_->TestAll(requests_, progressContext.c_str())) { break; }
-	}
+	return mpiContext_->TestAll(requests_, pendingProgressContext_.c_str());
 }
 
 Sim::PressureSolveErrorSums FluidSolverSyncMgr::GlobalizePressureSolveErrorSums(

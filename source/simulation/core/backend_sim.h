@@ -105,8 +105,8 @@ namespace Sim
 			FluidSolverSyncPhase phase) = 0;
 		virtual void EndFluidHaloExchange() = 0;
 
-		// advances the pending exchange without waiting for it, in at most the given back-to-back progress calls
-		virtual void ProgressFluidHaloExchange(uint32_t N_maxProgressCalls) = 0;
+		// advances the pending exchange without waiting for it, returns whether it is complete
+		virtual bool ProgressFluidHaloExchange() = 0;
 
 		virtual PressureSolveErrorSums GlobalizePressureSolveErrorSums(
 			const PressureSolveErrorSums& localSums) const = 0;

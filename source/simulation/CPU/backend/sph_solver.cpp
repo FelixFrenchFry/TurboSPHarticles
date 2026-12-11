@@ -421,12 +421,10 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 		Base::DistHaloMode::SingleHalo,
 		Sim::FluidSolverSyncPhase::Density);
 	benchmarksTracker_.StartBench(Bench::BenchOp::Density_Computation);
-	ComputeInnerFluidChunksWithSyncProgress(
-		Bench::BenchOp::Density_Computation,
-		[&](const std::span<const uint32_t> chunkIdxs, tbb::affinity_partitioner&)
-		{
-			computeDensity(chunkIdxs);
-		});
+	ComputeInnerFluidChunksWithSyncProgress([&]()
+	{
+		computeDensity(innerFluidChunkIdxs_);
+	});
 	benchmarksTracker_.StopBench(Bench::BenchOp::Density_Computation);
 	EndFluidFieldSync();
 
@@ -469,12 +467,10 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 		Base::DistHaloMode::SingleHalo,
 		Sim::FluidSolverSyncPhase::PredictedVelocity);
 	benchmarksTracker_.StartBench(Bench::BenchOp::NonPressure_Acceleration);
-	ComputeInnerFluidChunksWithSyncProgress(
-		Bench::BenchOp::NonPressure_Acceleration,
-		[&](const std::span<const uint32_t> chunkIdxs, tbb::affinity_partitioner&)
-		{
-			computeNonPressureAcceleration(chunkIdxs);
-		});
+	ComputeInnerFluidChunksWithSyncProgress([&]()
+	{
+		computeNonPressureAcceleration(innerFluidChunkIdxs_);
+	});
 	benchmarksTracker_.StopBench(Bench::BenchOp::NonPressure_Acceleration);
 	EndFluidFieldSync();
 
@@ -520,12 +516,10 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 		{ std::span<float>(pressureF_.data(), N_F_), {}, {} }, 1, params.distHaloMode,
 		Sim::FluidSolverSyncPhase::InitialPressure);
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
-	ComputeInnerFluidChunksWithSyncProgress(
-		Bench::BenchOp::Pressure_SourceAndDiagonal,
-		[&](const std::span<const uint32_t> chunkIdxs, tbb::affinity_partitioner&)
-		{
-			computeSourceAndDiagonal(chunkIdxs);
-		});
+	ComputeInnerFluidChunksWithSyncProgress([&]()
+	{
+		computeSourceAndDiagonal(innerFluidChunkIdxs_);
+	});
 	benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
 	EndFluidFieldSync();
 
@@ -582,12 +576,11 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 				Base::DistHaloMode::SingleHalo,
 				Sim::FluidSolverSyncPhase::PressureAcceleration);
 			benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
-			ComputeInnerFluidChunksWithSyncProgress(
-				Bench::BenchOp::Pressure_JacobiSolver,
-				[&](const std::span<const uint32_t> chunkIdxs, tbb::affinity_partitioner& affPart)
-				{
-					computePressureAcceleration(chunkIdxs, N_ownedF_, nullptr, affPart);
-				});
+			ComputeInnerFluidChunksWithSyncProgress([&]()
+			{
+				computePressureAcceleration(
+					innerFluidChunkIdxs_, N_ownedF_, nullptr, affinityParts_->inner);
+			});
 			benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 			EndFluidFieldSync();
 			benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
@@ -629,15 +622,14 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 			{ std::span<float>(pressureF_.data(), N_F_), {}, {} }, 1, params.distHaloMode,
 			Sim::FluidSolverSyncPhase::Pressure);
 		benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
-		ComputeInnerFluidChunksWithSyncProgress(
-			Bench::BenchOp::Pressure_JacobiSolver,
-			[&](const std::span<const uint32_t> chunkIdxs, tbb::affinity_partitioner& affPart)
-			{
-				const PressureSolveErrorSums innerErrorSums = updatePressure(chunkIdxs, affPart);
-				localErrorSums.raw += innerErrorSums.raw;
-				localErrorSums.pos += innerErrorSums.pos;
-				localErrorSums.abs += innerErrorSums.abs;
-			});
+		PressureSolveErrorSums innerErrorSums;
+		ComputeInnerFluidChunksWithSyncProgress([&]()
+		{
+			innerErrorSums = updatePressure(innerFluidChunkIdxs_, affinityParts_->inner);
+		});
+		localErrorSums.raw += innerErrorSums.raw;
+		localErrorSums.pos += innerErrorSums.pos;
+		localErrorSums.abs += innerErrorSums.abs;
 		benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 		EndFluidFieldSync();
 		benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
