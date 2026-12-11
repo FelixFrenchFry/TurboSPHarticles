@@ -84,7 +84,7 @@ echo ""
 # run
 echo "--- [ run $exportDir: $N_ranks ranks, $ranksPerNode ranks/node x $cpusPerRank cpus ] ---"
 echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
-unset SRUN_CPUS_PER_TASK SLURM_CPUS_PER_TASK
+unset SRUN_CPUS_PER_TASK SLURM_CPUS_PER_TASK SLURM_TRES_PER_TASK
 srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" \
 	--threads-per-core=1 --whole --distribution=block:block --cpu-bind=verbose,mask_cpu:"$cpuMasks" --mpi=pmix \
 	./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
