@@ -10,6 +10,7 @@ add_executable(TSP_Tests
     "unit/neighbor_lists.cpp"
     "unit/neighbor_search.cpp"
     "unit/rigid_body_properties.cpp"
+    "unit/rigid_solver.cpp"
     "unit/scratch_storage.cpp"
     "unit/snapshot_format.cpp"
     "unit/sph_density.cpp"

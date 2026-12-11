@@ -51,7 +51,11 @@ bool SimParamsMgr::LoadSimParamsFromJson_(
 	// (the candidate has its own mutex, allowing the parser to reuse the existing setters)
 	SimParamsMgr candidate{};
 	candidate.params_ = params_;
-	if (!candidate.ApplySimParamsFromJson_(j, false)) { return false; }
+	if (!candidate.ApplySimParamsFromJson_(j, verbose))
+	{
+		if (verbose) { SPDLOG_ERROR("Parameter load cancelled: none of the changes were applied."); }
+		return false;
+	}
 
 	// prepare the override record before committing either part of the update
 	nlohmann::json cliOverrides;
