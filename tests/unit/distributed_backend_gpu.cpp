@@ -18,6 +18,7 @@
 #include "source/eval/stats/statistics.h"
 #include "source/simulation/CPU/backend/cpu_backend.h"
 #include "source/simulation/distributed/domain_decomp.h"
+#include "tests/unit/rigid_contact_scene.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 #include "source/simulation/GPU/backend/gpu_backend.h"
 #endif
@@ -551,48 +552,6 @@ namespace
 		}
 	}
 
-	// two stacked 3x3 rigid plates above a boundary floor, the upper one moving down, all of them overlapping
-	Sync::UniversalSimState MakeRigidContactScene()
-	{
-		Sync::UniversalSimState state;
-		state.ResizeBoundary(25);
-		for (uint32_t i = 0; i < 25; i++)
-		{
-			state.particlesB.id[i] = 900 + i;
-			state.particlesB.xPos[i] = 0.5f * static_cast<float>(i % 5) - 1.0f;
-			state.particlesB.zPos[i] = 0.5f * static_cast<float>(i / 5) - 1.0f;
-			state.particlesB.volB[i] = 0.5f;
-			state.particlesB.psiB[i] = 1000.0f;
-		}
-
-		state.ResizeRigidBodies(2);
-		state.ResizeRigid(18);
-		for (uint32_t i = 0; i < 18; i++)
-		{
-			const uint32_t bodyIdx = i / 9;
-			state.particlesR.id[i] = 500 + i;
-			state.particlesR.bodyId[i] = bodyIdx;
-			state.particlesR.xPosRel[i] = 0.5f * static_cast<float>(i % 3) - 0.5f;
-			state.particlesR.zPosRel[i] = 0.5f * static_cast<float>((i % 9) / 3) - 0.5f;
-			state.particlesR.volR[i] = 0.5f;
-			state.particlesR.psiR[i] = 1000.0f;
-			state.rigidBodies.rigidParticleCount[bodyIdx]++;
-		}
-		for (uint32_t bodyIdx = 0; bodyIdx < 2; bodyIdx++)
-		{
-			state.rigidBodies.id[bodyIdx] = bodyIdx;
-			state.rigidBodies.mass[bodyIdx] = 2.0f;
-			state.rigidBodies.massInv[bodyIdx] = 0.5f;
-			state.rigidBodies.iBodyInv00[bodyIdx] = 1.0f;
-			state.rigidBodies.iBodyInv11[bodyIdx] = 2.0f;
-			state.rigidBodies.iBodyInv22[bodyIdx] = 4.0f;
-		}
-		state.rigidBodies.yCM = { 0.5f, 1.0f };
-		state.rigidBodies.xCM[1] = 0.25f;
-		state.rigidBodies.yVel[1] = -1.0f;
-		return state;
-	}
-
 	// rigid-rigid and rigid-boundary contacts give the same body motion on both backends
 	TEST_F(DistributedBackendGpuTests, SolvesRigidContactsLikeCpu)
 	{
@@ -601,7 +560,7 @@ namespace
 		const auto run = [this]<typename Backend>(Sync::RigidBodies& bodies, uint32_t& N_solverIters, float& avgDensityError)
 		{
 			auto backend = std::make_unique<Backend>(*benchmarks_);
-			auto state = MakeRigidContactScene();
+			auto state = Tests::MakeRigidContactScene();
 			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
 			backend->PullFromUniversalSimState(state, params_);
 			for (uint32_t step = 0; step < N_steps; step++) { backend->ExecuteFullSimStep(params_, 1); }
@@ -650,7 +609,7 @@ namespace
 		const auto run = [this]<typename Backend>(Sync::RigidBodies& bodies)
 		{
 			auto backend = std::make_unique<Backend>(*benchmarks_);
-			auto state = MakeRigidContactScene();
+			auto state = Tests::MakeRigidContactScene();
 			state.ResizeBoundary(0);
 			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
 			backend->PullFromUniversalSimState(state, params_);
@@ -688,7 +647,7 @@ namespace
 		struct Samples { float xVel[N_samples]; float yCM[N_samples]; };
 		const auto run = [this]<typename Backend>(const float frictionCoeff) -> Samples
 		{
-			auto state = MakeRigidContactScene();
+			auto state = Tests::MakeRigidContactScene();
 			state.rigidBodies.yCM[0] = restHeight;
 			state.rigidBodies.xVel[0] = 1.0f;
 			state.rigidBodies.yCM[1] = 3.0f;
@@ -741,7 +700,7 @@ namespace
 		static constexpr float mass[2] = { 2.0f, 4.0f };
 		const auto run = [this]<typename Backend>(const float frictionCoeff, Sync::RigidBodies& bodies)
 		{
-			auto state = MakeRigidContactScene();
+			auto state = Tests::MakeRigidContactScene();
 			state.ResizeBoundary(0);
 			state.rigidBodies.mass[1] = mass[1];
 			state.rigidBodies.massInv[1] = 1.0f / mass[1];
