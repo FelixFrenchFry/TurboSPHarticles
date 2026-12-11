@@ -19,9 +19,12 @@
 profile="horeka2/CEEAAO20"
 exportDir="CEEAAO20_Blue"
 
-# rank layout: 6 cores per rank, 6 ranks per socket
+# rank layout: 6 or 7 cores per rank, 6 ranks per socket
 ranksPerNode=12
 coresPerRank=6
+
+# per-rank core masks: 7, 7, 6, 6, 6, 6 cores on each socket
+cpuMasks="0x7f,0x3f80,0xfc000,0x3f00000,0xfc000000,0x3f00000000,0x1fc000000000,0xfe00000000000,0x3f0000000000000,0xfc00000000000000,0x3f0000000000000000,0xfc00000000000000000"
 
 # modules
 module purge
@@ -81,11 +84,11 @@ echo ""
 # run
 echo "--- [ run $exportDir: $N_ranks ranks, $ranksPerNode ranks/node x $cpusPerRank cpus ] ---"
 echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
-srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --ntasks-per-socket=6 \
-	--cpus-per-task="$cpusPerRank" --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix \
+srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" \
+	--cpus-per-task="$cpusPerRank" --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,mask_cpu:"$cpuMasks" --mpi=pmix \
 	./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
 	-p "$profile" \
-	--sim maxThreadsSim="$cpusPerRank" \
+	--sim maxThreadsSim=-1 \
 	--sim exportDir="$exportDir" \
 	"$@"
 rc=$?
