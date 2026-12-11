@@ -1,6 +1,7 @@
 // decomp_aabb_slabs.cpp
 
 // external
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -74,12 +75,21 @@ bool Decomp_AABB_Slabs::IsValidForRankCount(const int N_ranks) const
 	return slabLayout_.IsValidForRankCount(N_ranks);
 }
 
+uint32_t Decomp_AABB_Slabs::ProfileBinCount() const
+{
+	return std::clamp(
+		PROFILE_BINS_PER_RANK * static_cast<uint32_t>(slabLayout_.RankCount()),
+		PROFILE_BIN_COUNT_MIN,
+		PROFILE_BIN_COUNT_MAX);
+}
+
 void Decomp_AABB_Slabs::FillProfileBinning(DomainDecompProfileBinning& binning) const
 {
-	// one fixed-resolution histogram per axis over the global domain, so the split axis can be chosen
+	// one histogram per axis over the global domain, so the split axis can be chosen
+	const uint32_t N_bins = ProfileBinCount();
 	binning = {};
 	binning.globalBounds = slabLayout_.GlobalExtentAABB();
-	binning.binCountByAxis = { PROFILE_BIN_COUNT, PROFILE_BIN_COUNT, PROFILE_BIN_COUNT };
+	binning.binCountByAxis = { N_bins, N_bins, N_bins };
 	binning.isPerAxisHistogram = true;
 }
 
@@ -107,7 +117,8 @@ void Decomp_AABB_Slabs::Repartition(
 		}
 	}
 
-	constexpr uint64_t N_profileBins = 3ull * PROFILE_BIN_COUNT;
+	const uint32_t N_axisBins = ProfileBinCount();
+	const uint64_t N_profileBins = 3ull * N_axisBins;
 	if (profile.ownedFluidByUnit.size() != N_profileBins ||
 		profile.ownedBoundaryByUnit.size() != N_profileBins ||
 		profile.ownedRigidByUnit.size() != N_profileBins)
@@ -125,8 +136,8 @@ void Decomp_AABB_Slabs::Repartition(
 	std::array<std::vector<uint64_t>, 3> axisWeightByBin{};
 	for (int axis = 0; axis < 3; axis++)
 	{
-		const auto axisBegin = weightByBin.begin() + static_cast<int64_t>(axis) * PROFILE_BIN_COUNT;
-		axisWeightByBin[axis].assign(axisBegin, axisBegin + PROFILE_BIN_COUNT);
+		const auto axisBegin = weightByBin.begin() + static_cast<int64_t>(axis) * N_axisBins;
+		axisWeightByBin[axis].assign(axisBegin, axisBegin + N_axisBins);
 	}
 
 	// an empty profile carries no balancing information, so the current layout is kept
@@ -141,7 +152,7 @@ void Decomp_AABB_Slabs::Repartition(
 	{
 		weightedExtents[axis] = WeightedAxisSpread(
 			axisWeightByBin[axis],
-			extents[axis] / static_cast<float>(PROFILE_BIN_COUNT));
+			extents[axis] / static_cast<float>(N_axisBins));
 		splittableAxes[axis] = extents[axis] >= static_cast<float>(N_ranks) * slabLayout_.HaloRadius();
 	}
 	if (!splittableAxes[0] && !splittableAxes[1] && !splittableAxes[2]) { splittableAxes = { true, true, true }; }

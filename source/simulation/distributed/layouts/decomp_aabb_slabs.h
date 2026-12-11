@@ -40,8 +40,13 @@ namespace Dist
 
 		// placeholder axis of the uniform build, the first repartition chooses the axis
 		static constexpr int INITIAL_SPLIT_AXIS = 2;
-		static constexpr uint32_t PROFILE_BIN_COUNT = 256;
+		static constexpr uint32_t PROFILE_BIN_COUNT_MIN = 256;
+		static constexpr uint32_t PROFILE_BIN_COUNT_MAX = 65536;
+		static constexpr uint32_t PROFILE_BINS_PER_RANK = 16;
 		static constexpr float SPLIT_AXIS_SWITCH_RATIO = 1.25f;
+
+		// bins per axis histogram, at least PROFILE_BINS_PER_RANK per slab on average
+		uint32_t ProfileBinCount() const;
 
 		AABBSlabLayout slabLayout_;
 		bool hasChosenSplitAxis_ = false;
