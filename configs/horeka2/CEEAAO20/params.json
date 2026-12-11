@@ -63,7 +63,7 @@
 
   "exportEnabled": true,
   "saveFinalState": false,
-  "exportDir": "C_EEAAO20",
+  "exportDir": "CEEAAO20",
   "exportInterval": 80,
   "checkpointTime": 0,
   "surfaceNbrCountRatio": 0.8,

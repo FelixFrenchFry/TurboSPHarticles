@@ -15,7 +15,7 @@
 #SBATCH --export=NONE
 
 # EEAAO showcase: profile C_EEAAO20
-profile="horeka2/C_EEAAO20"
+profile="horeka2/CEEAAO20"
 exportDir="C_EEAAO20_Blue"
 
 # rank layout: 6 cores per rank (SMT, 12 threads), 6 ranks per socket
