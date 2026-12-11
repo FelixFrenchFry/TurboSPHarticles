@@ -1,0 +1,725 @@
++ profile=horeka2/SS
++ sceneLength=1000
++ sceneHeight=125
++ maxSteps=200
++ halo=0
++ ranksPerNodeList=(2 4 8 12 16 24)
++ coresPerNode=96
++ runModes=(cores threads smt)
++ module purge
+++ /opt/bwhpc/common/admin/modules/module-wrapper/modulecmd bash purge
++ eval unset 'LOADEDMODULES;' '__LMOD_REF_COUNT_MODULEPATH=/opt/bwhpc/fr/modulefiles:1\;/opt/bwhpc/common/modulefiles:1;' export '__LMOD_REF_COUNT_MODULEPATH;' 'MODULEPATH=/opt/bwhpc/fr/modulefiles:/opt/bwhpc/common/modulefiles;' export 'MODULEPATH;' unset '_LMFILES_;' '_ModuleTable001_=X01vZHVsZVRhYmxlXyA9IHsKTVR2ZXJzaW9uID0gMywKY19yZWJ1aWxkVGltZSA9IGZhbHNlLApjX3Nob3J0VGltZSA9IGZhbHNlLApkZXB0aFQgPSB7fSwKZmFtaWx5ID0ge30sCm1UID0ge30sCm1wYXRoQSA9IHsKIi9vcHQvYndocGMvZnIvbW9kdWxlZmlsZXMiLCAiL29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMiLAp9LApzeXN0ZW1CYXNlTVBBVEggPSAiL29wdC9id2hwYy9mci9tb2R1bGVmaWxlczovb3B0L2J3aHBjL2NvbW1vbi9tb2R1bGVmaWxlcyIsCn0K;' export '_ModuleTable001_;' '_ModuleTable_Sz_=1;' export '_ModuleTable_Sz_;'
+++ unset LOADEDMODULES
+++ __LMOD_REF_COUNT_MODULEPATH='/opt/bwhpc/fr/modulefiles:1;/opt/bwhpc/common/modulefiles:1'
+++ export __LMOD_REF_COUNT_MODULEPATH
+++ MODULEPATH=/opt/bwhpc/fr/modulefiles:/opt/bwhpc/common/modulefiles
+++ export MODULEPATH
+++ unset _LMFILES_
+++ _ModuleTable001_=X01vZHVsZVRhYmxlXyA9IHsKTVR2ZXJzaW9uID0gMywKY19yZWJ1aWxkVGltZSA9IGZhbHNlLApjX3Nob3J0VGltZSA9IGZhbHNlLApkZXB0aFQgPSB7fSwKZmFtaWx5ID0ge30sCm1UID0ge30sCm1wYXRoQSA9IHsKIi9vcHQvYndocGMvZnIvbW9kdWxlZmlsZXMiLCAiL29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMiLAp9LApzeXN0ZW1CYXNlTVBBVEggPSAiL29wdC9id2hwYy9mci9tb2R1bGVmaWxlczovb3B0L2J3aHBjL2NvbW1vbi9tb2R1bGVmaWxlcyIsCn0K
+++ export _ModuleTable001_
+++ _ModuleTable_Sz_=1
+++ export _ModuleTable_Sz_
++ module load compiler/gnu/15.2
+++ /opt/bwhpc/common/admin/modules/module-wrapper/modulecmd bash load compiler/gnu/15.2
++ eval 'GNU_BIN_DIR=/opt/bwhpc/common/compiler/gnu/15.2.0/bin;' export 'GNU_BIN_DIR;' 'GNU_HOME=/opt/bwhpc/common/compiler/gnu/15.2.0;' export 'GNU_HOME;' 'GNU_INC_DIR=/opt/bwhpc/common/compiler/gnu/15.2.0/include;' export 'GNU_INC_DIR;' 'GNU_LIB_DIR=/opt/bwhpc/common/compiler/gnu/15.2.0/lib64;' export 'GNU_LIB_DIR;' 'GNU_MAN_DIR=/opt/bwhpc/common/compiler/gnu/15.2.0/share/man;' export 'GNU_MAN_DIR;' 'GNU_VERSION=15.2.0;' export 'GNU_VERSION;' '__LMOD_REF_COUNT_LD_LIBRARY_PATH=/opt/bwhpc/common/compiler/gnu/15.2.0/lib64:1;' export '__LMOD_REF_COUNT_LD_LIBRARY_PATH;' 'LD_LIBRARY_PATH=/opt/bwhpc/common/compiler/gnu/15.2.0/lib64;' export 'LD_LIBRARY_PATH;' 'LOADEDMODULES=compiler/gnu/15.2;' export 'LOADEDMODULES;' '__LMOD_REF_COUNT_MANPATH=/opt/bwhpc/common/compiler/gnu/15.2.0/share/man:1\;/usr/share/lmod/lmod/share/man:1\;/usr/share/man:1\;:1;' export '__LMOD_REF_COUNT_MANPATH;' 'MANPATH=/opt/bwhpc/common/compiler/gnu/15.2.0/share/man:/usr/share/lmod/lmod/share/man:/usr/share/man::;' export 'MANPATH;' 'MODULEPATH=/opt/bwhpc/fr/modulefiles:/opt/bwhpc/common/modulefiles;' export 'MODULEPATH;' '__LMOD_REF_COUNT_PATH=/opt/bwhpc/common/compiler/gnu/15.2.0/bin:1\;/home/fr/fr_fr/fr_fl184/.local/bin:1\;/home/fr/fr_fr/fr_fl184/bin:1\;/software/all/bin:1\;/usr/share/Modules/bin:1\;/usr/local/bin:1\;/usr/bin:1\;/usr/local/sbin:1\;/usr/sbin:1;' export '__LMOD_REF_COUNT_PATH;' 'PATH=/opt/bwhpc/common/compiler/gnu/15.2.0/bin:/home/fr/fr_fr/fr_fl184/.local/bin:/home/fr/fr_fr/fr_fl184/bin:/software/all/bin:/usr/share/Modules/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin;' export 'PATH;' '_LMFILES_=/opt/bwhpc/common/modulefiles/compiler/gnu/15.2.lua;' export '_LMFILES_;' '_ModuleTable001_=X01vZHVsZVRhYmxlXyA9IHsKTVR2ZXJzaW9uID0gMywKY19yZWJ1aWxkVGltZSA9IGZhbHNlLApjX3Nob3J0VGltZSA9IGZhbHNlLApkZXB0aFQgPSB7fSwKZmFtaWx5ID0ge30sCm1UID0gewpbImNvbXBpbGVyL2dudSJdID0gewpmbiA9ICIvb3B0L2J3aHBjL2NvbW1vbi9tb2R1bGVmaWxlcy9jb21waWxlci9nbnUvMTUuMi5sdWEiLApmdWxsTmFtZSA9ICJjb21waWxlci9nbnUvMTUuMiIsCmxvYWRPcmRlciA9IDEsCnByb3BUID0ge30sCnN0YWNrRGVwdGggPSAwLApzdGF0dXMgPSAiYWN0aXZlIiwKdXNlck5hbWUgPSAiY29tcGlsZXIvZ251LzE1LjIiLAp3ViA9ICIwMDAwMDAwMTUuMDAwMDAwMDAyLip6ZmluYWwiLAp9LAp9LAptcGF0aEEgPSB7CiIvb3B0L2J3aHBjL2Zy;' export '_ModuleTable001_;' '_ModuleTable002_=L21vZHVsZWZpbGVzIiwgIi9vcHQvYndocGMvY29tbW9uL21vZHVsZWZpbGVzIiwKfSwKc3lzdGVtQmFzZU1QQVRIID0gIi9vcHQvYndocGMvZnIvbW9kdWxlZmlsZXM6L29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMiLAp9Cg==;' export '_ModuleTable002_;' '_ModuleTable_Sz_=2;' export '_ModuleTable_Sz_;'
+++ GNU_BIN_DIR=/opt/bwhpc/common/compiler/gnu/15.2.0/bin
+++ export GNU_BIN_DIR
+++ GNU_HOME=/opt/bwhpc/common/compiler/gnu/15.2.0
+++ export GNU_HOME
+++ GNU_INC_DIR=/opt/bwhpc/common/compiler/gnu/15.2.0/include
+++ export GNU_INC_DIR
+++ GNU_LIB_DIR=/opt/bwhpc/common/compiler/gnu/15.2.0/lib64
+++ export GNU_LIB_DIR
+++ GNU_MAN_DIR=/opt/bwhpc/common/compiler/gnu/15.2.0/share/man
+++ export GNU_MAN_DIR
+++ GNU_VERSION=15.2.0
+++ export GNU_VERSION
+++ __LMOD_REF_COUNT_LD_LIBRARY_PATH=/opt/bwhpc/common/compiler/gnu/15.2.0/lib64:1
+++ export __LMOD_REF_COUNT_LD_LIBRARY_PATH
+++ LD_LIBRARY_PATH=/opt/bwhpc/common/compiler/gnu/15.2.0/lib64
+++ export LD_LIBRARY_PATH
+++ LOADEDMODULES=compiler/gnu/15.2
+++ export LOADEDMODULES
+++ __LMOD_REF_COUNT_MANPATH='/opt/bwhpc/common/compiler/gnu/15.2.0/share/man:1;/usr/share/lmod/lmod/share/man:1;/usr/share/man:1;:1'
+++ export __LMOD_REF_COUNT_MANPATH
+++ MANPATH=/opt/bwhpc/common/compiler/gnu/15.2.0/share/man:/usr/share/lmod/lmod/share/man:/usr/share/man::
+++ export MANPATH
+++ MODULEPATH=/opt/bwhpc/fr/modulefiles:/opt/bwhpc/common/modulefiles
+++ export MODULEPATH
+++ __LMOD_REF_COUNT_PATH='/opt/bwhpc/common/compiler/gnu/15.2.0/bin:1;/home/fr/fr_fr/fr_fl184/.local/bin:1;/home/fr/fr_fr/fr_fl184/bin:1;/software/all/bin:1;/usr/share/Modules/bin:1;/usr/local/bin:1;/usr/bin:1;/usr/local/sbin:1;/usr/sbin:1'
+++ export __LMOD_REF_COUNT_PATH
+++ PATH=/opt/bwhpc/common/compiler/gnu/15.2.0/bin:/home/fr/fr_fr/fr_fl184/.local/bin:/home/fr/fr_fr/fr_fl184/bin:/software/all/bin:/usr/share/Modules/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin
+++ export PATH
+++ _LMFILES_=/opt/bwhpc/common/modulefiles/compiler/gnu/15.2.lua
+++ export _LMFILES_
+++ _ModuleTable001_=X01vZHVsZVRhYmxlXyA9IHsKTVR2ZXJzaW9uID0gMywKY19yZWJ1aWxkVGltZSA9IGZhbHNlLApjX3Nob3J0VGltZSA9IGZhbHNlLApkZXB0aFQgPSB7fSwKZmFtaWx5ID0ge30sCm1UID0gewpbImNvbXBpbGVyL2dudSJdID0gewpmbiA9ICIvb3B0L2J3aHBjL2NvbW1vbi9tb2R1bGVmaWxlcy9jb21waWxlci9nbnUvMTUuMi5sdWEiLApmdWxsTmFtZSA9ICJjb21waWxlci9nbnUvMTUuMiIsCmxvYWRPcmRlciA9IDEsCnByb3BUID0ge30sCnN0YWNrRGVwdGggPSAwLApzdGF0dXMgPSAiYWN0aXZlIiwKdXNlck5hbWUgPSAiY29tcGlsZXIvZ251LzE1LjIiLAp3ViA9ICIwMDAwMDAwMTUuMDAwMDAwMDAyLip6ZmluYWwiLAp9LAp9LAptcGF0aEEgPSB7CiIvb3B0L2J3aHBjL2Zy
+++ export _ModuleTable001_
+++ _ModuleTable002_=L21vZHVsZWZpbGVzIiwgIi9vcHQvYndocGMvY29tbW9uL21vZHVsZWZpbGVzIiwKfSwKc3lzdGVtQmFzZU1QQVRIID0gIi9vcHQvYndocGMvZnIvbW9kdWxlZmlsZXM6L29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMiLAp9Cg==
+++ export _ModuleTable002_
+++ _ModuleTable_Sz_=2
+++ export _ModuleTable_Sz_
++ module load mpi/openmpi/5.0.8-gnu-15.2
+++ /opt/bwhpc/common/admin/modules/module-wrapper/modulecmd bash load mpi/openmpi/5.0.8-gnu-15.2
++ eval '__LMOD_REF_COUNT_CPATH=/opt/bwhpc/common/devel/cuda/12.8/include:1;' export '__LMOD_REF_COUNT_CPATH;' 'CPATH=/opt/bwhpc/common/devel/cuda/12.8/include;' export 'CPATH;' '__LMOD_REF_COUNT_CPLUS_INCLUDE_PATH=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include:1;' export '__LMOD_REF_COUNT_CPLUS_INCLUDE_PATH;' 'CPLUS_INCLUDE_PATH=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include;' export 'CPLUS_INCLUDE_PATH;' 'CUDA_BIN_DIR=/opt/bwhpc/common/devel/cuda/12.8/bin;' export 'CUDA_BIN_DIR;' 'CUDA_DOC_DIR=/opt/bwhpc/common/devel/cuda/12.8/doc;' export 'CUDA_DOC_DIR;' 'CUDA_HOME=/opt/bwhpc/common/devel/cuda/12.8;' export 'CUDA_HOME;' 'CUDA_INCLUDE_DIR=/opt/bwhpc/common/devel/cuda/12.8/include;' export 'CUDA_INCLUDE_DIR;' 'CUDA_INC_DIR=/opt/bwhpc/common/devel/cuda/12.8/include;' export 'CUDA_INC_DIR;' 'CUDA_LIBRARY_DIR=/opt/bwhpc/common/devel/cuda/12.8/lib64;' export 'CUDA_LIBRARY_DIR;' 'CUDA_LIB_DIR=/opt/bwhpc/common/devel/cuda/12.8/lib64;' export 'CUDA_LIB_DIR;' 'CUDA_MAN_DIR=/opt/bwhpc/common/devel/cuda/12.8/doc/man;' export 'CUDA_MAN_DIR;' 'CUDA_PATH=/opt/bwhpc/common/devel/cuda/12.8;' export 'CUDA_PATH;' 'CUDA_PKGCONFIG_DIR=/opt/bwhpc/common/devel/cuda/12.8/pkgconfig;' export 'CUDA_PKGCONFIG_DIR;' 'CUDA_ROOT=/opt/bwhpc/common/devel/cuda/12.8;' export 'CUDA_ROOT;' 'CUDA_VERSION=12.8;' export 'CUDA_VERSION;' '__LMOD_REF_COUNT_CXX_INCLUDE_DIR=/opt/bwhpc/common/devel/cuda/12.8/include:1\;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include:1;' export '__LMOD_REF_COUNT_CXX_INCLUDE_DIR;' 'CXX_INCLUDE_DIR=/opt/bwhpc/common/devel/cuda/12.8/include:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include;' export 'CXX_INCLUDE_DIR;' '__LMOD_REF_COUNT_C_INCLUDE_PATH=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include:1;' export '__LMOD_REF_COUNT_C_INCLUDE_PATH;' 'C_INCLUDE_PATH=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include;' export 'C_INCLUDE_PATH;' '__LMOD_REF_COUNT_INCLUDE=/opt/bwhpc/common/devel/cuda/12.8/include:1\;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include:1;' export '__LMOD_REF_COUNT_INCLUDE;' 'INCLUDE=/opt/bwhpc/common/devel/cuda/12.8/include:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include;' export 'INCLUDE;' 'I_MPI_PMI_LIBRARY=/usr/lib64/libpmi.so;' export 'I_MPI_PMI_LIBRARY;' 'KIT_FAMILY_MPI=mpi/openmpi;' export 'KIT_FAMILY_MPI;' 'KIT_FAMILY_MPI_VERSION=5.0.8-gnu-15.2;' export 'KIT_FAMILY_MPI_VERSION;' '__LMOD_REF_COUNT_LD_LIBRARY_PATH=/opt/bwhpc/common/devel/cuda/12.8/lib64:1\;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/lib:1\;/opt/bwhpc/common/compiler/gnu/15.2.0/lib64:1;' export '__LMOD_REF_COUNT_LD_LIBRARY_PATH;' 'LD_LIBRARY_PATH=/opt/bwhpc/common/devel/cuda/12.8/lib64:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/lib:/opt/bwhpc/common/compiler/gnu/15.2.0/lib64;' export 'LD_LIBRARY_PATH;' '__LMOD_REF_COUNT_LIBRARY_PATH=/opt/bwhpc/common/devel/cuda/12.8/lib64:1;' export '__LMOD_REF_COUNT_LIBRARY_PATH;' 'LIBRARY_PATH=/opt/bwhpc/common/devel/cuda/12.8/lib64;' export 'LIBRARY_PATH;' 'LMOD_FAMILY_MPI=mpi/openmpi;' export 'LMOD_FAMILY_MPI;' 'LMOD_FAMILY_MPI_VERSION=5.0.8-gnu-15.2;' export 'LMOD_FAMILY_MPI_VERSION;' 'LOADEDMODULES=compiler/gnu/15.2:devel/cuda/12.8:mpi/openmpi/5.0.8-gnu-15.2;' export 'LOADEDMODULES;' '__LMOD_REF_COUNT_MANPATH=/opt/bwhpc/common/devel/cuda/12.8/doc/man:1\;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/share/man:1\;/opt/bwhpc/common/compiler/gnu/15.2.0/share/man:1\;/usr/share/lmod/lmod/share/man:1\;/usr/share/man:1\;:1;' export '__LMOD_REF_COUNT_MANPATH;' 'MANPATH=/opt/bwhpc/common/devel/cuda/12.8/doc/man:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/share/man:/opt/bwhpc/common/compiler/gnu/15.2.0/share/man:/usr/share/lmod/lmod/share/man:/usr/share/man::;' export 'MANPATH;' 'MODULEPATH=/opt/bwhpc/fr/modulefiles:/opt/bwhpc/common/modulefiles;' export 'MODULEPATH;' 'MPICC=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin/mpicc;' export 'MPICC;' 'MPICXX=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin/mpic++;' export 'MPICXX;' 'MPIFC=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin/mpifort;' export 'MPIFC;' 'MPIRUN=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin/mpirun;' export 'MPIRUN;' 'MPI_ROOT=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2;' export 'MPI_ROOT;' 'MXM_LOG_LEVEL=ERROR;' export 'MXM_LOG_LEVEL;' 'OMPI_LDFLAGS=\' '-L/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/lib;' export 'OMPI_LDFLAGS;' 'OMPI_VERSION=5.0.8-gnu-15.2;' export 'OMPI_VERSION;' '__LMOD_REF_COUNT_PATH=/opt/bwhpc/common/devel/cuda/12.8/bin:1\;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin:1\;/opt/bwhpc/common/compiler/gnu/15.2.0/bin:1\;/home/fr/fr_fr/fr_fl184/.local/bin:1\;/home/fr/fr_fr/fr_fl184/bin:1\;/software/all/bin:1\;/usr/share/Modules/bin:1\;/usr/local/bin:1\;/usr/bin:1\;/usr/local/sbin:1\;/usr/sbin:1;' export '__LMOD_REF_COUNT_PATH;' 'PATH=/opt/bwhpc/common/devel/cuda/12.8/bin:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin:/opt/bwhpc/common/compiler/gnu/15.2.0/bin:/home/fr/fr_fr/fr_fl184/.local/bin:/home/fr/fr_fr/fr_fl184/bin:/software/all/bin:/usr/share/Modules/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin;' export 'PATH;' '__LMOD_REF_COUNT_PKG_CONFIG_PATH=/opt/bwhpc/common/devel/cuda/12.8/pkgconfig:1\;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/lib/pkgconfig:1;' export '__LMOD_REF_COUNT_PKG_CONFIG_PATH;' 'PKG_CONFIG_PATH=/opt/bwhpc/common/devel/cuda/12.8/pkgconfig:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/lib/pkgconfig;' export 'PKG_CONFIG_PATH;' '_LMFILES_=/opt/bwhpc/common/modulefiles/compiler/gnu/15.2.lua:/opt/bwhpc/common/modulefiles/devel/cuda/12.8.lua:/opt/bwhpc/common/modulefiles/mpi/openmpi/5.0.8-gnu-15.2.lua;' export '_LMFILES_;' '_ModuleTable001_=X01vZHVsZVRhYmxlXyA9IHsKTVR2ZXJzaW9uID0gMywKY19yZWJ1aWxkVGltZSA9IGZhbHNlLApjX3Nob3J0VGltZSA9IGZhbHNlLApkZXB0aFQgPSB7fSwKZmFtaWx5ID0gewptcGkgPSAibXBpL29wZW5tcGkiLAp9LAptVCA9IHsKWyJjb21waWxlci9nbnUiXSA9IHsKZm4gPSAiL29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMvY29tcGlsZXIvZ251LzE1LjIubHVhIiwKZnVsbE5hbWUgPSAiY29tcGlsZXIvZ251LzE1LjIiLApsb2FkT3JkZXIgPSAxLApwcm9wVCA9IHt9LApzdGFja0RlcHRoID0gMCwKc3RhdHVzID0gImFjdGl2ZSIsCnVzZXJOYW1lID0gImNvbXBpbGVyL2dudS8xNS4yIiwKd1YgPSAiMDAwMDAwMDE1LjAwMDAwMDAwMi4qemZpbmFsIiwKfSwKWyJkZXZl;' export '_ModuleTable001_;' '_ModuleTable002_=bC9jdWRhIl0gPSB7CmZuID0gIi9vcHQvYndocGMvY29tbW9uL21vZHVsZWZpbGVzL2RldmVsL2N1ZGEvMTIuOC5sdWEiLApmdWxsTmFtZSA9ICJkZXZlbC9jdWRhLzEyLjgiLApsb2FkT3JkZXIgPSAyLApwcm9wVCA9IHt9LApyZWZfY291bnQgPSAxLApzdGFja0RlcHRoID0gMSwKc3RhdHVzID0gImFjdGl2ZSIsCnVzZXJOYW1lID0gImRldmVsL2N1ZGEvMTIuOCIsCndWID0gIjAwMDAwMDAxMi4wMDAwMDAwMDguKnpmaW5hbCIsCn0sClsibXBpL29wZW5tcGkiXSA9IHsKZGVwVCA9IHsKZGVwQSA9IHsKewpzbiA9ICJkZXZlbC9jdWRhIiwKdmVyc2lvbiA9IHsKa2luZCA9ICJmaXhlZCIsCnZhbHVlID0gIjEyLjgiLAp9LAp9LAp9LAp9LApmbiA9ICIvb3B0L2J3aHBjL2NvbW1v;' export '_ModuleTable002_;' '_ModuleTable003_=bi9tb2R1bGVmaWxlcy9tcGkvb3Blbm1waS81LjAuOC1nbnUtMTUuMi5sdWEiLApmdWxsTmFtZSA9ICJtcGkvb3Blbm1waS81LjAuOC1nbnUtMTUuMiIsCmxvYWRPcmRlciA9IDMsCnByb3BUID0ge30sCnN0YWNrRGVwdGggPSAwLApzdGF0dXMgPSAiYWN0aXZlIiwKdXNlck5hbWUgPSAibXBpL29wZW5tcGkvNS4wLjgtZ251LTE1LjIiLAp3ViA9ICIwMDAwMDAwMDUuMDAwMDAwMDAwLjAwMDAwMDAwOC4qZ251Lip6ZmluYWwtLjAwMDAwMDAxNS4wMDAwMDAwMDIuKnpmaW5hbCIsCn0sCn0sCm1wYXRoQSA9IHsKIi9vcHQvYndocGMvZnIvbW9kdWxlZmlsZXMiLCAiL29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMiLAp9LApzeXN0ZW1CYXNlTVBBVEggPSAiL29wdC9id2hwYy9m;' export '_ModuleTable003_;' '_ModuleTable004_=ci9tb2R1bGVmaWxlczovb3B0L2J3aHBjL2NvbW1vbi9tb2R1bGVmaWxlcyIsCn0K;' export '_ModuleTable004_;' '_ModuleTable_Sz_=4;' export '_ModuleTable_Sz_;'
+++ __LMOD_REF_COUNT_CPATH=/opt/bwhpc/common/devel/cuda/12.8/include:1
+++ export __LMOD_REF_COUNT_CPATH
+++ CPATH=/opt/bwhpc/common/devel/cuda/12.8/include
+++ export CPATH
+++ __LMOD_REF_COUNT_CPLUS_INCLUDE_PATH=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include:1
+++ export __LMOD_REF_COUNT_CPLUS_INCLUDE_PATH
+++ CPLUS_INCLUDE_PATH=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include
+++ export CPLUS_INCLUDE_PATH
+++ CUDA_BIN_DIR=/opt/bwhpc/common/devel/cuda/12.8/bin
+++ export CUDA_BIN_DIR
+++ CUDA_DOC_DIR=/opt/bwhpc/common/devel/cuda/12.8/doc
+++ export CUDA_DOC_DIR
+++ CUDA_HOME=/opt/bwhpc/common/devel/cuda/12.8
+++ export CUDA_HOME
+++ CUDA_INCLUDE_DIR=/opt/bwhpc/common/devel/cuda/12.8/include
+++ export CUDA_INCLUDE_DIR
+++ CUDA_INC_DIR=/opt/bwhpc/common/devel/cuda/12.8/include
+++ export CUDA_INC_DIR
+++ CUDA_LIBRARY_DIR=/opt/bwhpc/common/devel/cuda/12.8/lib64
+++ export CUDA_LIBRARY_DIR
+++ CUDA_LIB_DIR=/opt/bwhpc/common/devel/cuda/12.8/lib64
+++ export CUDA_LIB_DIR
+++ CUDA_MAN_DIR=/opt/bwhpc/common/devel/cuda/12.8/doc/man
+++ export CUDA_MAN_DIR
+++ CUDA_PATH=/opt/bwhpc/common/devel/cuda/12.8
+++ export CUDA_PATH
+++ CUDA_PKGCONFIG_DIR=/opt/bwhpc/common/devel/cuda/12.8/pkgconfig
+++ export CUDA_PKGCONFIG_DIR
+++ CUDA_ROOT=/opt/bwhpc/common/devel/cuda/12.8
+++ export CUDA_ROOT
+++ CUDA_VERSION=12.8
+++ export CUDA_VERSION
+++ __LMOD_REF_COUNT_CXX_INCLUDE_DIR='/opt/bwhpc/common/devel/cuda/12.8/include:1;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include:1'
+++ export __LMOD_REF_COUNT_CXX_INCLUDE_DIR
+++ CXX_INCLUDE_DIR=/opt/bwhpc/common/devel/cuda/12.8/include:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include
+++ export CXX_INCLUDE_DIR
+++ __LMOD_REF_COUNT_C_INCLUDE_PATH=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include:1
+++ export __LMOD_REF_COUNT_C_INCLUDE_PATH
+++ C_INCLUDE_PATH=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include
+++ export C_INCLUDE_PATH
+++ __LMOD_REF_COUNT_INCLUDE='/opt/bwhpc/common/devel/cuda/12.8/include:1;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include:1'
+++ export __LMOD_REF_COUNT_INCLUDE
+++ INCLUDE=/opt/bwhpc/common/devel/cuda/12.8/include:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/include
+++ export INCLUDE
+++ I_MPI_PMI_LIBRARY=/usr/lib64/libpmi.so
+++ export I_MPI_PMI_LIBRARY
+++ KIT_FAMILY_MPI=mpi/openmpi
+++ export KIT_FAMILY_MPI
+++ KIT_FAMILY_MPI_VERSION=5.0.8-gnu-15.2
+++ export KIT_FAMILY_MPI_VERSION
+++ __LMOD_REF_COUNT_LD_LIBRARY_PATH='/opt/bwhpc/common/devel/cuda/12.8/lib64:1;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/lib:1;/opt/bwhpc/common/compiler/gnu/15.2.0/lib64:1'
+++ export __LMOD_REF_COUNT_LD_LIBRARY_PATH
+++ LD_LIBRARY_PATH=/opt/bwhpc/common/devel/cuda/12.8/lib64:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/lib:/opt/bwhpc/common/compiler/gnu/15.2.0/lib64
+++ export LD_LIBRARY_PATH
+++ __LMOD_REF_COUNT_LIBRARY_PATH=/opt/bwhpc/common/devel/cuda/12.8/lib64:1
+++ export __LMOD_REF_COUNT_LIBRARY_PATH
+++ LIBRARY_PATH=/opt/bwhpc/common/devel/cuda/12.8/lib64
+++ export LIBRARY_PATH
+++ LMOD_FAMILY_MPI=mpi/openmpi
+++ export LMOD_FAMILY_MPI
+++ LMOD_FAMILY_MPI_VERSION=5.0.8-gnu-15.2
+++ export LMOD_FAMILY_MPI_VERSION
+++ LOADEDMODULES=compiler/gnu/15.2:devel/cuda/12.8:mpi/openmpi/5.0.8-gnu-15.2
+++ export LOADEDMODULES
+++ __LMOD_REF_COUNT_MANPATH='/opt/bwhpc/common/devel/cuda/12.8/doc/man:1;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/share/man:1;/opt/bwhpc/common/compiler/gnu/15.2.0/share/man:1;/usr/share/lmod/lmod/share/man:1;/usr/share/man:1;:1'
+++ export __LMOD_REF_COUNT_MANPATH
+++ MANPATH=/opt/bwhpc/common/devel/cuda/12.8/doc/man:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/share/man:/opt/bwhpc/common/compiler/gnu/15.2.0/share/man:/usr/share/lmod/lmod/share/man:/usr/share/man::
+++ export MANPATH
+++ MODULEPATH=/opt/bwhpc/fr/modulefiles:/opt/bwhpc/common/modulefiles
+++ export MODULEPATH
+++ MPICC=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin/mpicc
+++ export MPICC
+++ MPICXX=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin/mpic++
+++ export MPICXX
+++ MPIFC=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin/mpifort
+++ export MPIFC
+++ MPIRUN=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin/mpirun
+++ export MPIRUN
+++ MPI_ROOT=/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2
+++ export MPI_ROOT
+++ MXM_LOG_LEVEL=ERROR
+++ export MXM_LOG_LEVEL
+++ OMPI_LDFLAGS=' -L/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/lib'
+++ export OMPI_LDFLAGS
+++ OMPI_VERSION=5.0.8-gnu-15.2
+++ export OMPI_VERSION
+++ __LMOD_REF_COUNT_PATH='/opt/bwhpc/common/devel/cuda/12.8/bin:1;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin:1;/opt/bwhpc/common/compiler/gnu/15.2.0/bin:1;/home/fr/fr_fr/fr_fl184/.local/bin:1;/home/fr/fr_fr/fr_fl184/bin:1;/software/all/bin:1;/usr/share/Modules/bin:1;/usr/local/bin:1;/usr/bin:1;/usr/local/sbin:1;/usr/sbin:1'
+++ export __LMOD_REF_COUNT_PATH
+++ PATH=/opt/bwhpc/common/devel/cuda/12.8/bin:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/bin:/opt/bwhpc/common/compiler/gnu/15.2.0/bin:/home/fr/fr_fr/fr_fl184/.local/bin:/home/fr/fr_fr/fr_fl184/bin:/software/all/bin:/usr/share/Modules/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin
+++ export PATH
+++ __LMOD_REF_COUNT_PKG_CONFIG_PATH='/opt/bwhpc/common/devel/cuda/12.8/pkgconfig:1;/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/lib/pkgconfig:1'
+++ export __LMOD_REF_COUNT_PKG_CONFIG_PATH
+++ PKG_CONFIG_PATH=/opt/bwhpc/common/devel/cuda/12.8/pkgconfig:/software/bwhpc/common/mpi/openmpi/5.0.8-gnu-15.2/lib/pkgconfig
+++ export PKG_CONFIG_PATH
+++ _LMFILES_=/opt/bwhpc/common/modulefiles/compiler/gnu/15.2.lua:/opt/bwhpc/common/modulefiles/devel/cuda/12.8.lua:/opt/bwhpc/common/modulefiles/mpi/openmpi/5.0.8-gnu-15.2.lua
+++ export _LMFILES_
+++ _ModuleTable001_=X01vZHVsZVRhYmxlXyA9IHsKTVR2ZXJzaW9uID0gMywKY19yZWJ1aWxkVGltZSA9IGZhbHNlLApjX3Nob3J0VGltZSA9IGZhbHNlLApkZXB0aFQgPSB7fSwKZmFtaWx5ID0gewptcGkgPSAibXBpL29wZW5tcGkiLAp9LAptVCA9IHsKWyJjb21waWxlci9nbnUiXSA9IHsKZm4gPSAiL29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMvY29tcGlsZXIvZ251LzE1LjIubHVhIiwKZnVsbE5hbWUgPSAiY29tcGlsZXIvZ251LzE1LjIiLApsb2FkT3JkZXIgPSAxLApwcm9wVCA9IHt9LApzdGFja0RlcHRoID0gMCwKc3RhdHVzID0gImFjdGl2ZSIsCnVzZXJOYW1lID0gImNvbXBpbGVyL2dudS8xNS4yIiwKd1YgPSAiMDAwMDAwMDE1LjAwMDAwMDAwMi4qemZpbmFsIiwKfSwKWyJkZXZl
+++ export _ModuleTable001_
+++ _ModuleTable002_=bC9jdWRhIl0gPSB7CmZuID0gIi9vcHQvYndocGMvY29tbW9uL21vZHVsZWZpbGVzL2RldmVsL2N1ZGEvMTIuOC5sdWEiLApmdWxsTmFtZSA9ICJkZXZlbC9jdWRhLzEyLjgiLApsb2FkT3JkZXIgPSAyLApwcm9wVCA9IHt9LApyZWZfY291bnQgPSAxLApzdGFja0RlcHRoID0gMSwKc3RhdHVzID0gImFjdGl2ZSIsCnVzZXJOYW1lID0gImRldmVsL2N1ZGEvMTIuOCIsCndWID0gIjAwMDAwMDAxMi4wMDAwMDAwMDguKnpmaW5hbCIsCn0sClsibXBpL29wZW5tcGkiXSA9IHsKZGVwVCA9IHsKZGVwQSA9IHsKewpzbiA9ICJkZXZlbC9jdWRhIiwKdmVyc2lvbiA9IHsKa2luZCA9ICJmaXhlZCIsCnZhbHVlID0gIjEyLjgiLAp9LAp9LAp9LAp9LApmbiA9ICIvb3B0L2J3aHBjL2NvbW1v
+++ export _ModuleTable002_
+++ _ModuleTable003_=bi9tb2R1bGVmaWxlcy9tcGkvb3Blbm1waS81LjAuOC1nbnUtMTUuMi5sdWEiLApmdWxsTmFtZSA9ICJtcGkvb3Blbm1waS81LjAuOC1nbnUtMTUuMiIsCmxvYWRPcmRlciA9IDMsCnByb3BUID0ge30sCnN0YWNrRGVwdGggPSAwLApzdGF0dXMgPSAiYWN0aXZlIiwKdXNlck5hbWUgPSAibXBpL29wZW5tcGkvNS4wLjgtZ251LTE1LjIiLAp3ViA9ICIwMDAwMDAwMDUuMDAwMDAwMDAwLjAwMDAwMDAwOC4qZ251Lip6ZmluYWwtLjAwMDAwMDAxNS4wMDAwMDAwMDIuKnpmaW5hbCIsCn0sCn0sCm1wYXRoQSA9IHsKIi9vcHQvYndocGMvZnIvbW9kdWxlZmlsZXMiLCAiL29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMiLAp9LApzeXN0ZW1CYXNlTVBBVEggPSAiL29wdC9id2hwYy9m
+++ export _ModuleTable003_
+++ _ModuleTable004_=ci9tb2R1bGVmaWxlczovb3B0L2J3aHBjL2NvbW1vbi9tb2R1bGVmaWxlcyIsCn0K
+++ export _ModuleTable004_
+++ _ModuleTable_Sz_=4
+++ export _ModuleTable_Sz_
++ unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
++ export CC=gcc
++ CC=gcc
++ export CXX=g++
++ CXX=g++
++ export SLURM_EXPORT_ENV=ALL
++ SLURM_EXPORT_ENV=ALL
++ cd /pfs/work9/workspace/scratch/fr_fl184-TurboSPHarticles/TurboSPHarticles
++ echo '--- [ slurm job information ] --------------------------------------------------'
++ echo 'job id               = 9330538 (TUNE_cpu_N001)'
++ echo 'partition            = cpu'
++ echo 'allocated nodes      = uc3n030 (1 nodes)'
++ echo 'ranks per node       = 2 4 8 12 16 24 (96 cores per node)'
++ echo 'run modes            = cores threads smt'
++ echo 'config profile       = horeka2/SS'
++ echo 'scene                = length 1000, height 125, 200 steps, halo mode 0'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'start time           = 2026-12-11 01:11:58'
+++ pwd
++ echo 'working directory    = /pfs/work9/workspace/scratch/fr_fl184-TurboSPHarticles/TurboSPHarticles'
++ echo ''
++ echo '--- [ loaded modules ] ---------------------------------------------------------'
++ module list
+++ /opt/bwhpc/common/admin/modules/module-wrapper/modulecmd bash list
+
+Currently Loaded Modules:
+  1) compiler/gnu/15.2   2) devel/cuda/12.8   3) mpi/openmpi/5.0.8-gnu-15.2
+
+ 
+
++ eval 'MODULEPATH=/opt/bwhpc/fr/modulefiles:/opt/bwhpc/common/modulefiles;' export 'MODULEPATH;' '_ModuleTable001_=X01vZHVsZVRhYmxlXyA9IHsKTVR2ZXJzaW9uID0gMywKY19yZWJ1aWxkVGltZSA9IGZhbHNlLApjX3Nob3J0VGltZSA9IGZhbHNlLApkZXB0aFQgPSB7fSwKZmFtaWx5ID0gewptcGkgPSAibXBpL29wZW5tcGkiLAp9LAptVCA9IHsKWyJjb21waWxlci9nbnUiXSA9IHsKZm4gPSAiL29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMvY29tcGlsZXIvZ251LzE1LjIubHVhIiwKZnVsbE5hbWUgPSAiY29tcGlsZXIvZ251LzE1LjIiLApsb2FkT3JkZXIgPSAxLApwcm9wVCA9IHt9LApzdGFja0RlcHRoID0gMCwKc3RhdHVzID0gImFjdGl2ZSIsCnVzZXJOYW1lID0gImNvbXBpbGVyL2dudS8xNS4yIiwKd1YgPSAiMDAwMDAwMDE1LjAwMDAwMDAwMi4qemZpbmFsIiwKfSwKWyJkZXZl;' export '_ModuleTable001_;' '_ModuleTable002_=bC9jdWRhIl0gPSB7CmZuID0gIi9vcHQvYndocGMvY29tbW9uL21vZHVsZWZpbGVzL2RldmVsL2N1ZGEvMTIuOC5sdWEiLApmdWxsTmFtZSA9ICJkZXZlbC9jdWRhLzEyLjgiLApsb2FkT3JkZXIgPSAyLApwcm9wVCA9IHt9LApyZWZfY291bnQgPSAxLApzdGFja0RlcHRoID0gMSwKc3RhdHVzID0gImFjdGl2ZSIsCnVzZXJOYW1lID0gImRldmVsL2N1ZGEvMTIuOCIsCndWID0gIjAwMDAwMDAxMi4wMDAwMDAwMDguKnpmaW5hbCIsCn0sClsibXBpL29wZW5tcGkiXSA9IHsKZGVwVCA9IHsKZGVwQSA9IHsKewpzbiA9ICJkZXZlbC9jdWRhIiwKdmVyc2lvbiA9IHsKa2luZCA9ICJmaXhlZCIsCnZhbHVlID0gIjEyLjgiLAp9LAp9LAp9LAp9LApmbiA9ICIvb3B0L2J3aHBjL2NvbW1v;' export '_ModuleTable002_;' '_ModuleTable003_=bi9tb2R1bGVmaWxlcy9tcGkvb3Blbm1waS81LjAuOC1nbnUtMTUuMi5sdWEiLApmdWxsTmFtZSA9ICJtcGkvb3Blbm1waS81LjAuOC1nbnUtMTUuMiIsCmxvYWRPcmRlciA9IDMsCnByb3BUID0ge30sCnN0YWNrRGVwdGggPSAwLApzdGF0dXMgPSAiYWN0aXZlIiwKdXNlck5hbWUgPSAibXBpL29wZW5tcGkvNS4wLjgtZ251LTE1LjIiLAp3ViA9ICIwMDAwMDAwMDUuMDAwMDAwMDAwLjAwMDAwMDAwOC4qZ251Lip6ZmluYWwtLjAwMDAwMDAxNS4wMDAwMDAwMDIuKnpmaW5hbCIsCn0sCn0sCm1wYXRoQSA9IHsKIi9vcHQvYndocGMvZnIvbW9kdWxlZmlsZXMiLCAiL29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMiLAp9LApzeXN0ZW1CYXNlTVBBVEggPSAiL29wdC9id2hwYy9m;' export '_ModuleTable003_;' '_ModuleTable004_=ci9tb2R1bGVmaWxlczovb3B0L2J3aHBjL2NvbW1vbi9tb2R1bGVmaWxlcyIsCn0K;' export '_ModuleTable004_;' '_ModuleTable_Sz_=4;' export '_ModuleTable_Sz_;'
+++ MODULEPATH=/opt/bwhpc/fr/modulefiles:/opt/bwhpc/common/modulefiles
+++ export MODULEPATH
+++ _ModuleTable001_=X01vZHVsZVRhYmxlXyA9IHsKTVR2ZXJzaW9uID0gMywKY19yZWJ1aWxkVGltZSA9IGZhbHNlLApjX3Nob3J0VGltZSA9IGZhbHNlLApkZXB0aFQgPSB7fSwKZmFtaWx5ID0gewptcGkgPSAibXBpL29wZW5tcGkiLAp9LAptVCA9IHsKWyJjb21waWxlci9nbnUiXSA9IHsKZm4gPSAiL29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMvY29tcGlsZXIvZ251LzE1LjIubHVhIiwKZnVsbE5hbWUgPSAiY29tcGlsZXIvZ251LzE1LjIiLApsb2FkT3JkZXIgPSAxLApwcm9wVCA9IHt9LApzdGFja0RlcHRoID0gMCwKc3RhdHVzID0gImFjdGl2ZSIsCnVzZXJOYW1lID0gImNvbXBpbGVyL2dudS8xNS4yIiwKd1YgPSAiMDAwMDAwMDE1LjAwMDAwMDAwMi4qemZpbmFsIiwKfSwKWyJkZXZl
+++ export _ModuleTable001_
+++ _ModuleTable002_=bC9jdWRhIl0gPSB7CmZuID0gIi9vcHQvYndocGMvY29tbW9uL21vZHVsZWZpbGVzL2RldmVsL2N1ZGEvMTIuOC5sdWEiLApmdWxsTmFtZSA9ICJkZXZlbC9jdWRhLzEyLjgiLApsb2FkT3JkZXIgPSAyLApwcm9wVCA9IHt9LApyZWZfY291bnQgPSAxLApzdGFja0RlcHRoID0gMSwKc3RhdHVzID0gImFjdGl2ZSIsCnVzZXJOYW1lID0gImRldmVsL2N1ZGEvMTIuOCIsCndWID0gIjAwMDAwMDAxMi4wMDAwMDAwMDguKnpmaW5hbCIsCn0sClsibXBpL29wZW5tcGkiXSA9IHsKZGVwVCA9IHsKZGVwQSA9IHsKewpzbiA9ICJkZXZlbC9jdWRhIiwKdmVyc2lvbiA9IHsKa2luZCA9ICJmaXhlZCIsCnZhbHVlID0gIjEyLjgiLAp9LAp9LAp9LAp9LApmbiA9ICIvb3B0L2J3aHBjL2NvbW1v
+++ export _ModuleTable002_
+++ _ModuleTable003_=bi9tb2R1bGVmaWxlcy9tcGkvb3Blbm1waS81LjAuOC1nbnUtMTUuMi5sdWEiLApmdWxsTmFtZSA9ICJtcGkvb3Blbm1waS81LjAuOC1nbnUtMTUuMiIsCmxvYWRPcmRlciA9IDMsCnByb3BUID0ge30sCnN0YWNrRGVwdGggPSAwLApzdGF0dXMgPSAiYWN0aXZlIiwKdXNlck5hbWUgPSAibXBpL29wZW5tcGkvNS4wLjgtZ251LTE1LjIiLAp3ViA9ICIwMDAwMDAwMDUuMDAwMDAwMDAwLjAwMDAwMDAwOC4qZ251Lip6ZmluYWwtLjAwMDAwMDAxNS4wMDAwMDAwMDIuKnpmaW5hbCIsCn0sCn0sCm1wYXRoQSA9IHsKIi9vcHQvYndocGMvZnIvbW9kdWxlZmlsZXMiLCAiL29wdC9id2hwYy9jb21tb24vbW9kdWxlZmlsZXMiLAp9LApzeXN0ZW1CYXNlTVBBVEggPSAiL29wdC9id2hwYy9m
+++ export _ModuleTable003_
+++ _ModuleTable004_=ci9tb2R1bGVmaWxlczovb3B0L2J3aHBjL2NvbW1vbi9tb2R1bGVmaWxlcyIsCn0K
+++ export _ModuleTable004_
+++ _ModuleTable_Sz_=4
+++ export _ModuleTable_Sz_
++ echo ''
++ echo '--- [ node hardware snapshot ] -------------------------------------------------'
++ lscpu
++ grep -E 'Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3'
++ numactl --hardware
++ free -h
++ echo ''
++ n=1000
++ h=125
+++ awk -v n=1000 'BEGIN { printf "%.2f", n * 0.01 }'
++ length=10.00
+++ awk -v h=125 'BEGIN { printf "%.2f", h * 0.01 }'
++ height=1.25
+++ awk -v n=1000 'BEGIN { printf "%.2f", 2 * n * 0.01 }'
++ tankLength=20.00
+++ awk -v h=125 'BEGIN { printf "%.2f", 2 * h * 0.01 }'
++ tankHeight=2.50
+++ awk -v n=1000 'BEGIN { printf "%.2f", -n * 0.01 }'
+++ awk -v n=1000 'BEGIN { printf "%.2f", -0.5 * n * 0.01 }'
++ origin='[-10.00,0.0,-5.00]'
++ rcAll=0
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=2
++ coresPerRank=48
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=48
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 2 cores
++ exportDir=TUNE_cpu_N001_R002_cores
++ echo '--- [ run TUNE_cpu_N001_R002_cores: 2 ranks/node x 48 cores x 1 threads, cpu binding cores, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 01:11:58'
++ srun --nodes=1 --ntasks=2 --ntasks-per-node=2 --cpus-per-task=48 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=48 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R002_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3087438]: mask 0xffffffffffff000000000000ffffffffffff set
+cpu-bind=MASK - uc3n030, task  1  1 [3087439]: mask 0xffffffffffff000000000000ffffffffffff000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=48
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 2 threads
++ exportDir=TUNE_cpu_N001_R002_threads
++ echo '--- [ run TUNE_cpu_N001_R002_threads: 2 ranks/node x 48 cores x 1 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 01:18:17'
++ srun --nodes=1 --ntasks=2 --ntasks-per-node=2 --cpus-per-task=48 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=48 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R002_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3087961]: mask 0xffffffffffff set
+cpu-bind=MASK - uc3n030, task  1  1 [3087962]: mask 0xffffffffffff000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=96
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 2 smt
++ exportDir=TUNE_cpu_N001_R002_smt
++ echo '--- [ run TUNE_cpu_N001_R002_smt: 2 ranks/node x 48 cores x 2 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 01:24:32'
++ srun --nodes=1 --ntasks=2 --ntasks-per-node=2 --cpus-per-task=96 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=96 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R002_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+srun: Job step's --cpus-per-task value exceeds that of job (96 > 48). Job step may never run.
+cpu-bind=MASK - uc3n030, task  0  0 [3088459]: mask 0xffffffffffff000000000000ffffffffffff set
+cpu-bind=MASK - uc3n030, task  1  1 [3088460]: mask 0xffffffffffff000000000000ffffffffffff000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=4
++ coresPerRank=24
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=24
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 4 cores
++ exportDir=TUNE_cpu_N001_R004_cores
++ echo '--- [ run TUNE_cpu_N001_R004_cores: 4 ranks/node x 24 cores x 1 threads, cpu binding cores, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 01:31:06'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R004_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3089076]: mask 0xffffff000000000000000000ffffff set
+cpu-bind=MASK - uc3n030, task  1  1 [3089077]: mask 0xffffff000000000000000000ffffff000000 set
+cpu-bind=MASK - uc3n030, task  2  2 [3089078]: mask 0xffffff000000000000000000ffffff000000000000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3089079]: mask 0xffffff000000000000000000ffffff000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=24
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 4 threads
++ exportDir=TUNE_cpu_N001_R004_threads
++ echo '--- [ run TUNE_cpu_N001_R004_threads: 4 ranks/node x 24 cores x 1 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 01:37:11'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R004_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3089569]: mask 0xffffff set
+cpu-bind=MASK - uc3n030, task  1  1 [3089570]: mask 0xffffff000000 set
+cpu-bind=MASK - uc3n030, task  2  2 [3089571]: mask 0xffffff000000000000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3089572]: mask 0xffffff000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=48
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 4 smt
++ exportDir=TUNE_cpu_N001_R004_smt
++ echo '--- [ run TUNE_cpu_N001_R004_smt: 4 ranks/node x 24 cores x 2 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 01:43:20'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=48 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=48 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R004_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3090079]: mask 0xffffff000000000000000000ffffff set
+cpu-bind=MASK - uc3n030, task  1  1 [3090080]: mask 0xffffff000000000000000000ffffff000000 set
+cpu-bind=MASK - uc3n030, task  2  2 [3090081]: mask 0xffffff000000000000000000ffffff000000000000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3090082]: mask 0xffffff000000000000000000ffffff000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=8
++ coresPerRank=12
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=12
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 8 cores
++ exportDir=TUNE_cpu_N001_R008_cores
++ echo '--- [ run TUNE_cpu_N001_R008_cores: 8 ranks/node x 12 cores x 1 threads, cpu binding cores, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 01:49:16'
++ srun --nodes=1 --ntasks=8 --ntasks-per-node=8 --cpus-per-task=12 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=12 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R008_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3090673]: mask 0xfff000000000000000000000fff set
+cpu-bind=MASK - uc3n030, task  1  1 [3090674]: mask 0xfff000000000000000000000fff000 set
+cpu-bind=MASK - uc3n030, task  2  2 [3090675]: mask 0xfff000000000000000000000fff000000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3090676]: mask 0xfff000000000000000000000fff000000000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3090677]: mask 0xfff000000000000000000000fff000000000000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3090678]: mask 0xfff000000000000000000000fff000000000000000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3090679]: mask 0xfff000000000000000000000fff000000000000000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3090680]: mask 0xfff000000000000000000000fff000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=12
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 8 threads
++ exportDir=TUNE_cpu_N001_R008_threads
++ echo '--- [ run TUNE_cpu_N001_R008_threads: 8 ranks/node x 12 cores x 1 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 01:55:11'
++ srun --nodes=1 --ntasks=8 --ntasks-per-node=8 --cpus-per-task=12 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=12 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R008_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3091197]: mask 0xfff set
+cpu-bind=MASK - uc3n030, task  1  1 [3091198]: mask 0xfff000 set
+cpu-bind=MASK - uc3n030, task  2  2 [3091199]: mask 0xfff000000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3091200]: mask 0xfff000000000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3091201]: mask 0xfff000000000000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3091202]: mask 0xfff000000000000000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3091203]: mask 0xfff000000000000000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3091204]: mask 0xfff000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=24
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 8 smt
++ exportDir=TUNE_cpu_N001_R008_smt
++ echo '--- [ run TUNE_cpu_N001_R008_smt: 8 ranks/node x 12 cores x 2 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 02:01:08'
++ srun --nodes=1 --ntasks=8 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R008_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3091747]: mask 0xfff000000000000000000000fff set
+cpu-bind=MASK - uc3n030, task  1  1 [3091748]: mask 0xfff000000000000000000000fff000 set
+cpu-bind=MASK - uc3n030, task  2  2 [3091749]: mask 0xfff000000000000000000000fff000000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3091750]: mask 0xfff000000000000000000000fff000000000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3091751]: mask 0xfff000000000000000000000fff000000000000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3091752]: mask 0xfff000000000000000000000fff000000000000000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3091753]: mask 0xfff000000000000000000000fff000000000000000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3091754]: mask 0xfff000000000000000000000fff000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=12
++ coresPerRank=8
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=8
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 12 cores
++ exportDir=TUNE_cpu_N001_R012_cores
++ echo '--- [ run TUNE_cpu_N001_R012_cores: 12 ranks/node x 8 cores x 1 threads, cpu binding cores, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 02:06:53'
++ srun --nodes=1 --ntasks=12 --ntasks-per-node=12 --cpus-per-task=8 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=8 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R012_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3092345]: mask 0xff0000000000000000000000ff set
+cpu-bind=MASK - uc3n030, task  1  1 [3092346]: mask 0xff0000000000000000000000ff00 set
+cpu-bind=MASK - uc3n030, task  2  2 [3092347]: mask 0xff0000000000000000000000ff0000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3092348]: mask 0xff0000000000000000000000ff000000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3092349]: mask 0xff0000000000000000000000ff00000000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3092350]: mask 0xff0000000000000000000000ff0000000000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3092351]: mask 0xff0000000000000000000000ff000000000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3092352]: mask 0xff0000000000000000000000ff00000000000000 set
+cpu-bind=MASK - uc3n030, task  8  8 [3092353]: mask 0xff0000000000000000000000ff0000000000000000 set
+cpu-bind=MASK - uc3n030, task  9  9 [3092354]: mask 0xff0000000000000000000000ff000000000000000000 set
+cpu-bind=MASK - uc3n030, task 10 10 [3092355]: mask 0xff0000000000000000000000ff00000000000000000000 set
+cpu-bind=MASK - uc3n030, task 11 11 [3092356]: mask 0xff0000000000000000000000ff0000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=8
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 12 threads
++ exportDir=TUNE_cpu_N001_R012_threads
++ echo '--- [ run TUNE_cpu_N001_R012_threads: 12 ranks/node x 8 cores x 1 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 02:13:56'
++ srun --nodes=1 --ntasks=12 --ntasks-per-node=12 --cpus-per-task=8 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=8 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R012_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3092959]: mask 0xff set
+cpu-bind=MASK - uc3n030, task  1  1 [3092960]: mask 0xff00 set
+cpu-bind=MASK - uc3n030, task  2  2 [3092961]: mask 0xff0000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3092962]: mask 0xff000000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3092963]: mask 0xff00000000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3092964]: mask 0xff0000000000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3092965]: mask 0xff000000000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3092966]: mask 0xff00000000000000 set
+cpu-bind=MASK - uc3n030, task  8  8 [3092967]: mask 0xff0000000000000000 set
+cpu-bind=MASK - uc3n030, task  9  9 [3092968]: mask 0xff000000000000000000 set
+cpu-bind=MASK - uc3n030, task 10 10 [3092969]: mask 0xff00000000000000000000 set
+cpu-bind=MASK - uc3n030, task 11 11 [3092970]: mask 0xff0000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=16
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 12 smt
++ exportDir=TUNE_cpu_N001_R012_smt
++ echo '--- [ run TUNE_cpu_N001_R012_smt: 12 ranks/node x 8 cores x 2 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 02:19:56'
++ srun --nodes=1 --ntasks=12 --ntasks-per-node=12 --cpus-per-task=16 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=16 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R012_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3093521]: mask 0xff0000000000000000000000ff set
+cpu-bind=MASK - uc3n030, task  1  1 [3093522]: mask 0xff0000000000000000000000ff00 set
+cpu-bind=MASK - uc3n030, task  2  2 [3093523]: mask 0xff0000000000000000000000ff0000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3093524]: mask 0xff0000000000000000000000ff000000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3093525]: mask 0xff0000000000000000000000ff00000000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3093526]: mask 0xff0000000000000000000000ff0000000000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3093527]: mask 0xff0000000000000000000000ff000000000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3093528]: mask 0xff0000000000000000000000ff00000000000000 set
+cpu-bind=MASK - uc3n030, task  8  8 [3093529]: mask 0xff0000000000000000000000ff0000000000000000 set
+cpu-bind=MASK - uc3n030, task  9  9 [3093530]: mask 0xff0000000000000000000000ff000000000000000000 set
+cpu-bind=MASK - uc3n030, task 10 10 [3093531]: mask 0xff0000000000000000000000ff00000000000000000000 set
+cpu-bind=MASK - uc3n030, task 11 11 [3093532]: mask 0xff0000000000000000000000ff0000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=16
++ coresPerRank=6
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=6
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 16 cores
++ exportDir=TUNE_cpu_N001_R016_cores
++ echo '--- [ run TUNE_cpu_N001_R016_cores: 16 ranks/node x 6 cores x 1 threads, cpu binding cores, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 02:25:43'
++ srun --nodes=1 --ntasks=16 --ntasks-per-node=16 --cpus-per-task=6 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=6 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R016_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3094171]: mask 0x3f00000000000000000000003f set
+cpu-bind=MASK - uc3n030, task  1  1 [3094172]: mask 0xfc0000000000000000000000fc0 set
+cpu-bind=MASK - uc3n030, task  2  2 [3094173]: mask 0x3f00000000000000000000003f000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3094174]: mask 0xfc0000000000000000000000fc0000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3094175]: mask 0x3f00000000000000000000003f000000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3094176]: mask 0xfc0000000000000000000000fc0000000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3094177]: mask 0x3f00000000000000000000003f000000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3094178]: mask 0xfc0000000000000000000000fc0000000000 set
+cpu-bind=MASK - uc3n030, task  8  8 [3094179]: mask 0x3f00000000000000000000003f000000000000 set
+cpu-bind=MASK - uc3n030, task  9  9 [3094180]: mask 0xfc0000000000000000000000fc0000000000000 set
+cpu-bind=MASK - uc3n030, task 10 10 [3094181]: mask 0x3f00000000000000000000003f000000000000000 set
+cpu-bind=MASK - uc3n030, task 11 11 [3094182]: mask 0xfc0000000000000000000000fc0000000000000000 set
+cpu-bind=MASK - uc3n030, task 12 12 [3094183]: mask 0x3f00000000000000000000003f000000000000000000 set
+cpu-bind=MASK - uc3n030, task 13 13 [3094184]: mask 0xfc0000000000000000000000fc0000000000000000000 set
+cpu-bind=MASK - uc3n030, task 14 14 [3094185]: mask 0x3f00000000000000000000003f000000000000000000000 set
+cpu-bind=MASK - uc3n030, task 15 15 [3094186]: mask 0xfc0000000000000000000000fc0000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=6
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 16 threads
++ exportDir=TUNE_cpu_N001_R016_threads
++ echo '--- [ run TUNE_cpu_N001_R016_threads: 16 ranks/node x 6 cores x 1 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 02:31:35'
++ srun --nodes=1 --ntasks=16 --ntasks-per-node=16 --cpus-per-task=6 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=6 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R016_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3094761]: mask 0x3f set
+cpu-bind=MASK - uc3n030, task  1  1 [3094762]: mask 0xfc0 set
+cpu-bind=MASK - uc3n030, task  2  2 [3094763]: mask 0x3f000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3094764]: mask 0xfc0000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3094765]: mask 0x3f000000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3094766]: mask 0xfc0000000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3094767]: mask 0x3f000000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3094768]: mask 0xfc0000000000 set
+cpu-bind=MASK - uc3n030, task  8  8 [3094769]: mask 0x3f000000000000 set
+cpu-bind=MASK - uc3n030, task  9  9 [3094770]: mask 0xfc0000000000000 set
+cpu-bind=MASK - uc3n030, task 10 10 [3094771]: mask 0x3f000000000000000 set
+cpu-bind=MASK - uc3n030, task 11 11 [3094772]: mask 0xfc0000000000000000 set
+cpu-bind=MASK - uc3n030, task 12 12 [3094773]: mask 0x3f000000000000000000 set
+cpu-bind=MASK - uc3n030, task 13 13 [3094774]: mask 0xfc0000000000000000000 set
+cpu-bind=MASK - uc3n030, task 14 14 [3094775]: mask 0x3f000000000000000000000 set
+cpu-bind=MASK - uc3n030, task 15 15 [3094776]: mask 0xfc0000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=12
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 16 smt
++ exportDir=TUNE_cpu_N001_R016_smt
++ echo '--- [ run TUNE_cpu_N001_R016_smt: 16 ranks/node x 6 cores x 2 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 02:37:28'
++ srun --nodes=1 --ntasks=16 --ntasks-per-node=16 --cpus-per-task=12 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=12 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R016_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3095339]: mask 0x3f00000000000000000000003f set
+cpu-bind=MASK - uc3n030, task  1  1 [3095340]: mask 0xfc0000000000000000000000fc0 set
+cpu-bind=MASK - uc3n030, task  2  2 [3095341]: mask 0x3f00000000000000000000003f000 set
+cpu-bind=MASK - uc3n030, task  3  3 [3095342]: mask 0xfc0000000000000000000000fc0000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3095343]: mask 0x3f00000000000000000000003f000000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3095344]: mask 0xfc0000000000000000000000fc0000000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3095345]: mask 0x3f00000000000000000000003f000000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3095346]: mask 0xfc0000000000000000000000fc0000000000 set
+cpu-bind=MASK - uc3n030, task  8  8 [3095347]: mask 0x3f00000000000000000000003f000000000000 set
+cpu-bind=MASK - uc3n030, task  9  9 [3095348]: mask 0xfc0000000000000000000000fc0000000000000 set
+cpu-bind=MASK - uc3n030, task 10 10 [3095349]: mask 0x3f00000000000000000000003f000000000000000 set
+cpu-bind=MASK - uc3n030, task 11 11 [3095350]: mask 0xfc0000000000000000000000fc0000000000000000 set
+cpu-bind=MASK - uc3n030, task 12 12 [3095351]: mask 0x3f00000000000000000000003f000000000000000000 set
+cpu-bind=MASK - uc3n030, task 13 13 [3095352]: mask 0xfc0000000000000000000000fc0000000000000000000 set
+cpu-bind=MASK - uc3n030, task 14 14 [3095353]: mask 0x3f00000000000000000000003f000000000000000000000 set
+cpu-bind=MASK - uc3n030, task 15 15 [3095354]: mask 0xfc0000000000000000000000fc0000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=24
++ coresPerRank=4
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=cores
++ cpusPerRank=4
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 24 cores
++ exportDir=TUNE_cpu_N001_R024_cores
++ echo '--- [ run TUNE_cpu_N001_R024_cores: 24 ranks/node x 4 cores x 1 threads, cpu binding cores, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 02:43:10'
++ srun --nodes=1 --ntasks=24 --ntasks-per-node=24 --cpus-per-task=4 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=4 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R024_cores --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3096003]: mask 0xf00000000000000000000000f set
+cpu-bind=MASK - uc3n030, task  1  1 [3096004]: mask 0xf00000000000000000000000f0 set
+cpu-bind=MASK - uc3n030, task  2  2 [3096005]: mask 0xf00000000000000000000000f00 set
+cpu-bind=MASK - uc3n030, task  3  3 [3096006]: mask 0xf00000000000000000000000f000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3096007]: mask 0xf00000000000000000000000f0000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3096008]: mask 0xf00000000000000000000000f00000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3096009]: mask 0xf00000000000000000000000f000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3096010]: mask 0xf00000000000000000000000f0000000 set
+cpu-bind=MASK - uc3n030, task  8  8 [3096011]: mask 0xf00000000000000000000000f00000000 set
+cpu-bind=MASK - uc3n030, task  9  9 [3096012]: mask 0xf00000000000000000000000f000000000 set
+cpu-bind=MASK - uc3n030, task 10 10 [3096013]: mask 0xf00000000000000000000000f0000000000 set
+cpu-bind=MASK - uc3n030, task 11 11 [3096014]: mask 0xf00000000000000000000000f00000000000 set
+cpu-bind=MASK - uc3n030, task 12 12 [3096015]: mask 0xf00000000000000000000000f000000000000 set
+cpu-bind=MASK - uc3n030, task 13 13 [3096016]: mask 0xf00000000000000000000000f0000000000000 set
+cpu-bind=MASK - uc3n030, task 14 14 [3096017]: mask 0xf00000000000000000000000f00000000000000 set
+cpu-bind=MASK - uc3n030, task 15 15 [3096018]: mask 0xf00000000000000000000000f000000000000000 set
+cpu-bind=MASK - uc3n030, task 16 16 [3096019]: mask 0xf00000000000000000000000f0000000000000000 set
+cpu-bind=MASK - uc3n030, task 17 17 [3096020]: mask 0xf00000000000000000000000f00000000000000000 set
+cpu-bind=MASK - uc3n030, task 18 18 [3096021]: mask 0xf00000000000000000000000f000000000000000000 set
+cpu-bind=MASK - uc3n030, task 19 19 [3096022]: mask 0xf00000000000000000000000f0000000000000000000 set
+cpu-bind=MASK - uc3n030, task 20 20 [3096023]: mask 0xf00000000000000000000000f00000000000000000000 set
+cpu-bind=MASK - uc3n030, task 21 21 [3096024]: mask 0xf00000000000000000000000f000000000000000000000 set
+cpu-bind=MASK - uc3n030, task 22 22 [3096025]: mask 0xf00000000000000000000000f0000000000000000000000 set
+cpu-bind=MASK - uc3n030, task 23 23 [3096026]: mask 0xf00000000000000000000000f00000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=1
++ cpuBind=threads
++ cpusPerRank=4
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 24 threads
++ exportDir=TUNE_cpu_N001_R024_threads
++ echo '--- [ run TUNE_cpu_N001_R024_threads: 24 ranks/node x 4 cores x 1 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 02:50:46'
++ srun --nodes=1 --ntasks=24 --ntasks-per-node=24 --cpus-per-task=4 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=4 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R024_threads --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3096829]: mask 0xf set
+cpu-bind=MASK - uc3n030, task  1  1 [3096830]: mask 0xf0 set
+cpu-bind=MASK - uc3n030, task  2  2 [3096831]: mask 0xf00 set
+cpu-bind=MASK - uc3n030, task  3  3 [3096832]: mask 0xf000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3096833]: mask 0xf0000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3096834]: mask 0xf00000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3096835]: mask 0xf000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3096836]: mask 0xf0000000 set
+cpu-bind=MASK - uc3n030, task  8  8 [3096837]: mask 0xf00000000 set
+cpu-bind=MASK - uc3n030, task  9  9 [3096838]: mask 0xf000000000 set
+cpu-bind=MASK - uc3n030, task 10 10 [3096839]: mask 0xf0000000000 set
+cpu-bind=MASK - uc3n030, task 11 11 [3096840]: mask 0xf00000000000 set
+cpu-bind=MASK - uc3n030, task 12 12 [3096841]: mask 0xf000000000000 set
+cpu-bind=MASK - uc3n030, task 13 13 [3096842]: mask 0xf0000000000000 set
+cpu-bind=MASK - uc3n030, task 14 14 [3096843]: mask 0xf00000000000000 set
+cpu-bind=MASK - uc3n030, task 15 15 [3096844]: mask 0xf000000000000000 set
+cpu-bind=MASK - uc3n030, task 16 16 [3096845]: mask 0xf0000000000000000 set
+cpu-bind=MASK - uc3n030, task 17 17 [3096846]: mask 0xf00000000000000000 set
+cpu-bind=MASK - uc3n030, task 18 18 [3096847]: mask 0xf000000000000000000 set
+cpu-bind=MASK - uc3n030, task 19 19 [3096848]: mask 0xf0000000000000000000 set
+cpu-bind=MASK - uc3n030, task 20 20 [3096849]: mask 0xf00000000000000000000 set
+cpu-bind=MASK - uc3n030, task 21 21 [3096850]: mask 0xf000000000000000000000 set
+cpu-bind=MASK - uc3n030, task 22 22 [3096851]: mask 0xf0000000000000000000000 set
+cpu-bind=MASK - uc3n030, task 23 23 [3096852]: mask 0xf00000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for runMode in "${runModes[@]}"
++ case "$runMode" in
++ threadsPerCore=2
++ cpuBind=threads
++ cpusPerRank=8
+++ printf TUNE_cpu_N%03d_R%03d_%s 1 24 smt
++ exportDir=TUNE_cpu_N001_R024_smt
++ echo '--- [ run TUNE_cpu_N001_R024_smt: 24 ranks/node x 4 cores x 2 threads, cpu binding threads, fluid 10.00 x 1.25 x 10.00 m, tank 20.00 x 2.50 x 10.00 m ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-11 02:56:46'
++ srun --nodes=1 --ntasks=24 --ntasks-per-node=24 --cpus-per-task=8 --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/SS --sim maxSteps=200 --sim maxThreadsSim=8 --sim distHaloMode=0 --sim exportDir=TUNE_cpu_N001_R024_smt --scene 'BreakingDam.fluid.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.fluid.uLen=10.00 --scene BreakingDam.fluid.vLen=1.25 --scene BreakingDam.fluid.wLen=10.00 --scene 'BreakingDam.container.origin=[-10.00,0.0,-5.00]' --scene BreakingDam.container.uLen=20.00 --scene BreakingDam.container.vLen=2.50 --scene BreakingDam.container.wLen=10.00
+cpu-bind=MASK - uc3n030, task  0  0 [3097490]: mask 0xf00000000000000000000000f set
+cpu-bind=MASK - uc3n030, task  1  1 [3097491]: mask 0xf00000000000000000000000f0 set
+cpu-bind=MASK - uc3n030, task  2  2 [3097492]: mask 0xf00000000000000000000000f00 set
+cpu-bind=MASK - uc3n030, task  3  3 [3097493]: mask 0xf00000000000000000000000f000 set
+cpu-bind=MASK - uc3n030, task  4  4 [3097494]: mask 0xf00000000000000000000000f0000 set
+cpu-bind=MASK - uc3n030, task  5  5 [3097495]: mask 0xf00000000000000000000000f00000 set
+cpu-bind=MASK - uc3n030, task  6  6 [3097496]: mask 0xf00000000000000000000000f000000 set
+cpu-bind=MASK - uc3n030, task  7  7 [3097497]: mask 0xf00000000000000000000000f0000000 set
+cpu-bind=MASK - uc3n030, task  8  8 [3097498]: mask 0xf00000000000000000000000f00000000 set
+cpu-bind=MASK - uc3n030, task  9  9 [3097499]: mask 0xf00000000000000000000000f000000000 set
+cpu-bind=MASK - uc3n030, task 10 10 [3097500]: mask 0xf00000000000000000000000f0000000000 set
+cpu-bind=MASK - uc3n030, task 11 11 [3097501]: mask 0xf00000000000000000000000f00000000000 set
+cpu-bind=MASK - uc3n030, task 12 12 [3097502]: mask 0xf00000000000000000000000f000000000000 set
+cpu-bind=MASK - uc3n030, task 13 13 [3097503]: mask 0xf00000000000000000000000f0000000000000 set
+cpu-bind=MASK - uc3n030, task 14 14 [3097504]: mask 0xf00000000000000000000000f00000000000000 set
+cpu-bind=MASK - uc3n030, task 15 15 [3097505]: mask 0xf00000000000000000000000f000000000000000 set
+cpu-bind=MASK - uc3n030, task 16 16 [3097506]: mask 0xf00000000000000000000000f0000000000000000 set
+cpu-bind=MASK - uc3n030, task 17 17 [3097507]: mask 0xf00000000000000000000000f00000000000000000 set
+cpu-bind=MASK - uc3n030, task 18 18 [3097508]: mask 0xf00000000000000000000000f000000000000000000 set
+cpu-bind=MASK - uc3n030, task 19 19 [3097509]: mask 0xf00000000000000000000000f0000000000000000000 set
+cpu-bind=MASK - uc3n030, task 20 20 [3097510]: mask 0xf00000000000000000000000f00000000000000000000 set
+cpu-bind=MASK - uc3n030, task 21 21 [3097511]: mask 0xf00000000000000000000000f000000000000000000000 set
+cpu-bind=MASK - uc3n030, task 22 22 [3097512]: mask 0xf00000000000000000000000f0000000000000000000000 set
+cpu-bind=MASK - uc3n030, task 23 23 [3097513]: mask 0xf00000000000000000000000f00000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ echo '--- [ job completion ] ---------------------------------------------------------'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'finish time          = 2026-12-11 03:02:31'
++ echo 'exit code            = 0'
++ exit 0
