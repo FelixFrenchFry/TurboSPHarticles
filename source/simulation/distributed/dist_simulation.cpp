@@ -823,6 +823,7 @@ bool DistSimulationMgr::RunSim()
 		FinalizeBenchMemMeasurements();
 		AppendLatestMemoryMetricsLog();
 		AppendLatestBenchmarkMetricsLog();
+		AppendLatestDistParticleMetricsLog();
 
 		if (runOk) { MarkTrace(Trace::TraceStage::Dist_ProgressReport); }
 		DisplayMemoryUsageStats(params, simStep_ == startStep + 1);
@@ -2069,6 +2070,40 @@ void DistSimulationMgr::AppendLatestBenchmarkMetricsLog() const
 	if (!loggingMgr_.IsActive()) { return; }
 
 	loggingMgr_.AppendBenchmarkRecord(benchmarksTracker_->GetCurrentRecord());
+}
+
+void DistSimulationMgr::AppendLatestDistParticleMetricsLog() const
+{
+	if (!loggingMgr_.IsActive()) { return; }
+
+	Export::DistParticleRecordStep record{};
+	record.simStep = simStep_;
+	record.simTime = simTime_;
+
+	record.N_ownedF = particleStateF_.N_owned;
+	record.N_outerF = particleStateF_.N_outer;
+	record.N_haloF = particleStateF_.N_halo;
+	record.N_ownedB = particleStateB_.N_owned;
+	record.N_haloB = particleStateB_.N_halo;
+	record.N_ownedR = particleStateR_.N_owned;
+	record.N_haloR = particleStateR_.N_halo;
+
+	const ParticleRedistributionStats& redistributionStats =
+		particleRedistributionMgr_.GetStats();
+	record.N_sentMigratedF = redistributionStats.N_sentOwnedF;
+	record.N_recvMigratedF = redistributionStats.N_recvOwnedF;
+	record.N_sentMigratedB = redistributionStats.N_sentOwnedB;
+	record.N_recvMigratedB = redistributionStats.N_recvOwnedB;
+	record.N_sentMigratedR = redistributionStats.N_sentOwnedR;
+	record.N_recvMigratedR = redistributionStats.N_recvOwnedR;
+	record.N_sentHaloF = redistributionStats.N_sentHaloF;
+	record.N_recvHaloF = redistributionStats.N_recvHaloF;
+	record.N_sentHaloB = redistributionStats.N_sentHaloB;
+	record.N_recvHaloB = redistributionStats.N_recvHaloB;
+	record.N_sentHaloR = redistributionStats.N_sentHaloR;
+	record.N_recvHaloR = redistributionStats.N_recvHaloR;
+
+	loggingMgr_.AppendDistParticleRecord(record);
 }
 
 void DistSimulationMgr::FillDistributedMemoryRecord(

@@ -188,6 +188,7 @@ namespace Dist
 		void AppendInitialMemoryMetricsLog() const;
 		void AppendLatestMemoryMetricsLog() const;
 		void AppendLatestBenchmarkMetricsLog() const;
+		void AppendLatestDistParticleMetricsLog() const;
 
 		// archives step metrics and reports root-level distributed diagnostics
 		void FillDistributedMemoryRecord(Mem::MemRecordStep& record) const;

@@ -42,6 +42,35 @@ namespace Export
 		int N_mpiRanks = 0;
 	};
 
+	// rank-local particle counts, migrations, halo volumes of one distributed sim step
+	struct DistParticleRecordStep
+	{
+		uint64_t simStep = 0;
+		double simTime = 0.0;
+
+		uint64_t N_ownedF = 0;
+		uint64_t N_outerF = 0;
+		uint64_t N_haloF = 0;
+		uint64_t N_ownedB = 0;
+		uint64_t N_haloB = 0;
+		uint64_t N_ownedR = 0;
+		uint64_t N_haloR = 0;
+
+		uint64_t N_sentMigratedF = 0;
+		uint64_t N_recvMigratedF = 0;
+		uint64_t N_sentMigratedB = 0;
+		uint64_t N_recvMigratedB = 0;
+		uint64_t N_sentMigratedR = 0;
+		uint64_t N_recvMigratedR = 0;
+
+		uint64_t N_sentHaloF = 0;
+		uint64_t N_recvHaloF = 0;
+		uint64_t N_sentHaloB = 0;
+		uint64_t N_recvHaloB = 0;
+		uint64_t N_sentHaloR = 0;
+		uint64_t N_recvHaloR = 0;
+	};
+
 	class LoggingMgr
 	{
 	public:
@@ -69,6 +98,8 @@ namespace Export
 
 		void AppendMemoryRecord(const Mem::MemRecordStep& record);
 
+		void AppendDistParticleRecord(const DistParticleRecordStep& record);
+
 		bool IsActive() const { return active_; }
 
 		const std::filesystem::path& GetRunDir() const { return runDir_; }
@@ -84,6 +115,7 @@ namespace Export
 
 		std::ofstream memoryMetricsCsv_{};
 		std::ofstream benchmarkMetricsCsv_{};
+		std::ofstream distParticleMetricsCsv_{};
 
 		bool active_ = false;
 		bool runMetaWritten_ = false;
@@ -91,6 +123,7 @@ namespace Export
 		bool CreateRunDirectory(uint64_t runIdx);
 		bool OpenBenchmarkMetricsCsv();
 		bool OpenMemoryMetricsCsv();
+		bool OpenDistParticleMetricsCsv();
 		bool WriteRunMeta(const std::string& configProfile,
 						  const std::string& paramsFile,
 						  const std::string& scenariosFile,
@@ -99,6 +132,7 @@ namespace Export
 						  const std::vector<std::string>& sceneOverrides) const;
 		void WriteBenchmarkMetricsHeader();
 		void WriteMemoryMetricsHeader();
+		void WriteDistParticleMetricsHeader();
 		void Disable();
 
 		static bool TryLoadConfigJson(const std::string& requestedRelPath,

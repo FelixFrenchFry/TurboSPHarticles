@@ -136,6 +136,26 @@ namespace Export
 			return false;
 		}
 
+		if (loggingOptions_.N_mpiRanks > 0)
+		{
+			if (!OpenDistParticleMetricsCsv())
+			{
+				SPDLOG_ERROR("Failed to open distributed particle metrics CSV for '{}'.",
+					runDir_.string());
+				Disable();
+				return false;
+			}
+
+			WriteDistParticleMetricsHeader();
+			if (!distParticleMetricsCsv_.good())
+			{
+				SPDLOG_ERROR("Failed to write distributed particle metrics CSV header for '{}'.",
+					runDir_.string());
+				Disable();
+				return false;
+			}
+		}
+
 		active_ = true;
 
 		if (logStatus)
@@ -159,6 +179,11 @@ namespace Export
 			benchmarkMetricsCsv_.flush();
 			benchmarkMetricsCsv_.close();
 		}
+		if (distParticleMetricsCsv_.is_open())
+		{
+			distParticleMetricsCsv_.flush();
+			distParticleMetricsCsv_.close();
+		}
 
 		active_ = false;
 		runMetaWritten_ = false;
@@ -170,24 +195,14 @@ namespace Export
 	{
 		if (!active_ || !benchmarkMetricsCsv_.is_open()) { return; }
 
-		const double constructionMs =
-			static_cast<double>(record.time[Bench::GetIdx(Bench::BenchOp::Neighbors_Construction)]) * 1e-6;
-		const double queryMs =
-			static_cast<double>(record.time[Bench::GetIdx(Bench::BenchOp::Neighbors_Query)]) * 1e-6;
-		const double totalMs =
-			static_cast<double>(record.time[Bench::GetIdx(Bench::BenchOp::Total)]) * 1e-6;
-		const double rigidStateUpdateMs =
-			static_cast<double>(record.time[Bench::GetIdx(Bench::BenchOp::Rigid_StateUpdate)]) * 1e-6;
-		const double rigidForceAccumMs =
-			static_cast<double>(record.time[Bench::GetIdx(Bench::BenchOp::Rigid_ForceAccumulation)]) * 1e-6;
-
 		benchmarkMetricsCsv_ << record.simStep << ','
-							 << std::setprecision(17) << record.simTime << ','
-							 << std::setprecision(17) << constructionMs << ','
-							 << std::setprecision(17) << queryMs << ','
-							 << std::setprecision(17) << totalMs << ','
-							 << std::setprecision(17) << rigidStateUpdateMs << ','
-							 << std::setprecision(17) << rigidForceAccumMs;
+							 << std::setprecision(17) << record.simTime;
+
+		for (const uint64_t timeNs : record.time)
+		{
+			benchmarkMetricsCsv_ << ','
+								 << std::setprecision(17) << static_cast<double>(timeNs) * 1e-6;
+		}
 
 		benchmarkMetricsCsv_ << '\n';
 		benchmarkMetricsCsv_.flush();
@@ -231,6 +246,7 @@ namespace Export
 		}
 
 		memoryMetricsCsv_ << ','
+						  << record.process.N_residentBytes << ','
 						  << record.process.N_peakResidentBytes << ','
 						  << record.device.N_residentBytes << ','
 						  << record.device.N_peakResidentBytes << ','
@@ -243,6 +259,43 @@ namespace Export
 		{
 			SPDLOG_ERROR("Failed while appending memory metrics to '{}'.",
 				(runDir_ / "memory_metrics.csv").string());
+			Disable();
+		}
+	}
+
+	void LoggingMgr::AppendDistParticleRecord(
+		const DistParticleRecordStep& record)
+	{
+		if (!active_ || !distParticleMetricsCsv_.is_open()) { return; }
+
+		distParticleMetricsCsv_ << record.simStep << ','
+								<< std::setprecision(17) << record.simTime << ','
+								<< record.N_ownedF << ','
+								<< record.N_outerF << ','
+								<< record.N_haloF << ','
+								<< record.N_ownedB << ','
+								<< record.N_haloB << ','
+								<< record.N_ownedR << ','
+								<< record.N_haloR << ','
+								<< record.N_sentMigratedF << ','
+								<< record.N_recvMigratedF << ','
+								<< record.N_sentMigratedB << ','
+								<< record.N_recvMigratedB << ','
+								<< record.N_sentMigratedR << ','
+								<< record.N_recvMigratedR << ','
+								<< record.N_sentHaloF << ','
+								<< record.N_recvHaloF << ','
+								<< record.N_sentHaloB << ','
+								<< record.N_recvHaloB << ','
+								<< record.N_sentHaloR << ','
+								<< record.N_recvHaloR
+								<< '\n';
+		distParticleMetricsCsv_.flush();
+
+		if (!distParticleMetricsCsv_.good())
+		{
+			SPDLOG_ERROR("Failed while appending distributed particle metrics to '{}'.",
+				(runDir_ / "dist_particle_metrics.csv").string());
 			Disable();
 		}
 	}
@@ -365,6 +418,21 @@ namespace Export
 		}
 
 		benchmarkMetricsCsv_.imbue(std::locale::classic());
+
+		return true;
+	}
+
+	bool LoggingMgr::OpenDistParticleMetricsCsv()
+	{
+		const std::filesystem::path csvPath = runDir_ / "dist_particle_metrics.csv";
+
+		distParticleMetricsCsv_.open(csvPath, std::ios::out | std::ios::trunc);
+		if (!distParticleMetricsCsv_.is_open())
+		{
+			return false;
+		}
+
+		distParticleMetricsCsv_.imbue(std::locale::classic());
 
 		return true;
 	}
@@ -519,7 +587,8 @@ namespace Export
 							  << spaceKey << "_total_allocBytes";
 		}
 
-		memoryMetricsCsv_ << ",process_peakResidentBytes"
+		memoryMetricsCsv_ << ",process_residentBytes"
+						  << ",process_peakResidentBytes"
 						  << ",device_residentBytes"
 						  << ",device_peakResidentBytes"
 						  << ",device_allocBytes"
@@ -530,9 +599,25 @@ namespace Export
 	{
 		if (!benchmarkMetricsCsv_.is_open()) { return; }
 
-		benchmarkMetricsCsv_
-			<< "simStep,simTime,construction_ms,query_ms,total_ms,"
-			<< "rigid_state_update_ms,rigid_force_accum_ms\n";
+		benchmarkMetricsCsv_ << "simStep,simTime";
+
+		for (const auto& def : Bench::Definitions)
+		{
+			benchmarkMetricsCsv_ << ',' << SanitizeCsvKey(def.name) << "_ms";
+		}
+
+		benchmarkMetricsCsv_ << '\n';
+	}
+
+	void LoggingMgr::WriteDistParticleMetricsHeader()
+	{
+		if (!distParticleMetricsCsv_.is_open()) { return; }
+
+		distParticleMetricsCsv_
+			<< "simStep,simTime,"
+			<< "ownedF,outerF,haloF,ownedB,haloB,ownedR,haloR,"
+			<< "sentMigratedF,recvMigratedF,sentMigratedB,recvMigratedB,sentMigratedR,recvMigratedR,"
+			<< "sentHaloF,recvHaloF,sentHaloB,recvHaloB,sentHaloR,recvHaloR\n";
 	}
 
 	void LoggingMgr::Disable()
@@ -544,6 +629,10 @@ namespace Export
 		if (benchmarkMetricsCsv_.is_open())
 		{
 			benchmarkMetricsCsv_.close();
+		}
+		if (distParticleMetricsCsv_.is_open())
+		{
+			distParticleMetricsCsv_.close();
 		}
 
 		active_ = false;
