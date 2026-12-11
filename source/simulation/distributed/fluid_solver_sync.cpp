@@ -445,6 +445,18 @@ void FluidSolverSyncMgr::EndFluidHaloExchange()
 	fluidFieldExchangePending_ = false;
 }
 
+void FluidSolverSyncMgr::ProgressFluidHaloExchange(
+	const uint32_t N_maxProgressCalls)
+{
+	if (!mpiContext_ || !fluidFieldExchangePending_) { return; }
+
+	const std::string progressContext = FluidSolverSyncContext(pendingPhase_);
+	for (uint32_t callIdx = 0; callIdx != N_maxProgressCalls; callIdx++)
+	{
+		if (mpiContext_->TestAll(requests_, progressContext.c_str())) { break; }
+	}
+}
+
 Sim::PressureSolveErrorSums FluidSolverSyncMgr::GlobalizePressureSolveErrorSums(
 	const Sim::PressureSolveErrorSums& localSums) const
 {

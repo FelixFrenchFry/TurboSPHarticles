@@ -4,6 +4,7 @@
 // external
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 #include <tbb/partitioner.h>
@@ -187,6 +188,13 @@ namespace Sim
 		static constexpr uint32_t particleAppendBlockSize_ = 4096;
 		static constexpr uint32_t solverSyncPackBlockSize_ = 2048;
 
+		// inner chunk slices of ranks whose single-halo exchange of one field sends or receives at least the minimum bytes
+		static constexpr uint32_t N_innerFluidChunkSlices_ = 2;
+		static constexpr uint64_t solverSyncProgressMinBytes_ = 16 * 1024;
+		// most back-to-back progress calls of a pending halo exchange before one slice
+		static constexpr uint32_t N_maxSolverSyncEarlyProgressCalls_ = 4; // first slice
+		static constexpr uint32_t N_maxSolverSyncProgressCalls_ = 32; // later slices
+
 		// computes rank-local statistics for all particles or active distributed particles,
 		// so records can be finalized locally OR aggregated across ranks before finalization
 		void ComputeStatisticsPartial(
@@ -219,6 +227,11 @@ namespace Sim
 			FluidSolverSyncPhase phase);
 		// waits for the pending halo exchange and writes the received values into the halo slots
 		void EndFluidFieldSync();
+		// computes the inner fluid chunks in slices, advancing a large pending halo exchange before every slice
+		// (the advances are timed as halo field exchange in place of the running compute operation)
+		void ComputeInnerFluidChunksWithSyncProgress(
+			Bench::BenchOp computeOp,
+			const std::function<void(std::span<const uint32_t> chunkIdxs, tbb::affinity_partitioner& affPart)>& compute);
 
 		// overwrites halo flags with the values held by their owning ranks
 		void SynchronizeFluidParticleFlagsToHalos(
@@ -288,6 +301,7 @@ namespace Sim
 			tbb::affinity_partitioner pressureAcc; // pressureAccChunkIdxs_
 			tbb::affinity_partitioner outer; // outerFluidChunkIdxs_
 			tbb::affinity_partitioner inner; // innerFluidChunkIdxs_
+			std::array<tbb::affinity_partitioner, N_innerFluidChunkSlices_> innerSlices; // slices of innerFluidChunkIdxs_
 		};
 		mutable std::unique_ptr<StepAffinityPartitioners> affinityParts_;
 
@@ -444,6 +458,7 @@ namespace Sim
 		std::array<std::span<float>, 3> solverSyncPendingFieldsF_{};
 		uint32_t N_solverSyncPendingFields_ = 0;
 		Base::DistHaloMode solverSyncPendingHaloExtent_ = Base::DistHaloMode::SingleHalo;
+		bool sliceInnerFluidChunks_ = false;
 		bool useDistributedStepWork_ = false;
 		bool integrateRigidBodies_ = true;
 		bool applyRigidBodyExternalForces_ = true;

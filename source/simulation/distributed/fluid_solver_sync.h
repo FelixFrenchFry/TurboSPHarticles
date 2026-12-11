@@ -69,6 +69,7 @@ namespace Dist
 			Base::DistHaloMode haloExtent,
 			Sim::FluidSolverSyncPhase phase) override;
 		void EndFluidHaloExchange() override;
+		void ProgressFluidHaloExchange(uint32_t N_maxProgressCalls) override;
 
 		// sums rank-local solver errors, normalization happens in the solver
 		Sim::PressureSolveErrorSums GlobalizePressureSolveErrorSums(

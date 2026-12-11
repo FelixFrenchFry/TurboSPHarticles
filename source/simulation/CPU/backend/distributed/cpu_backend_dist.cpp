@@ -1287,6 +1287,38 @@ void SimBackend_CPU::EndFluidFieldSync()
 	benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
 }
 
+void SimBackend_CPU::ComputeInnerFluidChunksWithSyncProgress(
+	const Bench::BenchOp computeOp,
+	const std::function<void(std::span<const uint32_t> chunkIdxs, tbb::affinity_partitioner& affPart)>& compute)
+{
+	// inner chunks of ranks with a small halo run in one piece
+	if (!sliceInnerFluidChunks_)
+	{
+		compute(innerFluidChunkIdxs_, affinityParts_->inner);
+		return;
+	}
+
+	const uint64_t N_innerChunks = innerFluidChunkIdxs_.size();
+	for (uint32_t sliceIdx = 0; sliceIdx != N_innerFluidChunkSlices_; sliceIdx++)
+	{
+		// every slice starts with progress calls, a short early poll before the first one
+		const uint32_t N_maxProgressCalls = sliceIdx == 0
+			? N_maxSolverSyncEarlyProgressCalls_
+			: N_maxSolverSyncProgressCalls_;
+		benchmarksTracker_.StopBench(computeOp);
+		benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
+		distributedFluidSolverSync_->ProgressFluidHaloExchange(N_maxProgressCalls);
+		benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
+		benchmarksTracker_.StartBench(computeOp);
+
+		const uint64_t beginIdx = N_innerChunks * sliceIdx / N_innerFluidChunkSlices_;
+		const uint64_t endIdx = N_innerChunks * (sliceIdx + 1) / N_innerFluidChunkSlices_;
+		compute(
+			std::span<const uint32_t>(innerFluidChunkIdxs_.data() + beginIdx, endIdx - beginIdx),
+			affinityParts_->innerSlices[sliceIdx]);
+	}
+}
+
 void SimBackend_CPU::SynchronizeFluidParticleFlagsToHalos(
 	std::vector<uint8_t>& flags,
 	const Base::DistHaloMode haloExtent,
@@ -1377,4 +1409,9 @@ void SimBackend_CPU::BuildDistributedSolverChunkIdxs(
 			? outerFluidChunkIdxs_ : innerFluidChunkIdxs_;
 		dst.push_back(chunkIdx);
 	}
+
+	// ranks with a large single-halo exchange slice their inner chunks in every solver phase
+	const uint64_t N_singleHaloSendF = solverSyncSendLocalIdxsF_[Base::GetIdx(Base::DistHaloMode::SingleHalo)].size();
+	const uint64_t N_singleHaloRecvF = solverSyncRecvLocalIdxsF_[Base::GetIdx(Base::DistHaloMode::SingleHalo)].size();
+	sliceInnerFluidChunks_ = std::max(N_singleHaloSendF, N_singleHaloRecvF) * sizeof(float) >= solverSyncProgressMinBytes_;
 }

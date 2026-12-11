@@ -127,6 +127,9 @@ namespace Dist
 			int tag,
 			std::vector<MPI_Request>& requests,
 			std::vector<MpiRequestInfo>* requestInfos = nullptr) const;
+		bool TestAll(
+			std::vector<MPI_Request>& requests,
+			const char* context = nullptr) const noexcept;
 		void WaitAll(
 			std::vector<MPI_Request>& requests,
 			const char* context = nullptr,
@@ -149,6 +152,11 @@ namespace Dist
 			uint64_t N_requests,
 			const char* context,
 			const MpiRequestInfo* requestInfos) const noexcept;
+		// aborts all ranks with the first failed request among the statuses of the latest request test
+		[[noreturn]] void AbortFailedRequests(
+			int result,
+			uint64_t N_requests,
+			const char* opName) const noexcept;
 
 		int rank_ = 0;
 		int N_ranks_ = 1;

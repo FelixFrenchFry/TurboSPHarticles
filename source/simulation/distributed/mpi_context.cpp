@@ -864,6 +864,38 @@ void MpiContext::ISendBytesChunked(
 	}
 }
 
+bool MpiContext::TestAll(
+	std::vector<MPI_Request>& requests,
+	const char* context) const noexcept
+{
+	if (requests.empty()) { return true; }
+	if (requests.size() > static_cast<uint64_t>(std::numeric_limits<int>::max()))
+	{
+		Abort("MPI request count exceeds int range");
+	}
+
+	const char* opName = context && context[0] != '\0'
+		? context
+		: "MPI request progress";
+	try
+	{
+		waitStatuses_.resize(requests.size());
+		int complete = 0;
+		const int result = MPI_Testall(
+			static_cast<int>(requests.size()),
+			requests.data(),
+			&complete,
+			waitStatuses_.data());
+		if (result != MPI_SUCCESS) { AbortFailedRequests(result, requests.size(), opName); }
+		return complete != 0;
+	}
+	catch (...)
+	{
+		// requests are already active, so failure must abort the job
+		Abort("Failed while testing MPI requests");
+	}
+}
+
 void MpiContext::WaitAll(
 	std::vector<MPI_Request>& requests,
 	const char* context,
@@ -1000,26 +1032,7 @@ void MpiContext::Wait(
 				requests,
 				&complete,
 				waitStatuses_.data());
-			if (result != MPI_SUCCESS)
-			{
-				if (result == MPI_ERR_IN_STATUS)
-				{
-					for (uint64_t requestIdx = 0; requestIdx != N_requests; requestIdx++)
-					{
-						const int requestError = waitStatuses_[requestIdx].MPI_ERROR;
-						if (requestError == MPI_SUCCESS || requestError == MPI_ERR_PENDING) { continue; }
-
-						std::fprintf(
-							stderr,
-							"[rank %d/%d host=%s pid=%lld] MPI request %llu failed: %s.\n",
-							rank_, N_ranks_, processorName_.c_str(),
-							static_cast<long long>(processId_),
-							static_cast<unsigned long long>(requestIdx), opName);
-						Abort(opName, requestError);
-					}
-				}
-				Abort(opName, result);
-			}
+			if (result != MPI_SUCCESS) { AbortFailedRequests(result, N_requests, opName); }
 			if (complete) { return; }
 			N_polls += 1;
 			if (N_polls % MPI_WAIT_CLOCK_CHECK_INTERVAL != 0) { continue; }
@@ -1089,6 +1102,30 @@ void MpiContext::Wait(
 		// requests are already active, so failure must abort the job
 		Abort("Failed while waiting for MPI requests");
 	}
+}
+
+void MpiContext::AbortFailedRequests(
+	const int result,
+	const uint64_t N_requests,
+	const char* opName) const noexcept
+{
+	if (result == MPI_ERR_IN_STATUS)
+	{
+		for (uint64_t requestIdx = 0; requestIdx != N_requests; requestIdx++)
+		{
+			const int requestError = waitStatuses_[requestIdx].MPI_ERROR;
+			if (requestError == MPI_SUCCESS || requestError == MPI_ERR_PENDING) { continue; }
+
+			std::fprintf(
+				stderr,
+				"[rank %d/%d host=%s pid=%lld] MPI request %llu failed: %s.\n",
+				rank_, N_ranks_, processorName_.c_str(),
+				static_cast<long long>(processId_),
+				static_cast<unsigned long long>(requestIdx), opName);
+			Abort(opName, requestError);
+		}
+	}
+	Abort(opName, result);
 }
 
 const char* MpiContext::ThreadSupportName(const int threadSupport)
