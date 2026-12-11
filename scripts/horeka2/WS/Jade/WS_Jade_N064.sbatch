@@ -71,6 +71,17 @@ ompiDir=$(dirname "$(mpicxx --showme:libdirs | awk '{print $1}')")
 "$ompiDir/../ucx/bin/ucx_info" -v
 "$ompiDir/../ucx/bin/ucx_info" -d | grep -i -E "transport:.*(cuda|gdr)"
 echo ""
+echo "--- [ run environment snapshot ] -----------------------------------------------"
+git log -1 --format="%h %cd %s" --date=iso
+git --no-optional-locks status --porcelain --untracked-files=no | head -20
+ls -l --time-style=full-iso ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed
+env | grep -E "^(OMP_|TBB_|UCX_|OMPI_MCA_|PMIX_MCA_|I_MPI_)" | sort
+grep -H . /sys/class/infiniband/*/ports/*/{state,rate,link_layer}
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+cat /sys/kernel/mm/transparent_hugepage/enabled
+uptime
+ulimit -l -s -n
+echo ""
 
 # run (rank layouts outermost, repetitions interleaved over the block sizes, halo modes innermost)
 rcAll=0

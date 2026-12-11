@@ -62,6 +62,17 @@ lscpu | grep -E "Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per cor
 numactl --hardware
 free -h
 echo ""
+echo "--- [ run environment snapshot ] -----------------------------------------------"
+git log -1 --format="%h %cd %s" --date=iso
+git --no-optional-locks status --porcelain --untracked-files=no | head -20
+ls -l --time-style=full-iso ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed
+env | grep -E "^(OMP_|TBB_|UCX_|OMPI_MCA_|PMIX_MCA_|I_MPI_)" | sort
+grep -H . /sys/class/infiniband/*/ports/*/{state,rate,link_layer}
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+cat /sys/kernel/mm/transparent_hugepage/enabled
+uptime
+ulimit -l -s -n
+echo ""
 
 n=$sceneLength
 h=$sceneHeight
