@@ -1,12 +1,13 @@
 #!/bin/bash -x
 #HoreKa-2 Blue
-#SBATCH --job-name=C_EEAAO20_Blue_N005
+#SBATCH --job-name=CEEAAO20_Blue_N004
 #SBATCH --partition=large
-#SBATCH --nodes=5
+#SBATCH --nodes=4
 #SBATCH --ntasks-per-node=12
 #SBATCH --ntasks-per-socket=6
-#SBATCH --cpus-per-task=12
-#SBATCH --threads-per-core=2
+#SBATCH --cpus-per-task=6
+#SBATCH --threads-per-core=1
+#SBATCH --exclude=hkn1905
 #SBATCH --exclusive
 #SBATCH --mem=0
 #SBATCH --time=48:00:00
@@ -14,11 +15,11 @@
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
 
-# EEAAO showcase: profile C_EEAAO20
+# EEAAO showcase: profile CEEAAO20
 profile="horeka2/CEEAAO20"
-exportDir="C_EEAAO20_Blue"
+exportDir="CEEAAO20_Blue"
 
-# rank layout: 6 cores per rank (SMT, 12 threads), 6 ranks per socket
+# rank layout: 6 cores per rank, 6 ranks per socket
 ranksPerNode=12
 coresPerRank=6
 
@@ -39,7 +40,7 @@ export SLURM_EXPORT_ENV=ALL
 cd "$SLURM_SUBMIT_DIR"
 
 N_ranks=$(( SLURM_NNODES * ranksPerNode ))
-cpusPerRank=$(( 2 * coresPerRank ))
+cpusPerRank=$coresPerRank
 
 # diagnostics
 echo "--- [ slurm job information ] --------------------------------------------------"
@@ -81,7 +82,7 @@ echo ""
 echo "--- [ run $exportDir: $N_ranks ranks, $ranksPerNode ranks/node x $cpusPerRank cpus ] ---"
 echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --ntasks-per-socket=6 \
-	--cpus-per-task="$cpusPerRank" --threads-per-core=2 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix \
+	--cpus-per-task="$cpusPerRank" --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix \
 	./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
 	-p "$profile" \
 	--sim maxThreadsSim="$cpusPerRank" \

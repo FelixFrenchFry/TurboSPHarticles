@@ -6,7 +6,7 @@
   "domainDecompMethod": 1,
   "distHaloMode": 0,
   "loadBalanceTrigger": 2,
-  "loadBalanceWeightModel": 2,
+  "loadBalanceWeightModel": 3,
 
   "maxSteps": 160000,
   "timeStep": 0.00025,
@@ -64,7 +64,7 @@
   "exportEnabled": true,
   "saveFinalState": false,
   "exportDir": "CEEAAO20",
-  "exportInterval": 80,
+  "exportInterval": 40,
   "checkpointTime": 0,
   "surfaceNbrCountRatio": 0.8,
   "progressReportMode": "Auto"
