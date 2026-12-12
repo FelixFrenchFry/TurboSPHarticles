@@ -6,7 +6,7 @@
   "domainDecompMethod": 0,
   "distHaloMode": 0,
   "loadBalanceTrigger": "Periodic",
-  "loadBalanceWeightModel": "MemoryWeighted",
+  "loadBalanceWeightModel": "MemoryHeur",
 
   "maxSteps": -1,
   "timeStep": 0.001,

@@ -84,7 +84,7 @@ namespace Dist
 		profile.ownedRigidByUnit.assign(N_bins, 0);
 	}
 
-	// per-particle weights of the particle types under one load balance weight model
+	// per-particle weights of the particle types under one load balance weight model, identical on every rank
 	struct ParticleTypeWeights
 	{
 		uint64_t weightF = 0;
@@ -92,19 +92,56 @@ namespace Dist
 		uint64_t weightR = 0;
 	};
 
-	// estimated relative memory usage per particle
-	inline constexpr ParticleTypeWeights MEMORY_PARTICLE_WEIGHTS{ .weightF = 100, .weightB = 20, .weightR = 100 };
+	// estimated memory per particle in bytes, neighbor lists of bulk particles included
+	// NOTE: weights must be adjusted when the per-particle storage of the backends changes
+	inline constexpr ParticleTypeWeights MEMORY_PARTICLE_WEIGHTS_CPU
+	{
+		// fields, search, counts, chunk headers, FF dicts, FB + FR lists
+		.weightF = 72 + 24 + 6 + 8 + 35 + 5, // = 150
+		// fields, search
+		.weightB = 28 + 12, // = 40
+		// fields, search, CSR metadata, body index, reserved list entries
+		.weightR = 80 + 12 + 30 + 4 + 4 * (36 + 4 + 36) // = 430
+	};
+	inline constexpr ParticleTypeWeights MEMORY_PARTICLE_WEIGHTS_GPU
+	{
+		// fields, counts, chunk metadata, sorted index, search arena, cells, FF lists, FB + FR lists
+		.weightF = 72 + 6 + 2 + 4 + 20 + 5 + 73 + 8, // = 190
+		// fields, cells
+		.weightB = 28 + 2, // = 30
+		// fields, CSR metadata, sorted index, body index, list entries
+		.weightR = 68 + 30 + 4 + 4 + 4 * 22 // = 194
+	};
 
 	// estimated relative compute cost per particle
-	inline constexpr ParticleTypeWeights COMPUTE_PARTICLE_WEIGHTS{ .weightF = 100, .weightB = 5, .weightR = 150 };
-
-	// the time measured model uses the compute weights
-	inline ParticleTypeWeights ParticleTypeWeightsOf(const Base::LoadBalanceWeightModel weightModel)
+	// NOTE: weights must be adjusted when the per-particle operations of the backends change
+	inline constexpr ParticleTypeWeights COMPUTE_PARTICLE_WEIGHTS_CPU
 	{
-		return weightModel == Base::LoadBalanceWeightModel::ComputeWeighted ||
-			weightModel == Base::LoadBalanceWeightModel::ComputeTimeCalibrated
-			? COMPUTE_PARTICLE_WEIGHTS
-			: MEMORY_PARTICLE_WEIGHTS;
+		.weightF = 100,
+		.weightB = 5,
+		.weightR = 150
+	};
+	inline constexpr ParticleTypeWeights COMPUTE_PARTICLE_WEIGHTS_GPU
+	{
+		.weightF = 100,
+		.weightB = 5,
+		.weightR = 150
+	};
+
+	// default weights of the weight model on the backend
+	inline ParticleTypeWeights ParticleTypeWeightsOf(
+		const Base::LoadBalanceWeightModel weightModel,
+		const Base::BackendType backendType)
+	{
+		const bool isCompute = weightModel == Base::LoadBalanceWeightModel::ComputeHeur;
+		if (backendType == Base::BackendType::GPU)
+		{
+			return isCompute ? COMPUTE_PARTICLE_WEIGHTS_GPU : MEMORY_PARTICLE_WEIGHTS_GPU;
+		}
+		else // CPU
+		{
+			return isCompute ? COMPUTE_PARTICLE_WEIGHTS_CPU : MEMORY_PARTICLE_WEIGHTS_CPU;
+		}
 	}
 
 	// weight of every profile bin, the weighted sum of its fluid, boundary, and rigid particles

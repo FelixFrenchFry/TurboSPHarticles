@@ -33,7 +33,7 @@ namespace Dist
 		void Repartition(
 			const DomainDecompRepartitionProfile& profile,
 			std::span<const double> loadByRank,
-			Base::LoadBalanceWeightModel weightModel) override;
+			const ParticleTypeWeights& weights) override;
 		void FillLookupData(DomainDecompLookupData& data) const override;
 
 	private:

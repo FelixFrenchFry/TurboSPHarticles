@@ -140,7 +140,7 @@ void Decomp_SFC_Hilbert::FillProfileBinning(DomainDecompProfileBinning& binning)
 void Decomp_SFC_Hilbert::Repartition(
 	const DomainDecompRepartitionProfile& profile,
 	const std::span<const double> loadByRank,
-	const Base::LoadBalanceWeightModel weightModel)
+	const ParticleTypeWeights& weights)
 {
 	// validate rank loads against the current key ranges
 	const int N_ranks = static_cast<int>(loadByRank.size());
@@ -171,7 +171,7 @@ void Decomp_SFC_Hilbert::Repartition(
 	}
 
 	// fluid, boundary, and rigid particles weighted by the load balance weight model
-	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile, ParticleTypeWeightsOf(weightModel));
+	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile, weights);
 
 	// keep the current layout when the profile has no weight to balance
 	double totalWeight = 0.0;

@@ -26,8 +26,8 @@ maxParticlesPerNode=2400000000
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
 halo=0
 
-# loadBalanceWeightModel: MemoryWeighted (estimated memory per particle type), ComputeTimeCalibrated (scaled by the measured compute time per rank)
-weightModels=(MemoryWeighted ComputeTimeCalibrated)
+# loadBalanceWeightModel: MemoryHeur (estimated memory per particle type), ComputeHeur (estimated compute cost per particle type)
+weightModels=(MemoryHeur ComputeHeur)
 
 # rank layouts: each run as its own job step on the same nodes (cores per node split evenly)
 ranksPerNodeList=(8)

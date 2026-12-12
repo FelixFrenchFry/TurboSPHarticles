@@ -44,15 +44,6 @@ namespace Dist
 		uint64_t redistributionTimeNs = 0;
 	};
 
-	// time measured profile bin factor (fixed point), compute time per weighted load
-	// relative to the global one, clamped to [1/2, 2] (one without time or load)
-	inline constexpr uint64_t TIME_PROFILE_SCALE_ONE = 1024;
-	uint64_t ComputeTimeCalibratedProfileScale(
-		double computeTimeNs,
-		double weightedLoad,
-		double globalComputeTimeNs,
-		double globalWeightedLoad);
-
 	// globally visible load state used by rebalance triggers
 	struct LoadBalanceSnapshot
 	{
@@ -188,7 +179,7 @@ namespace Dist
 			std::string* failMsg = nullptr);
 
 		// [ rank-reduced ] builds a global particle profile and repartitions the domain
-		// (the backend bins its owned particles into the local profile, scaled by measured time under ComputeTimeCalibrated)
+		// (the backend bins its owned particles into the local profile)
 		bool Rebalance(
 			Sim::I_DistributedParticleBackend& distParticleBackend,
 			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
@@ -203,8 +194,7 @@ namespace Dist
 	private:
 
 		std::unique_ptr<IRebalanceTrigger> rebalanceTrigger_{ nullptr };
-		Base::LoadBalanceWeightModel weightModel_ =
-			Base::LoadBalanceWeightModel::MemoryWeighted;
+		ParticleTypeWeights weights_ = MEMORY_PARTICLE_WEIGHTS_CPU;
 
 		// wall time of the latest rebalance on this rank
 		uint64_t lastRebalanceNs_ = 0;
@@ -217,12 +207,6 @@ namespace Dist
 		// moving average of the rebalance cost, the slowest rank's rebalance time plus the redistribution excess after it
 		double rebalanceCostAvgNs_ = 0.0;
 		uint32_t N_rebalanceCostSamples_ = 0; // samples in the moving average
-
-		// moving averages of the compute time and the weighted load of the same steps
-		double computeTimeAvgNs_ = 0.0;
-		double weightedLoadAvg_ = 0.0;
-		uint32_t N_computeTimeSamples_ = 0; // samples in the moving averages
-		double prevWeightedLoad_ = 0.0; // weighted load of the previous step
 
 		// mean load per rank (the repartitions only validate it), plus the reusable spatial particle profile
 		std::vector<double> loadByRank_;

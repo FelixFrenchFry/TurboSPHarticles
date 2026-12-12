@@ -10,9 +10,11 @@
 #include <limits>
 #include <random>
 #include <span>
+#include <string>
 #include <vector>
 
 // internal
+#include "source/simulation/CPU/backend/distributed/orb_level_profile_accumulation.h"
 #include "source/simulation/distributed/domain_decomp.h"
 #include "source/simulation/distributed/load_balance.h"
 #include "source/simulation/distributed/particle_routing.h"
@@ -205,7 +207,7 @@ namespace
 			{ .x = xPos, .y = yPos, .z = zPos }, binning, profile.ownedFluidByUnit, "fluid");
 
 		const std::vector<double> loadByRank(static_cast<uint64_t>(N_ranks), 1.0);
-		decomp.Repartition(profile, loadByRank, Base::LoadBalanceWeightModel::MemoryWeighted);
+		decomp.Repartition(profile, loadByRank, Dist::MEMORY_PARTICLE_WEIGHTS_CPU);
 	}
 
 	// device profile bins match the host binning, also next to the bin edges and outside the global domain
@@ -322,6 +324,115 @@ namespace
 		ExpectDeviceProfileMatchesHost(*decomp);
 	}
 
+	// device level histograms match the host ones on every level of a repartition, also at cut planes or bin edges
+	TEST(OrbLevelProfileGpuTests, DeviceLevelHistogramsMatchHost)
+	{
+		int N_devices = 0;
+		if (cudaGetDeviceCount(&N_devices) != cudaSuccess || N_devices == 0) { GTEST_SKIP() << "No CUDA device available"; }
+
+		constexpr int N_ranks = 7;
+		constexpr uint64_t weight = 100;
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Orb);
+		decomp->Build({ .globalBounds = globalBounds, .haloRadius = haloRadius, .N_ranks = N_ranks });
+
+		std::mt19937 rng(8765);
+		std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+		const glm::vec3 extents = globalBounds.max - globalBounds.min;
+		std::vector<float> xPos(40000), yPos(40000), zPos(40000);
+		for (uint64_t i = 0; i < xPos.size(); i++)
+		{
+			const float u = unit(rng), v = unit(rng), w = unit(rng);
+			xPos[i] = globalBounds.min.x + extents.x * u * u;
+			yPos[i] = globalBounds.min.y + extents.y * v;
+			zPos[i] = globalBounds.min.z + extents.z * w * w * w;
+		}
+
+		const cudaStream_t stream = nullptr;
+		uint32_t N_levels = 0;
+		const bool repartitioned = decomp->RepartitionByLevels(
+			[&](const Dist::OrbLevelProfileQuery& query, std::vector<uint64_t>& weightBySlotAxisBin)
+		{
+			N_levels++;
+
+			// positions at the cuts above the level, at the bin edges of every slot axis, random on the other axes
+			std::vector<float> x = xPos, y = yPos, z = zPos;
+			const auto addOnAxis = [&](const uint32_t axis, const float coordinate)
+			{
+				for (const float c : {
+					std::nextafter(coordinate, -std::numeric_limits<float>::infinity()),
+					coordinate,
+					std::nextafter(coordinate, std::numeric_limits<float>::infinity()) })
+				{
+					const uint64_t src = x.size() % xPos.size();
+					float position[3] = { xPos[src], yPos[src], zPos[src] };
+					position[axis] = c;
+					x.push_back(position[0]);
+					y.push_back(position[1]);
+					z.push_back(position[2]);
+				}
+			};
+			for (uint64_t nodeIdx = 0; nodeIdx < query.nodes.size(); nodeIdx++)
+			{
+				const Dist::DomainDecompLookupOrbNode& node = query.nodes[nodeIdx];
+				if (query.depth_ByNode[nodeIdx] < query.level && node.lowerNode >= 0)
+				{
+					addOnAxis(static_cast<uint32_t>(node.splitAxis), node.splitPosition);
+				}
+			}
+			for (uint32_t slotAxis = 0; slotAxis < 3 * query.N_slots; slotAxis++)
+			{
+				for (uint32_t bin = 0; bin <= query.N_binsPerAxis; bin++)
+				{
+					addOnAxis(slotAxis % 3,
+						query.binMin_BySlotAxis[slotAxis] + static_cast<float>(bin) / query.binWidthInv_BySlotAxis[slotAxis]);
+				}
+			}
+
+			std::vector<uint64_t> hostBins(weightBySlotAxisBin.size(), 0);
+			Dist::AccumulateOrbLevelProfile(query, x, y, z, weight, hostBins, "fluid");
+
+			const uint32_t N = static_cast<uint32_t>(x.size());
+			const uint64_t N_bins = hostBins.size();
+			Sim::DeviceBuffer<float> d_xPos, d_yPos, d_zPos, d_binMin, d_binWidthInv;
+			Sim::DeviceBuffer<Dist::DomainDecompLookupOrbNode> d_nodes;
+			Sim::DeviceBuffer<uint8_t> d_depth;
+			Sim::DeviceBuffer<int32_t> d_slot;
+			Sim::DeviceBuffer<uint64_t> d_bins;
+			d_xPos.Resize(N);
+			d_yPos.Resize(N);
+			d_zPos.Resize(N);
+			d_binMin.Resize(query.binMin_BySlotAxis.size());
+			d_binWidthInv.Resize(query.binWidthInv_BySlotAxis.size());
+			d_nodes.Resize(query.nodes.size());
+			d_depth.Resize(query.depth_ByNode.size());
+			d_slot.Resize(query.slot_ByNode.size());
+			d_bins.Resize(N_bins);
+			GPU::Copy_HostToDevice(d_xPos.Data(), x.data(), N, stream);
+			GPU::Copy_HostToDevice(d_yPos.Data(), y.data(), N, stream);
+			GPU::Copy_HostToDevice(d_zPos.Data(), z.data(), N, stream);
+			GPU::Copy_HostToDevice(d_binMin.Data(), query.binMin_BySlotAxis.data(), query.binMin_BySlotAxis.size(), stream);
+			GPU::Copy_HostToDevice(
+				d_binWidthInv.Data(), query.binWidthInv_BySlotAxis.data(), query.binWidthInv_BySlotAxis.size(), stream);
+			GPU::Copy_HostToDevice(d_nodes.Data(), query.nodes.data(), query.nodes.size(), stream);
+			GPU::Copy_HostToDevice(d_depth.Data(), query.depth_ByNode.data(), query.depth_ByNode.size(), stream);
+			GPU::Copy_HostToDevice(d_slot.Data(), query.slot_ByNode.data(), query.slot_ByNode.size(), stream);
+			GPU::MemsetZero(d_bins.Data(), N_bins, stream);
+			GPU::Launch_AccumulateOrbLevelProfile(
+				d_xPos.Data(), d_yPos.Data(), d_zPos.Data(), N,
+				d_nodes.Data(), d_depth.Data(), query.level, d_slot.Data(),
+				d_binMin.Data(), d_binWidthInv.Data(), query.N_binsPerAxis,
+				weight, stream, d_bins.Data());
+
+			std::vector<uint64_t> deviceBins(N_bins);
+			GPU::Copy_DeviceToHost(deviceBins.data(), d_bins.Data(), N_bins, stream);
+			GPU::StreamSync(stream);
+			EXPECT_EQ(deviceBins, hostBins) << "level " << query.level;
+			weightBySlotAxisBin = hostBins;
+		});
+		EXPECT_TRUE(repartitioned);
+		EXPECT_EQ(N_levels, 3u);
+	}
+
 	INSTANTIATE_TEST_SUITE_P(
 		AllStrategies,
 		DomainDecompLookupGpuTests,
@@ -363,7 +474,7 @@ namespace
 		Dist::IDomainDecomp& decomp,
 		const BoxPositions& fluid,
 		const BoxPositions& boundary,
-		const Base::LoadBalanceWeightModel weightModel)
+		const Dist::ParticleTypeWeights& weights)
 	{
 		Dist::DomainDecompProfileBinning binning;
 		decomp.FillProfileBinning(binning);
@@ -374,7 +485,7 @@ namespace
 		Dist::AccumulateRepartitionProfile(
 			{ .x = boundary.x, .y = boundary.y, .z = boundary.z }, binning, profile.ownedBoundaryByUnit, "boundary");
 		const std::vector<double> loadByRank(4, 1.0);
-		decomp.Repartition(profile, loadByRank, weightModel);
+		decomp.Repartition(profile, loadByRank, weights);
 
 		Dist::DomainDecompLookupData data;
 		decomp.FillLookupData(data);
@@ -385,7 +496,7 @@ namespace
 	int RepartitionSlabsWithFluidBox(Dist::IDomainDecomp& decomp, const glm::vec3& boxMin, const glm::vec3& boxMax)
 	{
 		return RepartitionSlabs(
-			decomp, MakeBoxPositions(boxMin, boxMax, 20000, 91), {}, Base::LoadBalanceWeightModel::MemoryWeighted).splitAxis;
+			decomp, MakeBoxPositions(boxMin, boxMax, 20000, 91), {}, Dist::MEMORY_PARTICLE_WEIGHTS_CPU).splitAxis;
 	}
 
 	// consecutive Hilbert keys are face neighbors, and every cell has its own key
@@ -437,7 +548,7 @@ namespace
 		Dist::ResetRepartitionProfile(binning, profile);
 		Dist::AccumulateRepartitionProfile(
 			{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, binning, profile.ownedFluidByUnit, "fluid");
-		decomp->Repartition(profile, std::vector<double>(N_ranks, 1.0), Base::LoadBalanceWeightModel::MemoryWeighted);
+		decomp->Repartition(profile, std::vector<double>(N_ranks, 1.0), Dist::MEMORY_PARTICLE_WEIGHTS_CPU);
 		ASSERT_TRUE(decomp->IsValidForRankCount(N_ranks));
 
 		const Dist::SfcHilbertCells* const cells = decomp->SfcHilbertCellLookup();
@@ -495,7 +606,7 @@ namespace
 		Dist::ResetRepartitionProfile(binning, profile);
 		Dist::AccumulateRepartitionProfile(
 			{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, binning, profile.ownedFluidByUnit, "fluid");
-		decomp->Repartition(profile, std::vector<double>(2, 1.0), Base::LoadBalanceWeightModel::MemoryWeighted);
+		decomp->Repartition(profile, std::vector<double>(2, 1.0), Dist::MEMORY_PARTICLE_WEIGHTS_CPU);
 
 		uint32_t N_ownedByFirstRank = 0;
 		for (uint64_t i = 0; i < fluid.x.size(); i++)
@@ -597,7 +708,7 @@ namespace
 		walls.y.insert(walls.y.end(), farWall.y.begin(), farWall.y.end());
 		walls.z.insert(walls.z.end(), farWall.z.begin(), farWall.z.end());
 
-		EXPECT_EQ(RepartitionSlabs(*decomp, fluid, walls, Base::LoadBalanceWeightModel::MemoryWeighted).splitAxis, 2);
+		EXPECT_EQ(RepartitionSlabs(*decomp, fluid, walls, Dist::MEMORY_PARTICLE_WEIGHTS_CPU).splitAxis, 2);
 	}
 
 	// memory weights count the boundary particles into the slab walls far more than compute weights
@@ -609,10 +720,10 @@ namespace
 		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Slabs);
 		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 4 });
 		const Dist::DomainDecompLookupData memoryLayout =
-			RepartitionSlabs(*decomp, fluid, boundary, Base::LoadBalanceWeightModel::MemoryWeighted);
+			RepartitionSlabs(*decomp, fluid, boundary, Dist::MEMORY_PARTICLE_WEIGHTS_CPU);
 		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 4 });
 		const Dist::DomainDecompLookupData computeLayout =
-			RepartitionSlabs(*decomp, fluid, boundary, Base::LoadBalanceWeightModel::ComputeWeighted);
+			RepartitionSlabs(*decomp, fluid, boundary, Dist::COMPUTE_PARTICLE_WEIGHTS_CPU);
 
 		// the middle wall splits the weight in half, at x = 1 + weightB / weightF while that stays within [1, 1.5]
 		const auto expectedWall = [](const Dist::ParticleTypeWeights& weights)
@@ -621,22 +732,170 @@ namespace
 		};
 		ASSERT_EQ(memoryLayout.splitAxis, 0);
 		ASSERT_EQ(computeLayout.splitAxis, 0);
-		EXPECT_NEAR(memoryLayout.splitPositions[2], expectedWall(Dist::MEMORY_PARTICLE_WEIGHTS), 0.05f);
-		EXPECT_NEAR(computeLayout.splitPositions[2], expectedWall(Dist::COMPUTE_PARTICLE_WEIGHTS), 0.05f);
+		EXPECT_NEAR(memoryLayout.splitPositions[2], expectedWall(Dist::MEMORY_PARTICLE_WEIGHTS_CPU), 0.05f);
+		EXPECT_NEAR(computeLayout.splitPositions[2], expectedWall(Dist::COMPUTE_PARTICLE_WEIGHTS_CPU), 0.05f);
 	}
 
-	// compute time per weighted load relative to the global one, clamped to [1/2, 2]
-	TEST(LoadBalanceWeightTests, ComputeTimeCalibratedProfileScale)
+	// the ORB repartition from the global profile grid or from per-node histograms one tree level at a time
+	enum class OrbRepartitionPath { Profile, Levels };
+
+	// repartitions the ORB boxes from fluid plus boundary positions with memory weights, then returns the new layout
+	Dist::DomainDecompLookupData RepartitionOrb(
+		Dist::IDomainDecomp& decomp,
+		const int N_ranks,
+		const BoxPositions& fluid,
+		const BoxPositions& boundary,
+		const OrbRepartitionPath path)
 	{
-		constexpr uint64_t one = Dist::TIME_PROFILE_SCALE_ONE;
-		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(25.0, 100.0, 100.0, 400.0), one);
-		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(37.5, 100.0, 100.0, 400.0), one * 3 / 2);
-		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(18.75, 100.0, 100.0, 400.0), one * 3 / 4);
-		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(90.0, 100.0, 100.0, 400.0), one * 2);
-		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(10.0, 100.0, 100.0, 400.0), one / 2);
-		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(0.0, 100.0, 100.0, 400.0), one);
-		EXPECT_EQ(Dist::ComputeTimeCalibratedProfileScale(30.0, 0.0, 100.0, 400.0), one);
+		if (path == OrbRepartitionPath::Profile)
+		{
+			Dist::DomainDecompProfileBinning binning;
+			decomp.FillProfileBinning(binning);
+			Dist::DomainDecompRepartitionProfile profile;
+			Dist::ResetRepartitionProfile(binning, profile);
+			Dist::AccumulateRepartitionProfile(
+				{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, binning, profile.ownedFluidByUnit, "fluid");
+			Dist::AccumulateRepartitionProfile(
+				{ .x = boundary.x, .y = boundary.y, .z = boundary.z }, binning, profile.ownedBoundaryByUnit, "boundary");
+			decomp.Repartition(
+				profile, std::vector<double>(static_cast<uint64_t>(N_ranks), 1.0), Dist::MEMORY_PARTICLE_WEIGHTS_CPU);
+		}
+		else
+		{
+			const bool repartitioned = decomp.RepartitionByLevels(
+				[&](const Dist::OrbLevelProfileQuery& query, std::vector<uint64_t>& weightBySlotAxisBin)
+			{
+				Dist::AccumulateOrbLevelProfile(
+					query, fluid.x, fluid.y, fluid.z, Dist::MEMORY_PARTICLE_WEIGHTS_CPU.weightF, weightBySlotAxisBin, "fluid");
+				Dist::AccumulateOrbLevelProfile(
+					query, boundary.x, boundary.y, boundary.z, Dist::MEMORY_PARTICLE_WEIGHTS_CPU.weightB, weightBySlotAxisBin, "boundary");
+			});
+			EXPECT_TRUE(repartitioned);
+		}
+
+		Dist::DomainDecompLookupData data;
+		decomp.FillLookupData(data);
+		return data;
 	}
+
+	// checks every particle against its owner box plus the halo boxes holding it, then returns the largest owned count over the mean
+	double ExpectCompleteOrbLayout(const Dist::IDomainDecomp& decomp, const int N_ranks, const BoxPositions& fluid)
+	{
+		std::vector<uint32_t> N_owned_ByRank(static_cast<uint64_t>(N_ranks), 0);
+		uint32_t N_outsideOwnedBox = 0;
+		uint32_t N_missingNeighbors = 0;
+		for (uint64_t i = 0; i < fluid.x.size(); i++)
+		{
+			const glm::vec3 position{ fluid.x[i], fluid.y[i], fluid.z[i] };
+			const int owner = decomp.OwnerRank(position);
+			if (owner < 0 || owner >= N_ranks) { ADD_FAILURE() << "no owner for particle " << i; continue; }
+			N_owned_ByRank[owner]++;
+			if (!decomp.OwnedExtentAABB(owner).Contains(position)) { N_outsideOwnedBox++; }
+
+			// every rank whose halo box holds the particle has to be a neighbor of its owner
+			const std::vector<int>& neighbors = decomp.NeighborRanks(owner);
+			for (int rank = 0; rank < N_ranks; rank++)
+			{
+				if (rank != owner && decomp.HaloExtentAABB(rank).Contains(position) &&
+					std::find(neighbors.begin(), neighbors.end(), rank) == neighbors.end())
+				{
+					N_missingNeighbors++;
+				}
+			}
+		}
+		EXPECT_EQ(N_outsideOwnedBox, 0u);
+		EXPECT_EQ(N_missingNeighbors, 0u);
+
+		for (int rank = 0; rank < N_ranks; rank++)
+		{
+			for (const int neighbor : decomp.NeighborRanks(rank))
+			{
+				const std::vector<int>& back = decomp.NeighborRanks(neighbor);
+				EXPECT_NE(std::find(back.begin(), back.end(), rank), back.end()) << "rank " << rank << " neighbor " << neighbor;
+			}
+		}
+
+		const double meanOwned = static_cast<double>(fluid.x.size()) / N_ranks;
+		return *std::max_element(N_owned_ByRank.begin(), N_owned_ByRank.end()) / meanOwned;
+	}
+
+	class OrbDecompTests : public testing::TestWithParam<OrbRepartitionPath> {};
+
+	// repartitions 12 boxes from a fluid profile denser toward the low x face, then checks the layout against the particles
+	TEST_P(OrbDecompTests, BalancesSkewedFluidWithCompleteHalos)
+	{
+		constexpr int N_ranks = 12;
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Orb);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = N_ranks });
+
+		BoxPositions fluid = MakeBoxPositions(slabTestBounds.min, slabTestBounds.max, 60000, 31);
+		for (float& x : fluid.x) { x = x * x / 2.0f; }
+		RepartitionOrb(*decomp, N_ranks, fluid, {}, GetParam());
+		ASSERT_TRUE(decomp->IsValidForRankCount(N_ranks));
+		EXPECT_LT(ExpectCompleteOrbLayout(*decomp, N_ranks, fluid), 1.03);
+	}
+
+	// uniform fluid over 96 boxes, whose cuts fall inside the global profile bins instead of on their edges
+	TEST_P(OrbDecompTests, BalancesUniformFluidAtUnalignedCuts)
+	{
+		constexpr int N_ranks = 96;
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Orb);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = N_ranks });
+
+		const BoxPositions fluid = MakeBoxPositions(slabTestBounds.min, slabTestBounds.max, 192000, 32);
+		RepartitionOrb(*decomp, N_ranks, fluid, {}, GetParam());
+		ASSERT_TRUE(decomp->IsValidForRankCount(N_ranks));
+		EXPECT_LT(ExpectCompleteOrbLayout(*decomp, N_ranks, fluid), 1.03);
+	}
+
+	// the cut takes the axis with the least halo weight, a later repartition switches only when another axis is 1.25x cheaper
+	TEST_P(OrbDecompTests, ChoosesCheapestCutAxisWithHysteresis)
+	{
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Orb);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 2 });
+		const auto rootAxisWithFluidBox = [&](const glm::vec3& boxMax)
+		{
+			const BoxPositions fluid = MakeBoxPositions({ 0.0f, 0.0f, 0.0f }, boxMax, 20000, 33);
+			return RepartitionOrb(*decomp, 2, fluid, {}, GetParam()).orbNodes.front().splitAxis;
+		};
+
+		// a cut across x meets the smallest fluid cross section
+		EXPECT_EQ(rootAxisWithFluidBox({ 2.0f, 0.2f, 0.2f }), 0);
+
+		// a cut across y meets a smaller cross section than across x, by less than the switch ratio
+		EXPECT_EQ(rootAxisWithFluidBox({ 0.9f, 1.0f, 0.2f }), 0);
+
+		// a cut across y meets half the cross section of a cut across x
+		EXPECT_EQ(rootAxisWithFluidBox({ 0.5f, 1.0f, 0.2f }), 1);
+		EXPECT_TRUE(decomp->IsValidForRankCount(2));
+	}
+
+	// a profile without weight keeps the current layout
+	TEST_P(OrbDecompTests, KeepsLayoutWithoutWeight)
+	{
+		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Orb);
+		decomp->Build({ .globalBounds = slabTestBounds, .haloRadius = 0.05f, .N_ranks = 5 });
+		Dist::DomainDecompLookupData before;
+		decomp->FillLookupData(before);
+
+		const Dist::DomainDecompLookupData after = RepartitionOrb(*decomp, 5, {}, {}, GetParam());
+		ASSERT_EQ(after.orbNodes.size(), before.orbNodes.size());
+		for (uint64_t nodeIdx = 0; nodeIdx < before.orbNodes.size(); nodeIdx++)
+		{
+			SCOPED_TRACE(nodeIdx);
+			EXPECT_EQ(after.orbNodes[nodeIdx].splitAxis, before.orbNodes[nodeIdx].splitAxis);
+			EXPECT_EQ(after.orbNodes[nodeIdx].splitPosition, before.orbNodes[nodeIdx].splitPosition);
+		}
+	}
+
+	INSTANTIATE_TEST_SUITE_P(
+		BothPaths,
+		OrbDecompTests,
+		testing::Values(OrbRepartitionPath::Profile, OrbRepartitionPath::Levels),
+		[](const testing::TestParamInfo<OrbRepartitionPath>& info)
+		{
+			return std::string(info.param == OrbRepartitionPath::Profile ? "Profile" : "Levels");
+		});
 
 	// snapshot with a 100 ns mean step, only the imbalance and the rebalance cost vary
 	Dist::LoadBalanceSnapshot TimedSnapshot(const double relativeImbalance, const double rebalanceCostNs)
@@ -779,7 +1038,7 @@ namespace
 		EXPECT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 500.0), 1000), 100u);
 	}
 
-	// zero-mean jitter around the baseline cancels in the lost time instead of adding up
+	// zero-mean jitter around the baseline cancels in the lost time
 	TEST(LoadBalanceTriggerTests, CostBenefitCancelsJitterAroundTheBaseline)
 	{
 		Dist::CostBenefitTrigger trigger(0, 0);

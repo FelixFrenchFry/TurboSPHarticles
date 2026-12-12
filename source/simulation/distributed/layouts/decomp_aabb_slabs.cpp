@@ -96,7 +96,7 @@ void Decomp_AABB_Slabs::FillProfileBinning(DomainDecompProfileBinning& binning) 
 void Decomp_AABB_Slabs::Repartition(
 	const DomainDecompRepartitionProfile& profile,
 	const std::span<const double> loadByRank,
-	const Base::LoadBalanceWeightModel weightModel)
+	const ParticleTypeWeights& weights)
 {
 	// validate rank loads against the current slab layout
 	const int N_ranks = static_cast<int>(loadByRank.size());
@@ -132,7 +132,7 @@ void Decomp_AABB_Slabs::Repartition(
 
 	// fluid, boundary, and rigid particles weighted by the load balance weight model
 	// (one histogram per axis, every particle is counted once on each axis)
-	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile, ParticleTypeWeightsOf(weightModel));
+	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile, weights);
 	std::array<std::vector<uint64_t>, 3> axisWeightByBin{};
 	for (int axis = 0; axis < 3; axis++)
 	{

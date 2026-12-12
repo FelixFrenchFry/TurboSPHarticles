@@ -185,20 +185,17 @@ namespace Base
 	// per-type particle weights of both the rank loads and the domain decomp walls
 	enum class LoadBalanceWeightModel : uint8_t
 	{
-		MemoryWeighted,          // 0 estimated memory per particle type
-		ComputeWeighted,         // 1 estimated compute cost per particle type
-		ComputeTimeCalibrated    // 2 ComputeWeighted scaled by the measured compute time per rank
+		MemoryHeur,         // 0 estimated memory per particle type
+		ComputeHeur         // 1 estimated compute cost per particle type
 	};
 	constexpr const char* ToCString(const LoadBalanceWeightModel v) noexcept
 	{
 		switch (v)
 		{
-		case LoadBalanceWeightModel::MemoryWeighted:
-			return "MemoryWeighted";
-		case LoadBalanceWeightModel::ComputeWeighted:
-			return "ComputeWeighted";
-		case LoadBalanceWeightModel::ComputeTimeCalibrated:
-			return "ComputeTimeCalibrated";
+		case LoadBalanceWeightModel::MemoryHeur:
+			return "MemoryHeur";
+		case LoadBalanceWeightModel::ComputeHeur:
+			return "ComputeHeur";
 		}
 		return "LoadBalanceWeightModel::<unknown>";
 	}

@@ -228,6 +228,7 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::Resize(
 
 	// reserve packed rigid storage up front based on the expected neighbor count
 	// (the compressed fluid payloads are left to the growth headroom in Finalize_Count)
+	// NOTE: memory weights in repartition_profile.h must be adjusted when this rigid list storage is reworked
 	Base::ReserveScratchVector(nbrListRF_,
 		ExpectedPackedCSRCapacity(N_R_, params.expctdAvgNbrCountHardMax_FF), 0.0f);
 	Base::ReserveScratchVector(nbrListRB_,

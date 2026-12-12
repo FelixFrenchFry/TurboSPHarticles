@@ -306,7 +306,7 @@ void Decomp_AABB_Orb::FillProfileBinning(DomainDecompProfileBinning& binning) co
 void Decomp_AABB_Orb::Repartition(
 	const DomainDecompRepartitionProfile& profile,
 	const std::span<const double> loadByRank,
-	const Base::LoadBalanceWeightModel weightModel)
+	const ParticleTypeWeights& weights)
 {
 	// validate rank loads against the current box layout
 	const int N_ranks = static_cast<int>(loadByRank.size());
@@ -339,7 +339,7 @@ void Decomp_AABB_Orb::Repartition(
 	const float minSectionExtent = orbLayout_.HaloRadius();
 
 	// fluid, boundary, and rigid particles weighted by the load balance weight model
-	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile, ParticleTypeWeightsOf(weightModel));
+	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile, weights);
 
 	// keep the current layout when the profile has no fluid weight to balance
 	uint64_t totalWeight = 0;

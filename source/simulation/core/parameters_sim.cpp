@@ -301,12 +301,10 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			if (v.is_string())
 			{
 				const std::string s = v.get<std::string>();
-				if (s == "MemoryWeighted")
-					{ out = Base::LoadBalanceWeightModel::MemoryWeighted; return true; }
-				if (s == "ComputeWeighted")
-					{ out = Base::LoadBalanceWeightModel::ComputeWeighted; return true; }
-				if (s == "ComputeTimeCalibrated")
-					{ out = Base::LoadBalanceWeightModel::ComputeTimeCalibrated; return true; }
+				if (s == "MemoryHeur")
+					{ out = Base::LoadBalanceWeightModel::MemoryHeur; return true; }
+				if (s == "ComputeHeur")
+					{ out = Base::LoadBalanceWeightModel::ComputeHeur; return true; }
 				return false;
 			}
 			else if (v.is_number_integer())
@@ -315,13 +313,10 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 				switch (i)
 				{
 				case 0:
-					out = Base::LoadBalanceWeightModel::MemoryWeighted;
+					out = Base::LoadBalanceWeightModel::MemoryHeur;
 					return true;
 				case 1:
-					out = Base::LoadBalanceWeightModel::ComputeWeighted;
-					return true;
-				case 2:
-					out = Base::LoadBalanceWeightModel::ComputeTimeCalibrated;
+					out = Base::LoadBalanceWeightModel::ComputeHeur;
 					return true;
 				default:
 					return false;

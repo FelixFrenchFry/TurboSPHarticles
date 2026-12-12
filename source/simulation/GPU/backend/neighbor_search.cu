@@ -638,6 +638,7 @@ void SimBackend_GPU::FinalizeNeighborLists_Count()
 			d_nbrListDelta16FR_, d_nbrListAbs32FR_, N_totalFR_, N_packedFR_, N_delta16FR_, N_abs32FR_);
 	}
 
+	// NOTE: memory weights in repartition_profile.h must be adjusted when this rigid list storage is reworked
 	const auto applyCSRTotals = [&](const uint64_t countTotal, auto& d_nbrList, uint64_t& N_total)
 	{
 		N_total = countTotal;

@@ -21,10 +21,6 @@ using namespace Dist;
 
 namespace
 {
-	// bounds of the time measured profile bin factor
-	constexpr double TIME_PROFILE_FACTOR_MIN = 0.5;
-	constexpr double TIME_PROFILE_FACTOR_MAX = 2.0;
-
 	// weight of the latest step in the time measured moving averages
 	constexpr double TIME_AVERAGE_STEP_WEIGHT = 1.0 / 32.0;
 
@@ -33,23 +29,6 @@ namespace
 
 	// evaluation after a rebalance that sees the redistribution into the new layout (the benchmarks are one step old)
 	constexpr uint32_t REBALANCE_FOLLOW_UP_EVALUATION = 2;
-}
-
-uint64_t Dist::ComputeTimeCalibratedProfileScale(
-	const double computeTimeNs,
-	const double weightedLoad,
-	const double globalComputeTimeNs,
-	const double globalWeightedLoad)
-{
-	if (!(computeTimeNs > 0.0) || !(weightedLoad > 0.0) ||
-		!(globalComputeTimeNs > 0.0) || !(globalWeightedLoad > 0.0))
-	{
-		return TIME_PROFILE_SCALE_ONE;
-	}
-
-	const double factor = (computeTimeNs / weightedLoad) / (globalComputeTimeNs / globalWeightedLoad);
-	return static_cast<uint64_t>(std::llround(
-		std::clamp(factor, TIME_PROFILE_FACTOR_MIN, TIME_PROFILE_FACTOR_MAX) * static_cast<double>(TIME_PROFILE_SCALE_ONE)));
 }
 
 PeriodicTrigger::PeriodicTrigger(const uint32_t intervalSteps)
@@ -257,11 +236,7 @@ bool LoadBalanceMgr::Configure(
 
 	// reset selected policies and the time measured averages
 	rebalanceTrigger_.reset();
-	weightModel_ = params.loadBalanceWeightModel;
-	computeTimeAvgNs_ = 0.0;
-	weightedLoadAvg_ = 0.0;
-	N_computeTimeSamples_ = 0;
-	prevWeightedLoad_ = 0.0;
+	weights_ = ParticleTypeWeightsOf(params.loadBalanceWeightModel, params.backendType);
 	lastRebalanceNs_ = 0;
 	redistributionAvgNs_ = 0.0;
 	N_redistributionSamples_ = 0;
@@ -306,31 +281,10 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	try
 	{
 		// owned particles weighted like the repartition profile bins
-		const ParticleTypeWeights weights = ParticleTypeWeightsOf(weightModel_);
 		localLoad =
-			static_cast<double>(weights.weightF) * localSample.N_ownedF +
-			static_cast<double>(weights.weightB) * localSample.N_ownedB +
-			static_cast<double>(weights.weightR) * localSample.N_ownedR;
-
-		// time measured balances the compute time predicted from the averaged time per weighted load
-		if (weightModel_ == Base::LoadBalanceWeightModel::ComputeTimeCalibrated)
-		{
-			// the one step old compute time belongs to the weighted load of the previous step
-			if (localSample.computeTimeNs > 0 && prevWeightedLoad_ > 0.0)
-			{
-				// plain mean over the first samples, until its step weight falls to the moving one
-				N_computeTimeSamples_ += 1;
-				const double stepWeight =
-					std::max(TIME_AVERAGE_STEP_WEIGHT, 1.0 / static_cast<double>(N_computeTimeSamples_));
-				const double computeTimeNs = static_cast<double>(localSample.computeTimeNs);
-				computeTimeAvgNs_ += stepWeight * (computeTimeNs - computeTimeAvgNs_);
-				weightedLoadAvg_ += stepWeight * (prevWeightedLoad_ - weightedLoadAvg_);
-			}
-			prevWeightedLoad_ = localLoad;
-			localLoad = computeTimeAvgNs_ > 0.0
-				? computeTimeAvgNs_ / weightedLoadAvg_ * localLoad
-				: 0.0;
-		}
+			static_cast<double>(weights_.weightF) * localSample.N_ownedF +
+			static_cast<double>(weights_.weightB) * localSample.N_ownedB +
+			static_cast<double>(weights_.weightR) * localSample.N_ownedR;
 		if (!std::isfinite(localLoad) || localLoad < 0.0)
 		{
 			throw std::runtime_error("Load balance weight model produced an invalid rank load.");
@@ -443,37 +397,17 @@ bool LoadBalanceMgr::Rebalance(
 		return ok;
 	};
 
-	// time measured scales each rank's particle weights by its compute time per weighted load
-	uint64_t timeScale = 1;
-	if (weightModel_ == Base::LoadBalanceWeightModel::ComputeTimeCalibrated)
-	{
-		std::array<double, 2> globalSums{ computeTimeAvgNs_, weightedLoadAvg_ };
-		mpiContext.AllReduceSumDoubles(globalSums);
-		timeScale = ComputeTimeCalibratedProfileScale(
-			computeTimeAvgNs_, weightedLoadAvg_, globalSums[0], globalSums[1]);
-
-		std::vector<double> scaleByRank;
-		mpiContext.AllGatherDouble(static_cast<double>(timeScale), scaleByRank);
-		if (mpiContext.IsRoot())
-		{
-			const auto [minScale, maxScale] = std::minmax_element(scaleByRank.begin(), scaleByRank.end());
-			SPDLOG_INFO("Load balance time factors min/max = {:.2f}/{:.2f}.",
-				*minScale / TIME_PROFILE_SCALE_ONE, *maxScale / TIME_PROFILE_SCALE_ONE);
-		}
-	}
-
 	// strategies with levels place every cut on histograms over its own node, summed across ranks level by level
 	bool repartitionedByLevels = false;
 	try
 	{
-		const ParticleTypeWeights weights = ParticleTypeWeightsOf(weightModel_);
 		repartitionedByLevels = domainDecomp.RepartitionByLevels(
 			[&](const OrbLevelProfileQuery& query, std::vector<uint64_t>& weightBySlotAxisBin)
 		{
 			OrbLevelProfileQuery weightedQuery = query;
-			weightedQuery.weightF = weights.weightF * timeScale;
-			weightedQuery.weightB = weights.weightB * timeScale;
-			weightedQuery.weightR = weights.weightR * timeScale;
+			weightedQuery.weightF = weights_.weightF;
+			weightedQuery.weightB = weights_.weightB;
+			weightedQuery.weightR = weights_.weightR;
 
 			bool levelOk = true;
 			try
@@ -525,21 +459,11 @@ bool LoadBalanceMgr::Rebalance(
 
 	try
 	{
-		// time measured scales each rank's bins by its compute time per weighted load
-		if (weightModel_ == Base::LoadBalanceWeightModel::ComputeTimeCalibrated)
-		{
-			for (std::vector<uint64_t>* bins :
-				{ &profile.ownedFluidByUnit, &profile.ownedBoundaryByUnit, &profile.ownedRigidByUnit })
-			{
-				for (uint64_t& bin : *bins) { bin *= timeScale; }
-			}
-		}
-
 		mpiContext.AllReduceSumUint64s(profile.ownedFluidByUnit);
 		mpiContext.AllReduceSumUint64s(profile.ownedBoundaryByUnit);
 		mpiContext.AllReduceSumUint64s(profile.ownedRigidByUnit);
 
-		domainDecomp.Repartition(profile, loadByRank, weightModel_);
+		domainDecomp.Repartition(profile, loadByRank, weights_);
 		if (!domainDecomp.IsValidForRankCount(mpiContext.Size()))
 		{
 			throw std::runtime_error("Load balancing produced an invalid domain decomposition.");

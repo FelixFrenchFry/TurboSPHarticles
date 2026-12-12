@@ -1127,7 +1127,8 @@ void DistSimulationMgr::ApplyInitialDomainDecompProfile(DomainDecompRepartitionP
 		// the spatial weights used to place the domain walls
 		const std::vector<double> initialLoadByRank(
 			static_cast<uint64_t>(mpiContext_.Size()), 1.0);
-		domainDecomp_->Repartition(profile, initialLoadByRank, simParams_.loadBalanceWeightModel);
+		domainDecomp_->Repartition(profile, initialLoadByRank,
+			ParticleTypeWeightsOf(simParams_.loadBalanceWeightModel, simParams_.backendType));
 
 		if (!domainDecomp_->IsValidForRankCount(mpiContext_.Size()))
 		{
