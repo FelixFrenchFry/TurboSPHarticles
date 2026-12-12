@@ -33,10 +33,12 @@ namespace Dist
 	};
 
 	// sums body-level force and torque accumulated from rank-authoritative rigid particles
-	void SumRigidBodyForceTorqueAcrossRanks(
+	// (false on every rank when one rank has no valid force and torque)
+	bool SumRigidBodyForceTorqueAcrossRanks(
 		Sim::RigidBodyForceTorque& forceTorque,
 		RigidBodySyncBuffers& buffers,
-		const MpiContext& mpiContext);
+		const MpiContext& mpiContext,
+		const bool localOk);
 
 	// adds gravity once after body-level force and torque have been summed, thrust included
 	void AddRigidBodyGravity(
@@ -46,9 +48,11 @@ namespace Dist
 		const float timeStep);
 
 	// broadcasts the root-integrated dynamic rigid body state to every rank
-	void BroadcastRigidBodyState(
+	// (false on every rank when root failed to integrate the summed force and torque)
+	bool BroadcastRigidBodyState(
 		Sync::RigidBodies& rigidBodies,
 		RigidBodySyncBuffers& buffers,
-		const MpiContext& mpiContext);
+		const MpiContext& mpiContext,
+		const bool rootOk);
 
 } // namespace Dist

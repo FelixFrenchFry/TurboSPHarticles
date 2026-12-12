@@ -220,7 +220,8 @@ namespace Dist
 		bool PrepareRankLocalBackendStep();
 
 		// [ rank-reduced ] reduces rigid loads, integrates on root, and broadcasts body dynamics
-		bool FinishRankLocalBackendStep(const Sim::SimParams& params);
+		// (a rank that rejects the broadcast body state clears localOk for the step reduction)
+		bool FinishRankLocalBackendStep(const Sim::SimParams& params, bool& localOk);
 
 		// validates particle identity metadata without comparing changed solver payload
 		bool ValidateRankLocalParticleMetadata() const;

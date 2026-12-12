@@ -2384,7 +2384,7 @@ bool DistSimulationMgr::ExecuteDistributedStep(const Sim::SimParams& params)
 		MarkTrace(Trace::TraceStage::Dist_RankBackendStepComplete);
 
 		benchmarksTracker_->StartBench(Bench::BenchOp::Dist_Misc);
-		const bool finishOk = FinishRankLocalBackendStep(params);
+		const bool finishOk = FinishRankLocalBackendStep(params, localOk);
 		benchmarksTracker_->StopBench(Bench::BenchOp::Dist_Misc);
 		if (!finishOk) { return false; }
 
@@ -2514,7 +2514,8 @@ bool DistSimulationMgr::PrepareRankLocalBackendStep()
 }
 
 bool DistSimulationMgr::FinishRankLocalBackendStep(
-	const Sim::SimParams& params)
+	const Sim::SimParams& params,
+	bool& localOk)
 {
 	MarkTrace(Trace::TraceStage::Dist_RigidBodySynchronization);
 
@@ -2525,7 +2526,7 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 		localSimState_.rigidBodies.N_ > 0;
 	if (!hasRigidBodies) { return true; }
 
-	bool localOk = true;
+	bool forceTorqueOk = true;
 
 	MarkTrace(Trace::TraceStage::Dist_RigidForceCollection);
 	try
@@ -2535,7 +2536,7 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 			SPDLOG_ERROR(
 				"[rank {}/{}] Failed to read rank-local rigid body force and torque.",
 				mpiContext_.Rank(), mpiContext_.Size());
-			localOk = false;
+			forceTorqueOk = false;
 		}
 	}
 	catch (const std::exception& ex)
@@ -2543,15 +2544,19 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 		SPDLOG_ERROR(
 			"[rank {}/{}] Failed to read rank-local rigid body force and torque: {}",
 			mpiContext_.Rank(), mpiContext_.Size(), ex.what());
-		localOk = false;
+		forceTorqueOk = false;
 	}
-	if (!mpiContext_.AllTrue(localOk)) { return false; }
 
+	// the sum carries the failure flags of all ranks
 	MarkTrace(Trace::TraceStage::Dist_RigidForceReduction);
-	SumRigidBodyForceTorqueAcrossRanks(
+	if (!SumRigidBodyForceTorqueAcrossRanks(
 		rigidBodyForceTorque_,
 		rigidBodySyncBuffers_,
-		mpiContext_);
+		mpiContext_,
+		forceTorqueOk))
+	{
+		return false;
+	}
 
 	if (mpiContext_.IsRoot())
 	{
@@ -2562,6 +2567,7 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 			params.timeStep);
 	}
 
+	bool rootOk = true;
 	try
 	{
 		MarkTrace(Trace::TraceStage::Dist_RigidForceIntegration);
@@ -2573,7 +2579,7 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 			SPDLOG_ERROR(
 				"[rank {}/{}] Failed to apply synchronized rigid body force and torque.",
 				mpiContext_.Rank(), mpiContext_.Size());
-			localOk = false;
+			rootOk = false;
 		}
 	}
 	catch (const std::exception& ex)
@@ -2581,23 +2587,27 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 		SPDLOG_ERROR(
 			"[rank {}/{}] Failed to apply synchronized rigid body force and torque: {}",
 			mpiContext_.Rank(), mpiContext_.Size(), ex.what());
-		localOk = false;
+		rootOk = false;
 	}
-	if (!mpiContext_.AllTrue(localOk)) { return false; }
 
 	try
 	{
 		MarkTrace(Trace::TraceStage::Dist_RigidStateBroadcast);
-		if (mpiContext_.IsRoot())
+		if (mpiContext_.IsRoot() && rootOk)
 		{
 			distParticleBackend_->CopyRigidBodyStateTo(
 				localSimState_.rigidBodies);
 		}
 
-		BroadcastRigidBodyState(
+		// the broadcast carries the root failure flag
+		if (!BroadcastRigidBodyState(
 			localSimState_.rigidBodies,
 			rigidBodySyncBuffers_,
-			mpiContext_);
+			mpiContext_,
+			rootOk))
+		{
+			return false;
+		}
 		if (!distParticleBackend_->ApplyRigidBodyStateFrom(
 			localSimState_.rigidBodies))
 		{
@@ -2618,8 +2628,8 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 			"Failed to synchronize rigid body state: unknown error.");
 	}
 
-	// every earlier exit is already reduced, so reaching this point means all ranks succeeded
-	return mpiContext_.AllTrue(localOk);
+	// a rank that rejected the state fails with the step result
+	return true;
 }
 
 bool DistSimulationMgr::ValidateRankLocalParticleMetadata() const

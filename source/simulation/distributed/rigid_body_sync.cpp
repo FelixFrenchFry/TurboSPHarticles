@@ -41,10 +41,10 @@ namespace
 
 void RigidBodySyncBuffers::Resize(const uint32_t N_RB_new)
 {
-	// allocate packed buffers for all rigid body components
+	// allocate packed buffers for all rigid body components, each with a trailing failure flag
 	N_RB = N_RB_new;
-	forceTorqueValues.resize(static_cast<uint64_t>(N_RB) * N_forceTorqueComponents);
-	stateValues.resize(static_cast<uint64_t>(N_RB) * N_rigidBodyStateComponents);
+	forceTorqueValues.resize(static_cast<uint64_t>(N_RB) * N_forceTorqueComponents + 1);
+	stateValues.resize(static_cast<uint64_t>(N_RB) * N_rigidBodyStateComponents + 1);
 }
 
 void RigidBodySyncBuffers::PackForceTorque(
@@ -135,15 +135,20 @@ void RigidBodySyncBuffers::UnpackRigidBodyState(
 	UnpackFloatVector(stateValues, rigidBodies.stopTimeLeft, srcOffset);
 }
 
-void Dist::SumRigidBodyForceTorqueAcrossRanks(
+bool Dist::SumRigidBodyForceTorqueAcrossRanks(
 	Sim::RigidBodyForceTorque& forceTorque,
 	RigidBodySyncBuffers& buffers,
-	const MpiContext& mpiContext)
+	const MpiContext& mpiContext,
+	const bool localOk)
 {
-	// reduce rank-local body loads before root integration
-	buffers.PackForceTorque(forceTorque);
+	// reduce rank-local body loads before root integration, plus the failure flags
+	if (localOk) { buffers.PackForceTorque(forceTorque); }
+	else { std::fill(buffers.forceTorqueValues.begin(), buffers.forceTorqueValues.end(), 0.0f); }
+	buffers.forceTorqueValues.back() = localOk ? 0.0f : 1.0f;
 	mpiContext.AllReduceSumFloats(buffers.forceTorqueValues);
+	if (buffers.forceTorqueValues.back() != 0.0f) { return false; }
 	buffers.UnpackForceTorque(forceTorque);
+	return true;
 }
 
 void Dist::AddRigidBodyGravity(
@@ -177,21 +182,25 @@ void Dist::AddRigidBodyGravity(
 	}
 }
 
-void Dist::BroadcastRigidBodyState(
+bool Dist::BroadcastRigidBodyState(
 	Sync::RigidBodies& rigidBodies,
 	RigidBodySyncBuffers& buffers,
-	const MpiContext& mpiContext)
+	const MpiContext& mpiContext,
+	const bool rootOk)
 {
-	// broadcast the root-integrated dynamic body state
+	// broadcast the root-integrated dynamic body state, plus the root failure flag
 	if (mpiContext.IsRoot())
 	{
-		buffers.PackRigidBodyState(rigidBodies);
+		if (rootOk) { buffers.PackRigidBodyState(rigidBodies); }
+		buffers.stateValues.back() = rootOk ? 0.0f : 1.0f;
 	}
 
 	mpiContext.BroadcastFloats(buffers.stateValues, mpiContext.RootRank());
+	if (buffers.stateValues.back() != 0.0f) { return false; }
 
 	if (!mpiContext.IsRoot())
 	{
 		buffers.UnpackRigidBodyState(rigidBodies);
 	}
+	return true;
 }

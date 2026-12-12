@@ -615,7 +615,6 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 	}
 
 	// prepare the matching metadata of the retained and appended particles
-	// (backend mutation starts only after every rank completes this preparation)
 	const uint64_t ownBucket = static_cast<uint64_t>(rank);
 	const uint64_t localHaloBucket = static_cast<uint64_t>(N_ranks) + rank;
 	try
@@ -644,25 +643,28 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		if (failMsg) { *failMsg = ex.what(); }
 		localOk = false;
 	}
-	if (!AllRanksTrue(localOk)) { return false; }
 
 	// apply prepared fluid, boundary, and rigid mutations
+	// (a rank whose preparation failed skips its mutation)
 	try
 	{
-		const Sim::FluidRedistributionMutation mutationF{
-			.N_retained = N_particlesF_ByRouteBucket_[ownBucket],
-			.N_owned = rebuiltParticleStateF_.N_owned };
-		const Sim::BoundaryRedistributionMutation mutationB{
-			.N_retained = N_particlesB_ByRouteBucket_[ownBucket],
-			.N_owned = rebuiltParticleStateB_.N_owned };
-		const Sim::RigidRedistributionMutation mutationR{
-			.N_retained = N_particlesR_ByRouteBucket_[ownBucket],
-			.N_owned = rebuiltParticleStateR_.N_owned };
-		distParticleBackend.ApplyParticleRedistribution(
-			mutationF,
-			redistributeParticlesB ? &mutationB : nullptr,
-			mutationR,
-			simParams);
+		if (localOk)
+		{
+			const Sim::FluidRedistributionMutation mutationF{
+				.N_retained = N_particlesF_ByRouteBucket_[ownBucket],
+				.N_owned = rebuiltParticleStateF_.N_owned };
+			const Sim::BoundaryRedistributionMutation mutationB{
+				.N_retained = N_particlesB_ByRouteBucket_[ownBucket],
+				.N_owned = rebuiltParticleStateB_.N_owned };
+			const Sim::RigidRedistributionMutation mutationR{
+				.N_retained = N_particlesR_ByRouteBucket_[ownBucket],
+				.N_owned = rebuiltParticleStateR_.N_owned };
+			distParticleBackend.ApplyParticleRedistribution(
+				mutationF,
+				redistributeParticlesB ? &mutationB : nullptr,
+				mutationR,
+				simParams);
+		}
 	}
 	catch (const std::exception& ex)
 	{
