@@ -5,8 +5,8 @@
   "rigidContactDiagonal": "Full",
   "domainDecompMethod": 0,
   "distHaloMode": 0,
-  "loadBalanceTrigger": 0,
-  "loadBalanceWeightModel": 1,
+  "loadBalanceTrigger": "Periodic",
+  "loadBalanceWeightModel": "MemoryWeighted",
 
   "maxSteps": -1,
   "timeStep": 0.0004,
@@ -32,10 +32,10 @@
   "jitterSeedB": 67,
   "boundaryLayers": 2,
 
-  "loadBalanceThreshold": 0.01,
-  "loadBalanceSustainSteps": 3,
-  "loadBalanceCooldownSteps": 20,
+  "loadBalanceCooldownSteps": 5,
+  "loadBalanceForceSteps": 50,
   "loadBalanceIntervalSteps": 50,
+  "loadBalanceThreshold": 0.05,
 
   "surfaceSamplingMinDistanceRatioB": 0.5,
   "surfaceSamplingMaxDistanceRatioB": 1.0,

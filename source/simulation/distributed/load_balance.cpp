@@ -5,7 +5,6 @@
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 #include <vector>
 #include <spdlog/spdlog.h>
@@ -28,6 +27,9 @@ namespace
 
 	// weight of the latest step in the time measured moving averages
 	constexpr double TIME_AVERAGE_STEP_WEIGHT = 1.0 / 32.0;
+
+	// weight of the latest rebalance in the moving average of the rebalance cost
+	constexpr double REBALANCE_COST_AVERAGE_WEIGHT = 1.0 / 4.0;
 
 	// evaluation after a rebalance that sees the redistribution into the new layout (the benchmarks are one step old)
 	constexpr uint32_t REBALANCE_FOLLOW_UP_EVALUATION = 2;
@@ -69,69 +71,97 @@ bool PeriodicTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
 	return snapshot.step > 0 && snapshot.step % intervalSteps_ == 0;
 }
 
-SustainedImbalanceTrigger::SustainedImbalanceTrigger(
-	const double imbalanceThreshold,
-	const uint32_t sustainSteps,
-	const uint32_t cooldownSteps)
-	: imbalanceThreshold_(imbalanceThreshold)
-	, sustainSteps_(sustainSteps)
-	, cooldownSteps_(cooldownSteps)
+bool ImbalanceGrowthTracker::Update(const double relativeImbalance, double& imbalanceGrowth)
 {
-	if (!std::isfinite(imbalanceThreshold_) || imbalanceThreshold_ < 0.0)
-	{
-		throw std::runtime_error(
-			"Sustained load balance threshold must be finite and non-negative.");
-	}
-	if (sustainSteps_ == 0)
-	{
-		throw std::runtime_error(
-			"Sustained load balance step count must be greater than zero.");
-	}
-}
+	// the first step on the new layout sets the baseline
+	if (hasRebalanced_ && N_latestImbalances_ == 0) { baselineImbalance_ = relativeImbalance; }
 
-const char* SustainedImbalanceTrigger::Name() const
-{
-	return "SustainedImbalance";
-}
+	latestImbalances_[0] = latestImbalances_[1];
+	latestImbalances_[1] = latestImbalances_[2];
+	latestImbalances_[2] = relativeImbalance;
+	N_latestImbalances_ = std::min(N_latestImbalances_ + 1, static_cast<uint32_t>(latestImbalances_.size()));
+	if (N_latestImbalances_ < latestImbalances_.size()) { return false; }
 
-bool SustainedImbalanceTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
-{
-	// skip trigger evaluation during cooldown
-	if (cooldownRemaining_ > 0)
-	{
-		cooldownRemaining_ -= 1;
-		badStepCount_ = 0;
-		return false;
-	}
-
-	// reset the streak when imbalance is within the threshold
-	if (snapshot.relativeImbalance <= imbalanceThreshold_)
-	{
-		badStepCount_ = 0;
-		return false;
-	}
-
-	badStepCount_ += 1;
-	if (badStepCount_ < sustainSteps_) { return false; }
-
-	// reset the streak and begin cooldown after triggering
-	badStepCount_ = 0;
-	cooldownRemaining_ = cooldownSteps_;
+	// the median of three ignores a single outlier step
+	const double medianImbalance = std::max(
+		std::min(latestImbalances_[0], latestImbalances_[1]),
+		std::min(std::max(latestImbalances_[0], latestImbalances_[1]), latestImbalances_[2]));
+	imbalanceGrowth = medianImbalance - baselineImbalance_;
 	return true;
 }
 
-CostBenefitTrigger::CostBenefitTrigger(
+void ImbalanceGrowthTracker::Restart()
+{
+	N_latestImbalances_ = 0;
+	hasRebalanced_ = true;
+}
+
+ImbalanceTrigger::ImbalanceTrigger(
 	const double imbalanceThreshold,
-	const uint32_t floorSteps,
-	const uint32_t cooldownSteps)
+	const uint32_t cooldownSteps,
+	const uint32_t forceSteps)
 	: imbalanceThreshold_(imbalanceThreshold)
-	, floorSteps_(floorSteps)
 	, cooldownSteps_(cooldownSteps)
+	, forceSteps_(forceSteps)
 {
 	if (!std::isfinite(imbalanceThreshold_) || imbalanceThreshold_ < 0.0)
 	{
 		throw std::runtime_error(
-			"Cost-benefit load balance threshold must be finite and non-negative.");
+			"Load balance imbalance threshold must be finite and non-negative.");
+	}
+	if (forceSteps_ != 0 && forceSteps_ <= cooldownSteps_)
+	{
+		throw std::runtime_error(
+			"Load balance force steps must exceed the cooldown steps.");
+	}
+}
+
+const char* ImbalanceTrigger::Name() const
+{
+	return "Imbalance";
+}
+
+bool ImbalanceTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
+{
+	stepsSinceRebalance_ += 1;
+
+	double imbalanceGrowth = 0.0;
+	const bool hasImbalanceGrowth = imbalanceGrowthTracker_.Update(snapshot.relativeImbalance, imbalanceGrowth);
+
+	// the force steps without a rebalance force one, regardless of the imbalance growth
+	if (forceSteps_ > 0 && stepsSinceRebalance_ >= forceSteps_)
+	{
+		Restart();
+		return true;
+	}
+
+	if (!hasImbalanceGrowth ||
+		stepsSinceRebalance_ <= cooldownSteps_ ||
+		imbalanceGrowth <= imbalanceThreshold_)
+	{
+		return false;
+	}
+
+	Restart();
+	return true;
+}
+
+void ImbalanceTrigger::Restart()
+{
+	stepsSinceRebalance_ = 0;
+	imbalanceGrowthTracker_.Restart();
+}
+
+CostBenefitTrigger::CostBenefitTrigger(
+	const uint32_t cooldownSteps,
+	const uint32_t forceSteps)
+	: cooldownSteps_(cooldownSteps)
+	, forceSteps_(forceSteps)
+{
+	if (forceSteps_ != 0 && forceSteps_ <= cooldownSteps_)
+	{
+		throw std::runtime_error(
+			"Load balance force steps must exceed the cooldown steps.");
 	}
 }
 
@@ -144,60 +174,76 @@ bool CostBenefitTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
 {
 	stepsSinceRebalance_ += 1;
 
-	// a step without measured compute times has no lost time to weigh against a cost
-	if (!(snapshot.meanComputeTimeNs > 0.0)) { return false; }
+	double imbalanceGrowth = 0.0;
+	const bool hasImbalanceGrowth = imbalanceGrowthTracker_.Update(snapshot.relativeImbalance, imbalanceGrowth);
 
-	// the lowest imbalance since the last rebalance is the floor, measured over the floor steps before any lost time counts
-	if (hasRebalanced_)
+	// the force steps without a rebalance force one, regardless of the lost time
+	if (forceSteps_ > 0 && stepsSinceRebalance_ >= forceSteps_)
 	{
-		imbalanceFloor_ = std::min(imbalanceFloor_, snapshot.relativeImbalance);
-		if (stepsSinceRebalance_ <= floorSteps_) { return false; }
+		Restart();
+		return true;
 	}
 
-	// imbalance above the threshold or the floor, whichever is larger, costs its share of every mean step
-	const double excessImbalance = std::max(
-		snapshot.relativeImbalance - std::max(imbalanceThreshold_, imbalanceFloor_), 0.0);
-	lostTimeNs_ += excessImbalance * snapshot.meanComputeTimeNs;
+	// a step without a known imbalance growth or measured compute times has no lost time to weigh against a cost
+	if (!hasImbalanceGrowth || !(snapshot.meanComputeTimeNs > 0.0)) { return false; }
+
+	// imbalance growth costs its share of every mean step, steps below the baseline cancel lost time down to zero
+	const double lostStepTimeNs = imbalanceGrowth * snapshot.meanComputeTimeNs;
+	lostTimeNs_ = std::max(lostTimeNs_ + lostStepTimeNs, 0.0);
+	N_lostTimeSteps_ = lostTimeNs_ > 0.0 ? N_lostTimeSteps_ + 1 : 0;
 
 	// one mean step stands in for the cost before the first measured rebalance
 	const double rebalanceCostNs = snapshot.rebalanceCostNs > 0.0
 		? snapshot.rebalanceCostNs
 		: snapshot.meanComputeTimeNs;
+
+	// the lost time covers the cost (Menon), or the latest step loses more than the cycle average with the cost (Boulmier)
+	const bool lostTimeCoversCost = lostTimeNs_ >= rebalanceCostNs;
+	const bool stepExceedsCycleAverage =
+		static_cast<double>(N_lostTimeSteps_) * lostStepTimeNs - lostTimeNs_ >= rebalanceCostNs;
 	if (stepsSinceRebalance_ <= cooldownSteps_ ||
-		excessImbalance <= 0.0 ||
-		lostTimeNs_ < rebalanceCostNs)
+		lostStepTimeNs <= 0.0 ||
+		(!lostTimeCoversCost && !stepExceedsCycleAverage))
 	{
 		return false;
 	}
 
-	lostTimeNs_ = 0.0;
-	stepsSinceRebalance_ = 0;
-	hasRebalanced_ = true;
-	imbalanceFloor_ = std::numeric_limits<double>::infinity();
+	Restart();
 	return true;
+}
+
+void CostBenefitTrigger::Restart()
+{
+	lostTimeNs_ = 0.0;
+	N_lostTimeSteps_ = 0;
+	stepsSinceRebalance_ = 0;
+	imbalanceGrowthTracker_.Restart();
 }
 
 std::unique_ptr<IRebalanceTrigger> Dist::MakeRebalanceTrigger(
 	const Base::LoadBalanceTrigger method,
 	const uint32_t intervalSteps,
 	const double imbalanceThreshold,
-	const uint32_t sustainSteps,
-	const uint32_t cooldownSteps)
+	const uint32_t cooldownSteps,
+	const uint32_t forceSteps)
 {
 	switch (method)
 	{
+	case Base::LoadBalanceTrigger::Never:
+		return nullptr;
 	case Base::LoadBalanceTrigger::Periodic:
 		return std::make_unique<PeriodicTrigger>(intervalSteps);
-	case Base::LoadBalanceTrigger::SustainedImbalance:
-		return std::make_unique<SustainedImbalanceTrigger>(
+	case Base::LoadBalanceTrigger::Imbalance:
+		return std::make_unique<ImbalanceTrigger>(
 			imbalanceThreshold,
-			sustainSteps,
-			cooldownSteps);
+			cooldownSteps,
+			forceSteps);
 	case Base::LoadBalanceTrigger::CostBenefit:
 		return std::make_unique<CostBenefitTrigger>(
-			imbalanceThreshold,
-			sustainSteps,
-			cooldownSteps);
+			cooldownSteps,
+			forceSteps);
+	case Base::LoadBalanceTrigger::Experimental:
+		throw std::runtime_error("Experimental load balance trigger is not implemented.");
 	}
 
 	throw std::runtime_error("Unsupported load balance trigger requested.");
@@ -220,23 +266,23 @@ bool LoadBalanceMgr::Configure(
 	redistributionAvgNs_ = 0.0;
 	N_redistributionSamples_ = 0;
 	evaluationsUntilFollowUp_ = 0;
-	if (!Enabled()) { return true; }
+	rebalanceCostAvgNs_ = 0.0;
+	N_rebalanceCostSamples_ = 0;
 
 	try
 	{
 
-		// create trigger with the configured limits
+		// create trigger with the configured limits (none never rebalances)
 		rebalanceTrigger_ = MakeRebalanceTrigger(
 			params.loadBalanceTrigger,
 			params.loadBalanceIntervalSteps,
 			params.loadBalanceThreshold,
-			params.loadBalanceSustainSteps,
-			params.loadBalanceCooldownSteps);
+			params.loadBalanceCooldownSteps,
+			params.loadBalanceForceSteps);
 	}
 	catch (const std::exception& ex)
 	{
 		if (failMsg) { *failMsg = ex.what(); }
-		weightModel_ = Base::LoadBalanceWeightModel::Disabled;
 		rebalanceTrigger_.reset();
 		return false;
 	}
@@ -255,79 +301,54 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	if (!Enabled()) { return true; }
 
 	// evaluate and validate load of this rank
-	bool localOk = rebalanceTrigger_ != nullptr;
+	bool localOk = true;
 	double localLoad = 0.0;
-	if (localOk)
+	try
 	{
-		try
-		{
-			// owned particles weighted like the repartition profile bins
-			const ParticleTypeWeights weights = ParticleTypeWeightsOf(weightModel_);
-			localLoad =
-				static_cast<double>(weights.weightF) * localSample.N_ownedF +
-				static_cast<double>(weights.weightB) * localSample.N_ownedB +
-				static_cast<double>(weights.weightR) * localSample.N_ownedR;
+		// owned particles weighted like the repartition profile bins
+		const ParticleTypeWeights weights = ParticleTypeWeightsOf(weightModel_);
+		localLoad =
+			static_cast<double>(weights.weightF) * localSample.N_ownedF +
+			static_cast<double>(weights.weightB) * localSample.N_ownedB +
+			static_cast<double>(weights.weightR) * localSample.N_ownedR;
 
-			// time measured balances the compute time predicted from the averaged time per weighted load
-			if (weightModel_ == Base::LoadBalanceWeightModel::ComputeTimeCalibrated)
-			{
-				// the one step old compute time belongs to the weighted load of the previous step
-				if (localSample.computeTimeNs > 0 && prevWeightedLoad_ > 0.0)
-				{
-					// plain mean over the first samples, until its step weight falls to the moving one
-					N_computeTimeSamples_ += 1;
-					const double stepWeight =
-						std::max(TIME_AVERAGE_STEP_WEIGHT, 1.0 / static_cast<double>(N_computeTimeSamples_));
-					const double computeTimeNs = static_cast<double>(localSample.computeTimeNs);
-					computeTimeAvgNs_ += stepWeight * (computeTimeNs - computeTimeAvgNs_);
-					weightedLoadAvg_ += stepWeight * (prevWeightedLoad_ - weightedLoadAvg_);
-				}
-				prevWeightedLoad_ = localLoad;
-				localLoad = computeTimeAvgNs_ > 0.0
-					? computeTimeAvgNs_ / weightedLoadAvg_ * localLoad
-					: 0.0;
-			}
-			if (!std::isfinite(localLoad) || localLoad < 0.0)
-			{
-				throw std::runtime_error("Load balance weight model produced an invalid rank load.");
-			}
-		}
-		catch (const std::exception& ex)
+		// time measured balances the compute time predicted from the averaged time per weighted load
+		if (weightModel_ == Base::LoadBalanceWeightModel::ComputeTimeCalibrated)
 		{
-			if (failMsg) { *failMsg = ex.what(); }
-			localOk = false;
+			// the one step old compute time belongs to the weighted load of the previous step
+			if (localSample.computeTimeNs > 0 && prevWeightedLoad_ > 0.0)
+			{
+				// plain mean over the first samples, until its step weight falls to the moving one
+				N_computeTimeSamples_ += 1;
+				const double stepWeight =
+					std::max(TIME_AVERAGE_STEP_WEIGHT, 1.0 / static_cast<double>(N_computeTimeSamples_));
+				const double computeTimeNs = static_cast<double>(localSample.computeTimeNs);
+				computeTimeAvgNs_ += stepWeight * (computeTimeNs - computeTimeAvgNs_);
+				weightedLoadAvg_ += stepWeight * (prevWeightedLoad_ - weightedLoadAvg_);
+			}
+			prevWeightedLoad_ = localLoad;
+			localLoad = computeTimeAvgNs_ > 0.0
+				? computeTimeAvgNs_ / weightedLoadAvg_ * localLoad
+				: 0.0;
+		}
+		if (!std::isfinite(localLoad) || localLoad < 0.0)
+		{
+			throw std::runtime_error("Load balance weight model produced an invalid rank load.");
 		}
 	}
-	else if (failMsg)
+	catch (const std::exception& ex)
 	{
-		*failMsg = "Load balance manager has no rebalance trigger.";
-	}
-	// the redistribution into a new layout adds its excess over the average redistribution to the rebalance cost
-	const bool isRebalanceFollowUp = evaluationsUntilFollowUp_ == 1;
-	if (evaluationsUntilFollowUp_ > 0) { evaluationsUntilFollowUp_ -= 1; }
-	if (localSample.redistributionTimeNs > 0)
-	{
-		const double redistributionNs = static_cast<double>(localSample.redistributionTimeNs);
-		if (isRebalanceFollowUp)
-		{
-			lastRebalanceNs_ += static_cast<uint64_t>(std::llround(std::max(redistributionNs - redistributionAvgNs_, 0.0)));
-		}
-		else
-		{
-			// plain mean over the first samples, until its step weight falls to the moving one
-			N_redistributionSamples_ += 1;
-			const double stepWeight =
-				std::max(TIME_AVERAGE_STEP_WEIGHT, 1.0 / static_cast<double>(N_redistributionSamples_));
-			redistributionAvgNs_ += stepWeight * (redistributionNs - redistributionAvgNs_);
-		}
+		if (failMsg) { *failMsg = ex.what(); }
+		localOk = false;
 	}
 
 	// integer loads plus times reduce exactly in any order, identical on every rank
 	// (the last maximum flags a failed evaluation on any rank)
-	std::array<uint64_t, 3> maxValues
+	std::array<uint64_t, 4> maxValues
 	{
 		localOk ? static_cast<uint64_t>(std::llround(localLoad)) : 0,
 		lastRebalanceNs_,
+		localSample.redistributionTimeNs,
 		localOk ? 0u : 1u
 	};
 	std::array<uint64_t, 2> sumValues
@@ -336,13 +357,36 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 		localSample.computeTimeNs
 	};
 	mpiContext.AllReduceMaxSumUint64s(maxValues, sumValues);
-	if (maxValues[2] != 0)
+	if (maxValues[3] != 0)
 	{
 		if (failMsg && failMsg->empty())
 		{
 			*failMsg = "Load evaluation failed on another rank.";
 		}
 		return false;
+	}
+
+	// the slowest rank's redistribution into a new layout adds its excess over the average redistribution to the rebalance cost
+	const bool isRebalanceFollowUp = evaluationsUntilFollowUp_ == 1;
+	if (evaluationsUntilFollowUp_ > 0) { evaluationsUntilFollowUp_ -= 1; }
+	const double redistributionNs = static_cast<double>(maxValues[2]);
+	if (isRebalanceFollowUp)
+	{
+		// plain mean over the first rebalances, until its weight falls to the moving one
+		N_rebalanceCostSamples_ += 1;
+		const double rebalanceWeight =
+			std::max(REBALANCE_COST_AVERAGE_WEIGHT, 1.0 / static_cast<double>(N_rebalanceCostSamples_));
+		const double rebalanceCostNs =
+			static_cast<double>(maxValues[1]) + std::max(redistributionNs - redistributionAvgNs_, 0.0);
+		rebalanceCostAvgNs_ += rebalanceWeight * (rebalanceCostNs - rebalanceCostAvgNs_);
+	}
+	else if (redistributionNs > 0.0)
+	{
+		// plain mean over the first samples, until its step weight falls to the moving one
+		N_redistributionSamples_ += 1;
+		const double stepWeight =
+			std::max(TIME_AVERAGE_STEP_WEIGHT, 1.0 / static_cast<double>(N_redistributionSamples_));
+		redistributionAvgNs_ += stepWeight * (redistributionNs - redistributionAvgNs_);
 	}
 
 	// build trigger inputs from the reduced loads plus times
@@ -361,7 +405,7 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 		.maxLoad = maxLoad,
 		.relativeImbalance = relativeImbalance,
 		.meanComputeTimeNs = static_cast<double>(sumValues[1]) / N_ranks,
-		.rebalanceCostNs = static_cast<double>(maxValues[1])
+		.rebalanceCostNs = rebalanceCostAvgNs_
 	};
 
 	// every rank evaluates the trigger on the same reduced values, without a broadcast

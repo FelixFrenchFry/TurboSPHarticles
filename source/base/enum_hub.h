@@ -158,21 +158,26 @@ namespace Base
 
 	enum class LoadBalanceTrigger : uint8_t
 	{
-		Periodic,               // 0
-		SustainedImbalance,     // 1
-		CostBenefit             // 2
-		// TODO: separate between periodic with and without threshold checked at each period?
+		Never,                  // 0
+		Periodic,               // 1
+		Imbalance,              // 2
+		CostBenefit,            // 3
+		Experimental            // 4 placeholder for trying out new triggers (not implemented)
 	};
 	constexpr const char* ToCString(const LoadBalanceTrigger v) noexcept
 	{
 		switch (v)
 		{
+		case LoadBalanceTrigger::Never:
+			return "Never";
 		case LoadBalanceTrigger::Periodic:
 			return "Periodic";
-		case LoadBalanceTrigger::SustainedImbalance:
-			return "SustainedImbalance";
+		case LoadBalanceTrigger::Imbalance:
+			return "Imbalance";
 		case LoadBalanceTrigger::CostBenefit:
 			return "CostBenefit";
+		case LoadBalanceTrigger::Experimental:
+			return "Experimental";
 		}
 		return "LoadBalanceTrigger::<unknown>";
 	}
@@ -180,17 +185,14 @@ namespace Base
 	// per-type particle weights of both the rank loads and the domain decomp walls
 	enum class LoadBalanceWeightModel : uint8_t
 	{
-		Disabled,                // 0 no rebalancing (startup reparitions use MemoryWeighted)
-		MemoryWeighted,          // 1 estimated memory per particle type
-		ComputeWeighted,         // 2 estimated compute cost per particle type
-		ComputeTimeCalibrated    // 3 ComputeWeighted scaled by the measured compute time per rank
+		MemoryWeighted,          // 0 estimated memory per particle type
+		ComputeWeighted,         // 1 estimated compute cost per particle type
+		ComputeTimeCalibrated    // 2 ComputeWeighted scaled by the measured compute time per rank
 	};
 	constexpr const char* ToCString(const LoadBalanceWeightModel v) noexcept
 	{
 		switch (v)
 		{
-		case LoadBalanceWeightModel::Disabled:
-			return "Disabled";
 		case LoadBalanceWeightModel::MemoryWeighted:
 			return "MemoryWeighted";
 		case LoadBalanceWeightModel::ComputeWeighted:

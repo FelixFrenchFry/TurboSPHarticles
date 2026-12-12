@@ -255,12 +255,16 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			if (v.is_string())
 			{
 				const std::string s = v.get<std::string>();
+				if (s == "Never")
+					{ out = Base::LoadBalanceTrigger::Never; return true; }
 				if (s == "Periodic")
 					{ out = Base::LoadBalanceTrigger::Periodic; return true; }
-				if (s == "SustainedImbalance")
-					{ out = Base::LoadBalanceTrigger::SustainedImbalance; return true; }
+				if (s == "Imbalance")
+					{ out = Base::LoadBalanceTrigger::Imbalance; return true; }
 				if (s == "CostBenefit")
 					{ out = Base::LoadBalanceTrigger::CostBenefit; return true; }
+				if (s == "Experimental")
+					{ out = Base::LoadBalanceTrigger::Experimental; return true; }
 				return false;
 			}
 			else if (v.is_number_integer())
@@ -269,13 +273,19 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 				switch (i)
 				{
 				case 0:
-					out = Base::LoadBalanceTrigger::Periodic;
+					out = Base::LoadBalanceTrigger::Never;
 					return true;
 				case 1:
-					out = Base::LoadBalanceTrigger::SustainedImbalance;
+					out = Base::LoadBalanceTrigger::Periodic;
 					return true;
 				case 2:
+					out = Base::LoadBalanceTrigger::Imbalance;
+					return true;
+				case 3:
 					out = Base::LoadBalanceTrigger::CostBenefit;
+					return true;
+				case 4:
+					out = Base::LoadBalanceTrigger::Experimental;
 					return true;
 				default:
 					return false;
@@ -291,8 +301,6 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			if (v.is_string())
 			{
 				const std::string s = v.get<std::string>();
-				if (s == "Disabled")
-					{ out = Base::LoadBalanceWeightModel::Disabled; return true; }
 				if (s == "MemoryWeighted")
 					{ out = Base::LoadBalanceWeightModel::MemoryWeighted; return true; }
 				if (s == "ComputeWeighted")
@@ -307,15 +315,12 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 				switch (i)
 				{
 				case 0:
-					out = Base::LoadBalanceWeightModel::Disabled;
-					return true;
-				case 1:
 					out = Base::LoadBalanceWeightModel::MemoryWeighted;
 					return true;
-				case 2:
+				case 1:
 					out = Base::LoadBalanceWeightModel::ComputeWeighted;
 					return true;
-				case 3:
+				case 2:
 					out = Base::LoadBalanceWeightModel::ComputeTimeCalibrated;
 					return true;
 				default:
@@ -679,23 +684,6 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 	// --- [ distributed load balancing ] ------------------------------------------------------------
 
 	{
-		if (auto it = j.find("loadBalanceThreshold"); it != j.end())
-		{
-			if (!it->is_number())
-			{
-				SPDLOG_WARN("Invalid 'loadBalanceThreshold' value in JSON.");
-				return false;
-			}
-
-			const float threshold = it->get<float>();
-			if (!std::isfinite(threshold) || threshold < 0.0f)
-			{
-				SPDLOG_WARN("Invalid 'loadBalanceThreshold' value in JSON (must be finite and >= 0).");
-				return false;
-			}
-			params_.loadBalanceThreshold = threshold;
-		}
-
 		const auto ParseLoadBalanceStepCount = [&](
 			const char* name,
 			const bool allowZero,
@@ -722,13 +710,30 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			};
 
 		if (!ParseLoadBalanceStepCount(
-			"loadBalanceSustainSteps", false, params_.loadBalanceSustainSteps) ||
+			"loadBalanceCooldownSteps", true, params_.loadBalanceCooldownSteps) ||
 			!ParseLoadBalanceStepCount(
-				"loadBalanceCooldownSteps", true, params_.loadBalanceCooldownSteps) ||
+				"loadBalanceForceSteps", true, params_.loadBalanceForceSteps) ||
 			!ParseLoadBalanceStepCount(
 				"loadBalanceIntervalSteps", false, params_.loadBalanceIntervalSteps))
 		{
 			return false;
+		}
+
+		if (auto it = j.find("loadBalanceThreshold"); it != j.end())
+		{
+			if (!it->is_number())
+			{
+				SPDLOG_WARN("Invalid 'loadBalanceThreshold' value in JSON.");
+				return false;
+			}
+
+			const float threshold = it->get<float>();
+			if (!std::isfinite(threshold) || threshold < 0.0f)
+			{
+				SPDLOG_WARN("Invalid 'loadBalanceThreshold' value in JSON (must be finite and >= 0).");
+				return false;
+			}
+			params_.loadBalanceThreshold = threshold;
 		}
 	}
 
@@ -1178,10 +1183,10 @@ nlohmann::json Sim::ToJson(const SimParams& par)
 
 	// --- [ distributed load balancing ] ------------------------------------------------------------
 
-	j["loadBalanceThreshold"] = par.loadBalanceThreshold;
-	j["loadBalanceSustainSteps"] = par.loadBalanceSustainSteps;
 	j["loadBalanceCooldownSteps"] = par.loadBalanceCooldownSteps;
+	j["loadBalanceForceSteps"] = par.loadBalanceForceSteps;
 	j["loadBalanceIntervalSteps"] = par.loadBalanceIntervalSteps;
+	j["loadBalanceThreshold"] = par.loadBalanceThreshold;
 
 	// --- [ surface sampling ] ----------------------------------------------------------------------
 

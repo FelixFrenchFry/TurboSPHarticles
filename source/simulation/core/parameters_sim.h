@@ -38,7 +38,7 @@ namespace Sim
 		Base::DistHaloMode distHaloMode =
 			Base::DistHaloMode::SingleHalo; // (distributed only)
 		Base::LoadBalanceTrigger loadBalanceTrigger =
-			Base::LoadBalanceTrigger::SustainedImbalance; // (distributed only)
+			Base::LoadBalanceTrigger::Imbalance; // (distributed only)
 		Base::LoadBalanceWeightModel loadBalanceWeightModel =
 			Base::LoadBalanceWeightModel::MemoryWeighted; // (distributed only)
 
@@ -112,10 +112,10 @@ namespace Sim
 		uint32_t boundaryLayers = 2;
 
 		// distributed load balancing
-		float loadBalanceThreshold = 0.1f; // relative max/mean imbalance
-		uint32_t loadBalanceSustainSteps = 3; // imbalanced steps before a SustainedImbalance rebalance, floor steps after a CostBenefit one
-		uint32_t loadBalanceCooldownSteps = 20;
+		uint32_t loadBalanceCooldownSteps = 5;
+		uint32_t loadBalanceForceSteps = 50; // steps without a rebalance before Imbalance or CostBenefit force one (0 never, else above the cooldown)
 		uint32_t loadBalanceIntervalSteps = 50;
+		float loadBalanceThreshold = 0.05f; // relative max/mean imbalance growth since the last rebalance, Imbalance fires above it
 
 		// surface sampling spacing
 		float surfaceSamplingMinDistanceRatioB = 0.8f; // minimum accepted sample spacing / particleSizeB

@@ -2,6 +2,7 @@
 #pragma once
 
 // external
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -61,7 +62,7 @@ namespace Dist
 		double maxLoad = 0.0;
 		double relativeImbalance = 0.0;
 
-		// mean rank compute time of the previous step, plus the wall time of the latest rebalance
+		// mean rank compute time of the previous step, plus the averaged rebalance cost (zero before the first one)
 		double meanComputeTimeNs = 0.0;
 		double rebalanceCostNs = 0.0;
 	};
@@ -91,59 +92,85 @@ namespace Dist
 		uint32_t intervalSteps_ = 1;
 	};
 
-	// decides to rebalance the load based on consecutive imbalanced steps, followed by a cooldown
-	class SustainedImbalanceTrigger final : public IRebalanceTrigger
+	// imbalance growth since the last rebalance, the median of the latest three steps minus the
+	// imbalance of the first step after the rebalance (zero baseline before the first rebalance)
+	class ImbalanceGrowthTracker
 	{
 	public:
 
-		SustainedImbalanceTrigger(
+		// false until three steps since the last rebalance are known
+		bool Update(double relativeImbalance, double& imbalanceGrowth);
+		void Restart();
+
+	private:
+
+		std::array<double, 3> latestImbalances_{}; // oldest first
+		uint32_t N_latestImbalances_ = 0;
+		double baselineImbalance_ = 0.0;
+		bool hasRebalanced_ = false;
+	};
+
+	// decides to rebalance outside the cooldown once the imbalance grew above the threshold since the last
+	// rebalance, or once the force steps passed without a rebalance (more force steps than cooldown steps)
+	class ImbalanceTrigger final : public IRebalanceTrigger
+	{
+	public:
+
+		ImbalanceTrigger(
 			double imbalanceThreshold,
-			uint32_t sustainSteps,
-			uint32_t cooldownSteps);
+			uint32_t cooldownSteps,
+			uint32_t forceSteps);
 
 		const char* Name() const override;
 		bool ShouldRebalance(const LoadBalanceSnapshot& snapshot) override;
 
 	private:
 
+		// clears the step count plus the imbalance growth for the next rebalance cycle
+		void Restart();
+
 		double imbalanceThreshold_ = 0.0;
-		uint32_t sustainSteps_ = 1;
 		uint32_t cooldownSteps_ = 0;
-		uint32_t badStepCount_ = 0;
-		uint32_t cooldownRemaining_ = 0;
+		uint32_t forceSteps_ = 0; // steps without a rebalance that force one (zero never forces)
+
+		uint32_t stepsSinceRebalance_ = 0;
+		ImbalanceGrowthTracker imbalanceGrowthTracker_{};
 	};
 
-	// decides to rebalance once the time lost to imbalance above the threshold or the floor exceeds the rebalance cost
+	// decides to rebalance outside the cooldown once the time lost to imbalance growth covers the rebalance cost (Menon)
+	// or the latest step loses more than the cycle average with the cost (Boulmier), or once the force steps passed
 	class CostBenefitTrigger final : public IRebalanceTrigger
 	{
 	public:
 
 		CostBenefitTrigger(
-			double imbalanceThreshold,
-			uint32_t floorSteps,
-			uint32_t cooldownSteps);
+			uint32_t cooldownSteps,
+			uint32_t forceSteps);
 
 		const char* Name() const override;
 		bool ShouldRebalance(const LoadBalanceSnapshot& snapshot) override;
 
 	private:
 
-		double imbalanceThreshold_ = 0.0;
-		uint32_t floorSteps_ = 0; // steps after a rebalance that only measure the imbalance floor
-		uint32_t cooldownSteps_ = 0;
+		// clears the lost time plus the imbalance growth for the next rebalance cycle
+		void Restart();
 
-		double lostTimeNs_ = 0.0; // time lost to imbalance above the threshold or the floor since the last rebalance
+		uint32_t cooldownSteps_ = 0;
+		uint32_t forceSteps_ = 0; // steps without a rebalance that force one (zero never forces)
+
+		double lostTimeNs_ = 0.0; // time lost to imbalance growth since the last rebalance, floored at zero
+		uint32_t N_lostTimeSteps_ = 0; // steps adding to the lost time since it was last zero
 		uint32_t stepsSinceRebalance_ = 0;
-		bool hasRebalanced_ = false;
-		double imbalanceFloor_ = 0.0; // lowest imbalance since the last rebalance, zero before the first one
+		ImbalanceGrowthTracker imbalanceGrowthTracker_{};
 	};
 
+	// creates the trigger of the method, none for Never
 	std::unique_ptr<IRebalanceTrigger> MakeRebalanceTrigger(
 		Base::LoadBalanceTrigger method,
 		uint32_t intervalSteps,
 		double imbalanceThreshold,
-		uint32_t sustainSteps,
-		uint32_t cooldownSteps);
+		uint32_t cooldownSteps,
+		uint32_t forceSteps);
 
 	class LoadBalanceMgr final
 	{
@@ -169,7 +196,7 @@ namespace Dist
 			const MpiContext& mpiContext,
 			std::string* failMsg = nullptr);
 
-		bool Enabled() const { return weightModel_ != Base::LoadBalanceWeightModel::Disabled; }
+		bool Enabled() const { return rebalanceTrigger_ != nullptr; }
 
 		Mem::MemUsage GetScratchMemoryUsage() const;
 
@@ -177,15 +204,19 @@ namespace Dist
 
 		std::unique_ptr<IRebalanceTrigger> rebalanceTrigger_{ nullptr };
 		Base::LoadBalanceWeightModel weightModel_ =
-			Base::LoadBalanceWeightModel::Disabled;
+			Base::LoadBalanceWeightModel::MemoryWeighted;
 
-		// wall time of the latest rebalance on this rank, plus the excess of the redistribution that followed it
+		// wall time of the latest rebalance on this rank
 		uint64_t lastRebalanceNs_ = 0;
 
-		// moving average of the redistribution time outside the steps that follow a rebalance
+		// moving average of the slowest rank's redistribution time outside the steps that follow a rebalance
 		double redistributionAvgNs_ = 0.0;
 		uint32_t N_redistributionSamples_ = 0; // samples in the moving average
 		uint32_t evaluationsUntilFollowUp_ = 0; // evaluations until the one that sees the follow-up redistribution
+
+		// moving average of the rebalance cost, the slowest rank's rebalance time plus the redistribution excess after it
+		double rebalanceCostAvgNs_ = 0.0;
+		uint32_t N_rebalanceCostSamples_ = 0; // samples in the moving average
 
 		// moving averages of the compute time and the weighted load of the same steps
 		double computeTimeAvgNs_ = 0.0;

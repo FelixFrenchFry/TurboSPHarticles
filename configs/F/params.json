@@ -3,8 +3,8 @@
   "scenarioType": "RigidMeshes",
   "domainDecompMethod": 0,
   "distHaloMode": 0,
-  "loadBalanceTrigger": 0,
-  "loadBalanceWeightModel": 1,
+  "loadBalanceTrigger": "Periodic",
+  "loadBalanceWeightModel": "MemoryWeighted",
 
   "maxSteps": -1,
   "timeStep": 0.0005,
@@ -30,10 +30,10 @@
   "jitterSeedB": 67,
   "boundaryLayers": 2,
 
-  "loadBalanceThreshold": 0.01,
-  "loadBalanceSustainSteps": 3,
-  "loadBalanceCooldownSteps": 20,
+  "loadBalanceCooldownSteps": 5,
+  "loadBalanceForceSteps": 50,
   "loadBalanceIntervalSteps": 40,
+  "loadBalanceThreshold": 0.05,
 
   "surfaceSamplingMinDistanceRatioB": 0.4,
   "surfaceSamplingMaxDistanceRatioB": 1.0,
