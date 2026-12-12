@@ -1,6 +1,6 @@
 {
   "backendType": "CPU",
-  "scenarioType": "BreakingDam",
+  "scenarioType": "BoundaryRigidMeshes",
   "rigidCouplingMode": "Sequential",
   "rigidContactDiagonal": "Full",
   "domainDecompMethod": 1,
