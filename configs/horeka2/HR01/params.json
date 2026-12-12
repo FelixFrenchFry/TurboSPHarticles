@@ -6,7 +6,7 @@
   "domainDecompMethod": 1,
   "distHaloMode": 0,
   "loadBalanceTrigger": 0,
-  "loadBalanceWeightModel": 1,
+  "loadBalanceWeightModel": 3,
 
   "maxSteps": 2500,
   "timeStep": 0.001,
