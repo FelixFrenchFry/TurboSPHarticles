@@ -38,7 +38,7 @@
           "model": "WaveWall",
           "modelTargetExtent": 18.02,
           "rigidBody": {
-            "centerOfPosition": [ 54.58308, 2.38203, 9.0 ],
+            "centerOfPosition": [ 54.58308, 9.0, 9.0 ],
             "yawDeg": 90.0,
             "pitchDeg": 0.0,
             "rollDeg": 0.0
