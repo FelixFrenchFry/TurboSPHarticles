@@ -66,6 +66,6 @@
   "exportDir": "EEAAO09",
   "exportInterval": 45,
   "checkpointTime": 0,
-  "surfaceNbrCountRatio": 0.8,
+  "surfaceNbrCountRatio": 0.67,
   "progressReportMode": "Auto"
 }

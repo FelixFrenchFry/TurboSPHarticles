@@ -63,6 +63,6 @@
   "exportDir": "Z3",
   "exportInterval": 10,
   "checkpointTime": 258600,
-  "surfaceNbrCountRatio": 0.75,
+  "surfaceNbrCountRatio": 0.67,
   "progressReportMode": "Auto"
 }

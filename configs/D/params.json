@@ -61,6 +61,6 @@
   "exportDir": "D",
   "exportInterval": 20,
   "checkpointTime": 0,
-  "surfaceNbrCountRatio": 0.75,
+  "surfaceNbrCountRatio": 0.67,
   "progressReportMode": "Auto"
 }
