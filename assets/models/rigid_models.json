@@ -104,6 +104,16 @@
         "watertight": true
       }
     },
+    "WaveWall": {
+      "file": "wave_wall.obj",
+      "metadata": {
+        "vertexCount": 8,
+        "triangleCount": 12,
+        "sourceExtent": [1.0, 0.265487, 0.064159],
+        "enclosedVolume": 0.0170334,
+        "watertight": true
+      }
+    },
     "Rosatomflot50LetPobedy": {
       "file": "rosatomflot_50_let_pobedy.obj",
       "massProperties": {

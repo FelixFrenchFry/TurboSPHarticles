@@ -7,7 +7,7 @@
         "uDir": [ 1.0, 0.0, 0.0 ],
         "vDir": [ 0.0, 1.0, 0.0 ],
         "wDir": [ 0.0, 0.0, 1.0 ],
-        "uLen": 13.5,
+        "uLen": 13.8,
         "vLen": 4.5,
         "wLen": 4.5
       },
@@ -33,6 +33,21 @@
           "rigidDensity": 700.0,
           "rigidInitVel": [ 9.19, 0.0, 0.0 ],
           "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "WaveWall",
+          "modelTargetExtent": 4.52,
+          "rigidBody": {
+            "centerOfPosition": [ 13.65, 0.59, 2.25 ],
+            "yawDeg": 90.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 1000.0,
+          "rigidInitVel": [ -0.75, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 2.5
         }
       ]
     }

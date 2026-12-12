@@ -14,7 +14,7 @@
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
 
-# Hudson River showcase: profile HR04 (steps, time step, exports and load balance interval set by the profile)
+# HR showcase: profile HR04 (steps, time step, exports and load balance interval set by the profile)
 profile="horeka2/HR04"
 
 # rank layout: one rank per GPU
