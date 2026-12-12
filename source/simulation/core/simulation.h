@@ -75,6 +75,7 @@ namespace Sim
 		void AppendInitialMemoryMetricsLog() const;
 		void AppendLatestMemoryMetricsLog() const;
 		void AppendLatestBenchmarkMetricsLog() const;
+		void AppendLatestStatisticsMetricsLog(const SimParams& params) const;
 		void BeginRunLogging(const SimParams& params);
 		void EndRunLogging();
 		void DisplayPerformanceStats(const SimParams& params) const;

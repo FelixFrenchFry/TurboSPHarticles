@@ -824,6 +824,7 @@ bool DistSimulationMgr::RunSim()
 		AppendLatestMemoryMetricsLog();
 		AppendLatestBenchmarkMetricsLog();
 		AppendLatestDistParticleMetricsLog();
+		if (runOk) { AppendLatestStatisticsMetricsLog(params); }
 
 		if (runOk) { MarkTrace(Trace::TraceStage::Dist_ProgressReport); }
 		DisplayMemoryUsageStats(params, simStep_ == startStep + 1);
@@ -2104,6 +2105,13 @@ void DistSimulationMgr::AppendLatestDistParticleMetricsLog() const
 	record.N_recvHaloR = redistributionStats.N_recvHaloR;
 
 	loggingMgr_.AppendDistParticleRecord(record);
+}
+
+void DistSimulationMgr::AppendLatestStatisticsMetricsLog(const Sim::SimParams& params) const
+{
+	if (!loggingMgr_.IsActive()) { return; }
+
+	loggingMgr_.AppendStatisticsRecord(statisticsTracker_->GetCurrentRecord(), params);
 }
 
 void DistSimulationMgr::FillDistributedMemoryRecord(

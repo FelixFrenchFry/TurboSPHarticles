@@ -14,6 +14,7 @@
 // internal
 #include "source/eval/bench/operations.h"
 #include "source/eval/memory/categories.h"
+#include "source/eval/stats/metrics.h"
 #include "source/simulation/core/parameters_sim.h"
 
 
@@ -100,6 +101,9 @@ namespace Export
 
 		void AppendDistParticleRecord(const DistParticleRecordStep& record);
 
+		// leaves the cells of disabled stat groups empty
+		void AppendStatisticsRecord(const Stats::StatRecordStep& record, const Sim::SimParams& simParams);
+
 		bool IsActive() const { return active_; }
 
 		const std::filesystem::path& GetRunDir() const { return runDir_; }
@@ -116,6 +120,7 @@ namespace Export
 		std::ofstream memoryMetricsCsv_{};
 		std::ofstream benchmarkMetricsCsv_{};
 		std::ofstream distParticleMetricsCsv_{};
+		std::ofstream statisticsMetricsCsv_{};
 
 		bool active_ = false;
 		bool runMetaWritten_ = false;
@@ -124,6 +129,7 @@ namespace Export
 		bool OpenBenchmarkMetricsCsv();
 		bool OpenMemoryMetricsCsv();
 		bool OpenDistParticleMetricsCsv();
+		bool OpenStatisticsMetricsCsv();
 		bool WriteRunMeta(const std::string& configProfile,
 						  const std::string& paramsFile,
 						  const std::string& scenariosFile,
@@ -133,6 +139,7 @@ namespace Export
 		void WriteBenchmarkMetricsHeader();
 		void WriteMemoryMetricsHeader();
 		void WriteDistParticleMetricsHeader();
+		void WriteStatisticsMetricsHeader();
 		void Disable();
 
 		static bool TryLoadConfigJson(const std::string& requestedRelPath,

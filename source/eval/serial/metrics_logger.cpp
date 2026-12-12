@@ -156,6 +156,27 @@ namespace Export
 			}
 		}
 
+		// statistics are reduced over all ranks, rank 0 writes them once
+		if (loggingOptions_.mpiRank == 0)
+		{
+			if (!OpenStatisticsMetricsCsv())
+			{
+				SPDLOG_ERROR("Failed to open statistics metrics CSV for '{}'.",
+					runDir_.string());
+				Disable();
+				return false;
+			}
+
+			WriteStatisticsMetricsHeader();
+			if (!statisticsMetricsCsv_.good())
+			{
+				SPDLOG_ERROR("Failed to write statistics metrics CSV header for '{}'.",
+					runDir_.string());
+				Disable();
+				return false;
+			}
+		}
+
 		active_ = true;
 
 		if (logStatus)
@@ -183,6 +204,11 @@ namespace Export
 		{
 			distParticleMetricsCsv_.flush();
 			distParticleMetricsCsv_.close();
+		}
+		if (statisticsMetricsCsv_.is_open())
+		{
+			statisticsMetricsCsv_.flush();
+			statisticsMetricsCsv_.close();
 		}
 
 		active_ = false;
@@ -296,6 +322,36 @@ namespace Export
 		{
 			SPDLOG_ERROR("Failed while appending distributed particle metrics to '{}'.",
 				(runDir_ / "dist_particle_metrics.csv").string());
+			Disable();
+		}
+	}
+
+	void LoggingMgr::AppendStatisticsRecord(
+		const Stats::StatRecordStep& record,
+		const Sim::SimParams& simParams)
+	{
+		if (!active_ || !statisticsMetricsCsv_.is_open()) { return; }
+
+		statisticsMetricsCsv_ << record.simStep << ','
+							  << std::setprecision(17) << record.simTime;
+
+		for (const auto& def : Stats::Definitions)
+		{
+			statisticsMetricsCsv_ << ',';
+
+			if (def.group == Stats::StatGroup::Count || simParams.statGroupsEnabled[Stats::GetIdx(def.group)])
+			{
+				statisticsMetricsCsv_ << std::setprecision(17) << Stats::Get(record, def.metric);
+			}
+		}
+
+		statisticsMetricsCsv_ << '\n';
+		statisticsMetricsCsv_.flush();
+
+		if (!statisticsMetricsCsv_.good())
+		{
+			SPDLOG_ERROR("Failed while appending statistics metrics to '{}'.",
+				(runDir_ / "statistics_metrics.csv").string());
 			Disable();
 		}
 	}
@@ -433,6 +489,21 @@ namespace Export
 		}
 
 		distParticleMetricsCsv_.imbue(std::locale::classic());
+
+		return true;
+	}
+
+	bool LoggingMgr::OpenStatisticsMetricsCsv()
+	{
+		const std::filesystem::path csvPath = runDir_ / "statistics_metrics.csv";
+
+		statisticsMetricsCsv_.open(csvPath, std::ios::out | std::ios::trunc);
+		if (!statisticsMetricsCsv_.is_open())
+		{
+			return false;
+		}
+
+		statisticsMetricsCsv_.imbue(std::locale::classic());
 
 		return true;
 	}
@@ -620,6 +691,23 @@ namespace Export
 			<< "sentHaloF,recvHaloF,sentHaloB,recvHaloB,sentHaloR,recvHaloR\n";
 	}
 
+	void LoggingMgr::WriteStatisticsMetricsHeader()
+	{
+		if (!statisticsMetricsCsv_.is_open()) { return; }
+
+		statisticsMetricsCsv_ << "simStep,simTime";
+
+		for (const auto& def : Stats::Definitions)
+		{
+			statisticsMetricsCsv_ << ',' << SanitizeCsvKey(def.name);
+
+			// percent metrics hold fractions
+			if (def.unit == "%") { statisticsMetricsCsv_ << "_frac"; }
+		}
+
+		statisticsMetricsCsv_ << '\n';
+	}
+
 	void LoggingMgr::Disable()
 	{
 		if (memoryMetricsCsv_.is_open())
@@ -633,6 +721,10 @@ namespace Export
 		if (distParticleMetricsCsv_.is_open())
 		{
 			distParticleMetricsCsv_.close();
+		}
+		if (statisticsMetricsCsv_.is_open())
+		{
+			statisticsMetricsCsv_.close();
 		}
 
 		active_ = false;

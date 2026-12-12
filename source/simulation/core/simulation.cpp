@@ -462,6 +462,7 @@ void SimulationMgr::RunSim(const std::stop_token& stopToken, const bool publishV
 		FinalizeBenchMemStatMeasurements();
 		AppendLatestMemoryMetricsLog();
 		AppendLatestBenchmarkMetricsLog();
+		AppendLatestStatisticsMetricsLog(simParams_);
 
 		// pack and send benchmark and statistics snapshots
 		HandleBenchMemStatSnapshots();
@@ -675,6 +676,13 @@ void SimulationMgr::AppendLatestBenchmarkMetricsLog() const
 	if (!loggingMgr_.IsActive()) { return; }
 
 	loggingMgr_.AppendBenchmarkRecord(benchmarksTracker_.GetCurrentRecord());
+}
+
+void SimulationMgr::AppendLatestStatisticsMetricsLog(const SimParams& params) const
+{
+	if (!loggingMgr_.IsActive()) { return; }
+
+	loggingMgr_.AppendStatisticsRecord(statisticsTracker_.GetCurrentRecord(), params);
 }
 
 void SimulationMgr::FinalizeBenchMemStatMeasurements() const

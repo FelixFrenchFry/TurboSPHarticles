@@ -88,6 +88,7 @@ namespace Stats
 	struct StatMetricDef
 	{
 		StatMetric metric;
+		StatGroup group = StatGroup::Count; // group that enables the metric, Count for metrics recorded in every step
 		std::string_view name; // display name
 		std::string_view unit; // unit hint
 		std::string_view var;  // variable type
@@ -123,6 +124,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFF_Avg,
+				.group = StatGroup::Particles,
 				.name = "num nbr FF (avg)",
 				.unit = "",
 				.var = "float",
@@ -131,6 +133,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFF_Min,
+				.group = StatGroup::Particles,
 				.name = "num nbr FF (min)",
 				.unit = "",
 				.var = "int",
@@ -139,6 +142,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFF_Max,
+				.group = StatGroup::Particles,
 				.name = "num nbr FF (max)",
 				.unit = "",
 				.var = "int",
@@ -147,6 +151,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFF_P99,
+				.group = StatGroup::Particles,
 				.name = "num nbr FF (p99)",
 				.unit = "",
 				.var = "int",
@@ -155,6 +160,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFB_Avg,
+				.group = StatGroup::Particles,
 				.name = "num nbr FB (avg)",
 				.unit = "",
 				.var = "float",
@@ -163,6 +169,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFB_Min,
+				.group = StatGroup::Particles,
 				.name = "num nbr FB (min)",
 				.unit = "",
 				.var = "int",
@@ -171,6 +178,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFB_Max,
+				.group = StatGroup::Particles,
 				.name = "num nbr FB (max)",
 				.unit = "",
 				.var = "int",
@@ -179,6 +187,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFB_P99,
+				.group = StatGroup::Particles,
 				.name = "num nbr FB (p99)",
 				.unit = "",
 				.var = "int",
@@ -187,6 +196,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFR_Avg,
+				.group = StatGroup::Particles,
 				.name = "num nbr FR (avg)",
 				.unit = "",
 				.var = "float",
@@ -195,6 +205,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFR_Min,
+				.group = StatGroup::Particles,
 				.name = "num nbr FR (min)",
 				.unit = "",
 				.var = "int",
@@ -203,6 +214,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFR_Max,
+				.group = StatGroup::Particles,
 				.name = "num nbr FR (max)",
 				.unit = "",
 				.var = "int",
@@ -211,6 +223,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrFR_P99,
+				.group = StatGroup::Particles,
 				.name = "num nbr FR (p99)",
 				.unit = "",
 				.var = "int",
@@ -219,6 +232,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRF_Avg,
+				.group = StatGroup::Particles,
 				.name = "num nbr RF (avg)",
 				.unit = "",
 				.var = "float",
@@ -227,6 +241,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRF_Min,
+				.group = StatGroup::Particles,
 				.name = "num nbr RF (min)",
 				.unit = "",
 				.var = "int",
@@ -235,6 +250,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRF_Max,
+				.group = StatGroup::Particles,
 				.name = "num nbr RF (max)",
 				.unit = "",
 				.var = "int",
@@ -243,6 +259,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRF_P99,
+				.group = StatGroup::Particles,
 				.name = "num nbr RF (p99)",
 				.unit = "",
 				.var = "int",
@@ -251,6 +268,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRB_Avg,
+				.group = StatGroup::Particles,
 				.name = "num nbr RB (avg)",
 				.unit = "",
 				.var = "float",
@@ -259,6 +277,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRB_Min,
+				.group = StatGroup::Particles,
 				.name = "num nbr RB (min)",
 				.unit = "",
 				.var = "int",
@@ -267,6 +286,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRB_Max,
+				.group = StatGroup::Particles,
 				.name = "num nbr RB (max)",
 				.unit = "",
 				.var = "int",
@@ -275,6 +295,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRB_P99,
+				.group = StatGroup::Particles,
 				.name = "num nbr RB (p99)",
 				.unit = "",
 				.var = "int",
@@ -283,6 +304,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRR_Avg,
+				.group = StatGroup::Particles,
 				.name = "num nbr RR (avg)",
 				.unit = "",
 				.var = "float",
@@ -291,6 +313,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRR_Min,
+				.group = StatGroup::Particles,
 				.name = "num nbr RR (min)",
 				.unit = "",
 				.var = "int",
@@ -299,6 +322,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRR_Max,
+				.group = StatGroup::Particles,
 				.name = "num nbr RR (max)",
 				.unit = "",
 				.var = "int",
@@ -307,6 +331,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::NumNbrRR_P99,
+				.group = StatGroup::Particles,
 				.name = "num nbr RR (p99)",
 				.unit = "",
 				.var = "int",
@@ -315,6 +340,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::DensRelError_Raw_Avg,
+				.group = StatGroup::Density,
 				.name = "dens rel raw err (avg)",
 				.unit = "%",
 				.var = "float",
@@ -323,6 +349,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::DensRelError_Pos_Avg,
+				.group = StatGroup::Density,
 				.name = "dens rel pos err (avg)",
 				.unit = "%",
 				.var = "float",
@@ -331,6 +358,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::DensRelError_Abs_Avg,
+				.group = StatGroup::Density,
 				.name = "dens rel abs err (avg)",
 				.unit = "%",
 				.var = "float",
@@ -347,6 +375,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::CFL_Number,
+				.group = StatGroup::Velocity,
 				.name = "CFL number",
 				.unit = "",
 				.var = "float",
@@ -356,6 +385,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::VelMag_Avg,
+				.group = StatGroup::Velocity,
 				.name = "velocity mag (avg)",
 				.unit = "m/s",
 				.var = "float",
@@ -364,6 +394,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::VelMag_Min,
+				.group = StatGroup::Velocity,
 				.name = "velocity mag (min)",
 				.unit = "m/s",
 				.var = "float",
@@ -372,6 +403,7 @@ namespace Stats
 			},
 			{
 				.metric = StatMetric::VelMag_Max,
+				.group = StatGroup::Velocity,
 				.name = "velocity mag (max)",
 				.unit = "m/s",
 				.var = "float",
