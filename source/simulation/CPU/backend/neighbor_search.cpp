@@ -679,6 +679,8 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Init()
 	cellIdR_.clear();
 	particleOrderR_.clear();
 	uniqueCellIdR_.clear();
+	cellStartIdxHaloR_.clear();
+	uniqueCellIdHaloR_.clear();
 
 	N_blocksX_ = 0;
 	N_blocksY_ = 0;
@@ -723,6 +725,8 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 		cellIdR_.clear();
 		particleOrderR_.clear();
 		uniqueCellIdR_.clear();
+		cellStartIdxHaloR_.clear();
+		uniqueCellIdHaloR_.clear();
 
 		N_blocksX_ = 0;
 		N_blocksY_ = 0;
@@ -761,18 +765,20 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 		!cellFrameInvalidated
 		&& cellIdsMatchCurrentParticleOrder_
 		&& cellIdF_.size() == N_F
-		&& cellIdB_.size() == N_B;
+		&& cellIdB_.size() == N_B
+		&& cellIdR_.size() == N_R;
 
 	// re-usable cell IDs imply a current cell frame, because DataReOrder() built them under it
 	if (!canReuseCellIds) { UpdateCellFrame(); }
 
-	// --- [ cell coordinates and indices for fluid and boundary particles ] --------------------------
+	// --- [ cell coordinates and indices for fluid, boundary, and rigid particles ] ------------------
 
 	// fluid
 	if (!canReuseCellIds)
 	{
 		cellIdF_.resize(N_F);
 		cellIdB_.resize(N_B);
+		cellIdR_.resize(N_R);
 
 		if (N_F > 0)
 		{
@@ -817,45 +823,39 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 			);
 		}
 
+		if (N_R > 0)
+		{
+			tbb::parallel_for(tbb::blocked_range<uint32_t>(0, N_R),
+				[&](const tbb::blocked_range<uint32_t>& r)
+				{
+					for (uint32_t i = r.begin(); i != r.end(); i++)
+					{
+						// compute cell coordinates
+						const int cx = FloorToInt(be_.xPosR_[i] * cellSizeInv_);
+						const int cy = FloorToInt(be_.yPosR_[i] * cellSizeInv_);
+						const int cz = FloorToInt(be_.zPosR_[i] * cellSizeInv_);
+
+						cellIdR_[i] = IsInsideCellFrame(cx, cy, cz)
+							? MapToCellId_Morton(cx, cy, cz)
+							: CELL_ID_OUT_OF_FRAME;
+					}
+				},
+				tbb::auto_partitioner{}
+			);
+		}
+
 		// cell IDs now correspond to the current particle order again
 		cellIdsMatchCurrentParticleOrder_ = true;
-	}
-
-	// preserve rigid particle order by sorting only the cell keys and index permutation
-	cellIdR_.resize(N_R); // TODO: use own resize helpers?
-	particleOrderR_.resize(N_R);
-	if (N_R > 0)
-	{
-		tbb::parallel_for(tbb::blocked_range<uint32_t>(0, N_R),
-			[&](const tbb::blocked_range<uint32_t>& r)
-			{
-				for (uint32_t i = r.begin(); i != r.end(); i++)
-				{
-					const int cx = FloorToInt(be_.xPosR_[i] * cellSizeInv_);
-					const int cy = FloorToInt(be_.yPosR_[i] * cellSizeInv_);
-					const int cz = FloorToInt(be_.zPosR_[i] * cellSizeInv_);
-
-					cellIdR_[i] = IsInsideCellFrame(cx, cy, cz)
-						? MapToCellId_Morton(cx, cy, cz)
-						: CELL_ID_OUT_OF_FRAME;
-
-					particleOrderR_[i] = i;
-				}
-			},
-			tbb::auto_partitioner{}
-		);
-		SortParticleOrderByCellId(
-			cellIdR_, particleOrderR_, compactCellBuildScratch_.cellIds,
-			compactCellBuildScratch_.particleOrder, compactCellBuildScratch_.chunkData,
-			CellIdKeyBits(cellFrame_));
 	}
 
 	// --- [ build compact cell list and fill in cell start indices ] ---------------------------------
 
 	const uint32_t N_ownedF = be_.useDistributedParticleLayout_ ? be_.N_ownedF_ : N_F;
 	const uint32_t N_ownedB = be_.useDistributedParticleLayout_ ? be_.N_ownedB_ : N_B;
+	const uint32_t N_ownedR = be_.useDistributedParticleLayout_ ? be_.N_ownedR_ : N_R;
 	const std::span<const uint64_t> cellIdsF = cellIdF_;
 	const std::span<const uint64_t> cellIdsB = cellIdB_;
+	const std::span<const uint64_t> cellIdsR = cellIdR_;
 
 	// sort owned and halo particles separately to preserve [ owned ][ halo ] layout
 	BuildCompactCellTable(
@@ -870,10 +870,12 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 	BuildCompactCellTable(
 		cellIdsB.subspan(N_ownedB), N_ownedB,
 		uniqueCellIdHaloB_, cellStartIdxHaloB_, compactCellBuildScratch_.chunkData);
-
-	// rigid
 	BuildCompactCellTable(
-		cellIdR_, 0, uniqueCellIdR_, cellStartIdxR_, compactCellBuildScratch_.chunkData);
+		cellIdsR.first(N_ownedR), 0, uniqueCellIdR_, cellStartIdxR_,
+		compactCellBuildScratch_.chunkData);
+	BuildCompactCellTable(
+		cellIdsR.subspan(N_ownedR), N_ownedR,
+		uniqueCellIdHaloR_, cellStartIdxHaloR_, compactCellBuildScratch_.chunkData);
 
 	BuildCellBlockGrid();
 }
@@ -910,7 +912,8 @@ void NeighborSearch_CellLinkedList_Compact_CPU::BuildCellBlockGrid()
 	const uint64_t cellOffsetB = cellOffsetHaloF + uniqueCellIdHaloF_.size();
 	const uint64_t cellOffsetHaloB = cellOffsetB + uniqueCellIdB_.size();
 	const uint64_t cellOffsetR = cellOffsetHaloB + uniqueCellIdHaloB_.size();
-	const uint64_t N_cellsAll = cellOffsetR + uniqueCellIdR_.size();
+	const uint64_t cellOffsetHaloR = cellOffsetR + uniqueCellIdR_.size();
+	const uint64_t N_cellsAll = cellOffsetHaloR + uniqueCellIdHaloR_.size();
 	std::vector<uint64_t>& cellGridPos = compactCellBuildScratch_.cellIds;
 	Base::ResizeGrowScratchVector(cellGridPos, N_cellsAll);
 
@@ -956,6 +959,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::BuildCellBlockGrid()
 	LocateCells(uniqueCellIdB_, cellOffsetB, false);
 	LocateCells(uniqueCellIdHaloB_, cellOffsetHaloB, false);
 	LocateCells(uniqueCellIdR_, cellOffsetR, false);
+	LocateCells(uniqueCellIdHaloR_, cellOffsetHaloR, false);
 
 	// numbers the occupied blocks in block order
 	const uint32_t N_occupiedBlocks = tbb::parallel_scan(
@@ -1038,6 +1042,16 @@ void NeighborSearch_CellLinkedList_Compact_CPU::BuildCellBlockGrid()
 			}
 		},
 		tbb::auto_partitioner{});
+	tbb::parallel_for(tbb::blocked_range<uint32_t>(0, static_cast<uint32_t>(uniqueCellIdHaloR_.size())),
+		[&](const tbb::blocked_range<uint32_t>& r)
+		{
+			for (uint32_t k = r.begin(); k != r.end(); k++)
+			{
+				const uint64_t gridPos = cellGridPos[cellOffsetHaloR + k];
+				if (gridPos != EMPTY_64) { CellRecordAt(gridPos).haloCellIdxR = k; }
+			}
+		},
+		tbb::auto_partitioner{});
 }
 
 void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
@@ -1107,6 +1121,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
 				appendCellRange(rangesB, CellRangeOf(cell.cellIdxB, cellStartIdxB_));
 				appendCellRange(rangesB, CellRangeOf(cell.haloCellIdxB, cellStartIdxHaloB_));
 				appendCellRange(rangesR, CellRangeOf(cell.cellIdxR, cellStartIdxR_));
+				appendCellRange(rangesR, CellRangeOf(cell.haloCellIdxR, cellStartIdxHaloR_));
 			}
 		}
 	}
@@ -1425,9 +1440,8 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 					// FR count neighbors
 					for (const CellRange& cellRange : rangesR)
 					{
-						for (uint32_t sortedIdx = cellRange.begin; sortedIdx < cellRange.end; sortedIdx++)
+						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
 						{
-							const uint32_t l = particleOrderR_[sortedIdx];
 							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosNbrR[l]);
 							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosNbrR[l]);
 							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosNbrR[l]);
@@ -1464,7 +1478,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 			tbb::auto_partitioner{}
 		);
 
-		// rigid source queries preserve rigid particle order
+		// rigid source queries in rigid particle order
 		tbb::parallel_for(
 			tbb::blocked_range<uint32_t>(0, N_R),
 			[&](const tbb::blocked_range<uint32_t>& range)
@@ -1526,9 +1540,8 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 					// RR count neighbors from other bodies
 					for (const CellRange& cellRange : rangesR)
 					{
-						for (uint32_t sortedIdx = cellRange.begin; sortedIdx < cellRange.end; sortedIdx++)
+						for (uint32_t j = cellRange.begin; j < cellRange.end; j++)
 						{
-							const uint32_t j = particleOrderR_[sortedIdx];
 							if (j == i || bodyIdR[j] == bodyIdR[i]) { continue; }
 							const float dx = xPosR[i] - xPosR[j];
 							const float dy = yPosR[i] - yPosR[j];
@@ -1689,9 +1702,8 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 					// FR fill neighbor list
 					for (const CellRange& cellRange : rangesR)
 					{
-						for (uint32_t sortedIdx = cellRange.begin; sortedIdx < cellRange.end; sortedIdx++)
+						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
 						{
-							const uint32_t l = particleOrderR_[sortedIdx];
 							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosR[l]);
 							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosR[l]);
 							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosR[l]);
@@ -1726,7 +1738,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 			tbb::auto_partitioner{}
 		);
 
-		// fill rigid source neighbors without changing rigid particle order
+		// fill rigid source neighbors in rigid particle order
 		tbb::parallel_for(
 			tbb::blocked_range<uint32_t>(0, N_R),
 			[&](const tbb::blocked_range<uint32_t>& range)
@@ -1789,9 +1801,8 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 					neighbors.clear();
 					for (const CellRange& cellRange : rangesR)
 					{
-						for (uint32_t sortedIdx = cellRange.begin; sortedIdx < cellRange.end; sortedIdx++)
+						for (uint32_t j = cellRange.begin; j < cellRange.end; j++)
 						{
-							const uint32_t j = particleOrderR_[sortedIdx];
 							if (j == i || bodyIdR[j] == bodyIdR[i]) { continue; }
 							const float dx = xPosR[i] - xPosR[j];
 							const float dy = yPosR[i] - yPosR[j];
@@ -1830,14 +1841,16 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 {
 	const uint32_t N_F = be_.N_F_;
 	const uint32_t N_B = be_.N_B_;
+	const uint32_t N_R = be_.N_R_;
 	const uint32_t N_ownedF = be_.useDistributedParticleLayout_ ? be_.N_ownedF_ : N_F;
 	const uint32_t N_ownedB = be_.useDistributedParticleLayout_ ? be_.N_ownedB_ : N_B;
-	if (N_ownedF > N_F || N_ownedB > N_B)
+	const uint32_t N_ownedR = be_.useDistributedParticleLayout_ ? be_.N_ownedR_ : N_R;
+	if (N_ownedF > N_F || N_ownedB > N_B || N_ownedR > N_R)
 	{
 		throw std::runtime_error(
 			"CPU particle re-order split exceeds the local particle count.");
 	}
-	if (N_F == 0 && N_B == 0)
+	if (N_F == 0 && N_B == 0 && N_R == 0)
 	{
 		cellIdsMatchCurrentParticleOrder_ = false;
 		return;
@@ -1946,15 +1959,12 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 			ApplyPermutation_Vec3(particleOrderF_,
 				be_.xPosF_, be_.yPosF_, be_.zPosF_,
 				be_.workBufferF_, be_.workBufferF2_, be_.workBufferF3_);
-
 			ApplyPermutation_Vec3(particleOrderF_,
 				be_.xVelF_, be_.yVelF_, be_.zVelF_,
 				be_.workBufferF_, be_.workBufferF2_, be_.workBufferF3_);
-
 			ApplyPermutation_Vec3(particleOrderF_,
 				be_.xVelPredF_, be_.yVelPredF_, be_.zVelPredF_,
 				be_.workBufferF_, be_.workBufferF2_, be_.workBufferF3_);
-
 			ApplyPermutation_Vec3(particleOrderF_,
 				be_.xAccPressF_, be_.yAccPressF_, be_.zAccPressF_,
 				be_.workBufferF_, be_.workBufferF2_, be_.workBufferF3_);
@@ -2047,6 +2057,74 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 		}
 	}
 
+	// build the exact compact-CLL cell IDs and particle permutation for rigid particles
+	cellIdR_.resize(N_R); // TODO: use own resize helpers?
+	particleOrderR_.resize(N_R);
+	if (N_R > 0)
+	{
+		tbb::parallel_for(tbb::blocked_range<uint32_t>(0, N_R),
+			[&](const tbb::blocked_range<uint32_t>& r)
+			{
+				for (uint32_t i = r.begin(); i != r.end(); i++)
+				{
+					const int cx = FloorToInt(be_.xPosR_[i] * cellSizeInv_);
+					const int cy = FloorToInt(be_.yPosR_[i] * cellSizeInv_);
+					const int cz = FloorToInt(be_.zPosR_[i] * cellSizeInv_);
+
+					cellIdR_[i] = IsInsideCellFrame(cx, cy, cz)
+						? MapToCellId_Morton(cx, cy, cz)
+						: CELL_ID_OUT_OF_FRAME;
+
+					particleOrderR_[i] = i;
+				}
+			},
+			tbb::auto_partitioner{}
+		);
+
+		std::span<uint64_t> cellIdsR = cellIdR_;
+		std::span<uint32_t> particleOrderR = particleOrderR_;
+		const bool reOrderOwned = !IsNonDecreasing(cellIdsR.first(N_ownedR));
+		const bool reOrderHalo = !IsNonDecreasing(cellIdsR.subspan(N_ownedR));
+		if (reOrderOwned)
+		{
+			SortParticleOrderByCellId(
+				cellIdsR.first(N_ownedR), particleOrderR.first(N_ownedR),
+				compactCellBuildScratch_.cellIds, compactCellBuildScratch_.particleOrder,
+				compactCellBuildScratch_.chunkData, N_keyBits);
+		}
+		if (reOrderHalo)
+		{
+			SortParticleOrderByCellId(
+				cellIdsR.subspan(N_ownedR), particleOrderR.subspan(N_ownedR),
+				compactCellBuildScratch_.cellIds, compactCellBuildScratch_.particleOrder,
+				compactCellBuildScratch_.chunkData, N_keyBits);
+		}
+
+		if (reOrderOwned || reOrderHalo)
+		{
+			// the solver step rewrites the other rigid particle fields before reading them
+			// (IDs reuse the sort's cell ID scratch, body IDs its order scratch, the other fields one local work buffer)
+			ApplyPermutation(particleOrderR_, be_.idR_, compactCellBuildScratch_.cellIds, true);
+			ApplyPermutation(particleOrderR_, be_.bodyIdR_, compactCellBuildScratch_.particleOrder, true);
+			std::vector<float> workBufferR;
+			ApplyPermutation(particleOrderR_, be_.xPosR_, workBufferR, true);
+			ApplyPermutation(particleOrderR_, be_.yPosR_, workBufferR, true);
+			ApplyPermutation(particleOrderR_, be_.zPosR_, workBufferR, true);
+			ApplyPermutation(particleOrderR_, be_.xPosRelR_, workBufferR, true);
+			ApplyPermutation(particleOrderR_, be_.yPosRelR_, workBufferR, true);
+			ApplyPermutation(particleOrderR_, be_.zPosRelR_, workBufferR, true);
+			ApplyPermutation(particleOrderR_, be_.xVelR_, workBufferR, true);
+			ApplyPermutation(particleOrderR_, be_.yVelR_, workBufferR, true);
+			ApplyPermutation(particleOrderR_, be_.zVelR_, workBufferR, true);
+			ApplyPermutation(particleOrderR_, be_.volR_, workBufferR, true);
+			ApplyPermutation(particleOrderR_, be_.psiR_, workBufferR, true);
+
+			// the rigid body index lists name the old local indices
+			be_.particleOffsetsR_ByBody_.clear();
+			be_.particleLocalIdxsR_ByBody_.clear();
+		}
+	}
+
 	#if defined(_DEBUG)
 	// exhaustively validate that distributed permutations are complete and keep the [ owned ][ halo ] layout
 	// TODO: parallelize with TBB?
@@ -2078,6 +2156,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 	{
 		validateParticleOrder(particleOrderF_, N_ownedF, "fluid");
 		validateParticleOrder(particleOrderB_, N_ownedB, "boundary");
+		validateParticleOrder(particleOrderR_, N_ownedR, "rigid");
 	}
 	#endif
 
@@ -2239,6 +2318,8 @@ Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_CPU::GetMemUsag
 	Mem::Add(usageR, Mem::MemUsageOf_Vector(cellIdR_));
 	Mem::Add(usageR, Mem::MemUsageOf_Vector(particleOrderR_));
 	Mem::Add(usageR, Mem::MemUsageOf_Vector(uniqueCellIdR_));
+	Mem::Add(usageR, Mem::MemUsageOf_Vector(cellStartIdxHaloR_));
+	Mem::Add(usageR, Mem::MemUsageOf_Vector(uniqueCellIdHaloR_));
 
 	return { usageF, usageB, usageR };
 }

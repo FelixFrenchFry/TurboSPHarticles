@@ -28,6 +28,7 @@ namespace Sim
 
 		void Init();
 
+		// requires fluid, boundary, rigid particles in cell order from a preceding DataReOrder()
 		void Construct(const SimParams& params);
 
 		void Query_Count(const SimParams& params);
@@ -88,6 +89,7 @@ namespace Sim
 			uint32_t cellIdxB = EMPTY_32;
 			uint32_t haloCellIdxB = EMPTY_32;
 			uint32_t cellIdxR = EMPTY_32;
+			uint32_t haloCellIdxR = EMPTY_32;
 		};
 
 		// occupancy bits of 64 consecutive blocks, with the number of occupied blocks before them
@@ -134,6 +136,8 @@ namespace Sim
 		std::vector<uint32_t> cellStartIdxR_;
 		std::vector<uint32_t> particleOrderR_;
 		std::vector<uint64_t> uniqueCellIdR_;
+		std::vector<uint32_t> cellStartIdxHaloR_;
+		std::vector<uint64_t> uniqueCellIdHaloR_;
 
 		// two-level grid over the cell frame, blocks of N_BLOCK_CELLS cells
 		uint32_t N_blocksX_ = 0;

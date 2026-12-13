@@ -1362,7 +1362,7 @@ void SimBackend_CPU::ReduceRigidParticleForcesToBody(const RigidForceSource sour
 	float* yTorqueRB = contact ? yTorqueContactRB_.data() : yTorqueRB_.data();
 	float* zTorqueRB = contact ? zTorqueContactRB_.data() : zTorqueRB_.data();
 
-	// rebuild after import, redistribution, or an owned-prefix change
+	// rebuild after import, redistribution, re-order, or an owned-prefix change
 	const uint32_t N_work = useDistributedStepWork_ ? N_ownedR_ : N_R_;
 	if (particleOffsetsR_ByBody_.empty() || particleLocalIdxsR_ByBody_.size() != N_work)
 	{

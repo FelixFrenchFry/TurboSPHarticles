@@ -146,7 +146,7 @@ void SimBackend_GPU::PullFromUniversalSimState(
 	EnsureCapacity(N_F_, N_B_);
 	EnsureRigidCapacity(N_RB_, N_R_);
 
-	// derived body membership remains valid until the next particle import
+	// derived body membership remains valid until the next particle import or R re-order
 	std::vector<uint32_t> particleOffsetsR_ByBody;
 	std::vector<uint32_t> particleLocalIdxsR_ByBody;
 	Sync::BuildRigidParticleIndicesByBody(
