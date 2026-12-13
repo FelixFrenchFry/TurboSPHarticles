@@ -26,8 +26,7 @@ namespace
 		&NeighborLists::CountFR, &NeighborLists::CountRF,
 		&NeighborLists::CountRB, &NeighborLists::CountRR };
 	constexpr std::array readLists{
-		&NeighborLists::FF, &NeighborLists::FB, &NeighborLists::FR,
-		&NeighborLists::RF, &NeighborLists::RB, &NeighborLists::RR };
+		&NeighborLists::FF, &NeighborLists::FB, &NeighborLists::FR };
 	constexpr std::array readChunks{
 		&NeighborLists::FFChunk, &NeighborLists::FBChunk,
 		&NeighborLists::FRChunk };
@@ -37,7 +36,10 @@ namespace
 	constexpr std::array finishChunks{
 		&NeighborLists::FinishFFChunkWrite, &NeighborLists::FinishFBChunkWrite,
 		&NeighborLists::FinishFRChunkWrite };
-	// chunk writes of the rigid source categories RF, RB, RR
+	// chunk reads and writes of the rigid source categories RF, RB, RR
+	constexpr std::array readChunksR{
+		&NeighborLists::RFChunk, &NeighborLists::RBChunk,
+		&NeighborLists::RRChunk };
 	constexpr std::array writeChunksR{
 		&NeighborLists::RFChunkWrite, &NeighborLists::RBChunkWrite,
 		&NeighborLists::RRChunkWrite };
@@ -230,7 +232,18 @@ namespace
 			{
 				SCOPED_TRACE(i);
 				const auto& expected = data[category][i];
-				EXPECT_EQ((lists.*readCounts[category])(i), expected.size());
+				ASSERT_EQ((lists.*readCounts[category])(i), expected.size());
+				// rigid source lists are read straight from their chunks
+				if (category >= 3)
+				{
+					const auto view = (lists.*readChunksR[category - 3])(i / CPU::N_SIMD_WIDTH);
+					for (uint32_t k = 0; k < expected.size(); k++)
+					{
+						SCOPED_TRACE(k);
+						EXPECT_EQ(view.ReadNeighborIdx(i % CPU::N_SIMD_WIDTH, k), expected[k]);
+					}
+					continue;
+				}
 				// consume each span before another retrieval can overwrite its scratch storage
 				const auto actual = (lists.*readLists[category])(i);
 				ASSERT_EQ(actual.N, expected.size());

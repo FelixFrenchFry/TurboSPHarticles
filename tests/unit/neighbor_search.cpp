@@ -184,15 +184,21 @@ namespace
 			backend.GetFluidParticleView().id, backend.GetBoundaryParticleView().id, backend.GetRigidParticleView().id };
 		constexpr std::array readLists{
 			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::FF, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::FB,
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::FR, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::RF,
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::RB, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::RR };
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::FR };
+		// rigid source lists are read straight from their chunks
+		constexpr std::array readCountsR{
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountRF, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountRB,
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountRR };
+		constexpr std::array readChunksR{
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::RFChunk, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::RBChunk,
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::RRChunk };
 		constexpr std::array<uint32_t, 6> sources{ 0, 0, 0, 2, 2, 2 };
 		constexpr std::array<uint32_t, 6> targets{ 0, 1, 2, 0, 1, 2 };
 		for (uint32_t population = 0; population < particles.size(); population++)
 		{
 			EXPECT_EQ(ids[population].size(), particles[population].size());
 		}
-		for (uint32_t category = 0; category < readLists.size(); category++)
+		for (uint32_t category = 0; category < sources.size(); category++)
 		{
 			SCOPED_TRACE(category);
 			const uint32_t source = sources[category];
@@ -203,13 +209,26 @@ namespace
 				SCOPED_TRACE(ids[source][i]);
 				const auto [entry, inserted] = actual.emplace(ids[source][i], std::vector<uint64_t>{});
 				ASSERT_TRUE(inserted);
-				// consume each span before the next retrieval can overwrite its scratch buffer
-				const auto neighbors = (lists.*readLists[category])(i);
-				if (neighbors.N > 0) { ASSERT_NE(neighbors.data, nullptr); }
-				for (uint32_t k = 0; k < neighbors.N; k++)
+				std::vector<uint32_t> neighbors;
+				if (category < 3)
 				{
-					ASSERT_LT(neighbors.data[k], ids[target].size());
-					entry->second.push_back(ids[target][neighbors.data[k]]);
+					// consume each span before the next retrieval can overwrite its scratch buffer
+					const auto span = (lists.*readLists[category])(i);
+					if (span.N > 0) { ASSERT_NE(span.data, nullptr); }
+					neighbors.assign(span.data, span.data + span.N);
+				}
+				else
+				{
+					const auto view = (lists.*readChunksR[category - 3])(i / CPU::N_SIMD_WIDTH);
+					for (uint32_t k = 0; k < (lists.*readCountsR[category - 3])(i); k++)
+					{
+						neighbors.push_back(view.ReadNeighborIdx(i % CPU::N_SIMD_WIDTH, k));
+					}
+				}
+				for (const uint32_t j : neighbors)
+				{
+					ASSERT_LT(j, ids[target].size());
+					entry->second.push_back(ids[target][j]);
 				}
 				// preserve duplicates so repeated neighbors cannot disappear during comparison
 				std::sort(entry->second.begin(), entry->second.end());
