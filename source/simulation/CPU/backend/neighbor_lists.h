@@ -386,17 +386,31 @@ namespace Sim
 		uint8_t* AllocateDictFF(uint32_t N_bytes);
 
 		ChunkedSELLNeighborSpan_Read MakeReadSpanFF(uint32_t chunk) const noexcept;
-		ChunkedSELLNeighborSpan_Read MakeReadSpanFB(uint32_t chunk) const noexcept;
-		ChunkedSELLNeighborSpan_Read MakeReadSpanFR(uint32_t chunk) const noexcept;
 		ChunkedSELLNeighborSpan_Write MakeWriteSpanFF(uint32_t chunk) noexcept;
-		ChunkedSELLNeighborSpan_Write MakeWriteSpanFB(uint32_t chunk) noexcept;
-		ChunkedSELLNeighborSpan_Write MakeWriteSpanFR(uint32_t chunk) noexcept;
-		ChunkedSELLNeighborSpan_Read MakeReadSpanRF(uint32_t chunk) const noexcept;
-		ChunkedSELLNeighborSpan_Read MakeReadSpanRB(uint32_t chunk) const noexcept;
-		ChunkedSELLNeighborSpan_Read MakeReadSpanRR(uint32_t chunk) const noexcept;
-		ChunkedSELLNeighborSpan_Write MakeWriteSpanRF(uint32_t chunk) noexcept;
-		ChunkedSELLNeighborSpan_Write MakeWriteSpanRB(uint32_t chunk) noexcept;
-		ChunkedSELLNeighborSpan_Write MakeWriteSpanRR(uint32_t chunk) noexcept;
+
+		// spans of the chunks of a list without dict chunks
+		static ChunkedSELLNeighborSpan_Read MakeReadSpan(
+			uint32_t chunk, uint32_t N_sources,
+			const std::vector<SELLNeighborCount>& nbrCount,
+			const std::vector<SELLNeighborCount>& nbrChunkMaxCount,
+			const std::vector<uint32_t>& nbrChunkBaseIdx,
+			const std::vector<SELLChunkFormat>& nbrChunkFormat,
+			const std::vector<uint64_t>& nbrChunkOffsets,
+			const std::vector<uint16_t>& nbrList16,
+			const std::vector<uint32_t>& nbrList32) noexcept;
+		static ChunkedSELLNeighborSpan_Write MakeWriteSpan(
+			uint32_t chunk, uint32_t N_sources,
+			const std::vector<SELLNeighborCount>& nbrCount,
+			const std::vector<SELLNeighborCount>& nbrChunkMaxCount,
+			const std::vector<uint32_t>& nbrChunkBaseIdx,
+			const std::vector<SELLChunkFormat>& nbrChunkFormat,
+			const std::vector<uint64_t>& nbrChunkOffsets,
+			std::vector<uint16_t>& nbrList16,
+			std::vector<uint32_t>& nbrList32) noexcept;
+
+		// pads a filled chunk of a list without dict chunks
+		static void FinishChunkWrite(
+			ChunkedSELLNeighborSpan_Write chunkSpan, const uint32_t* writtenCounts, const char* mismatchMsg);
 
 		void FinalizeChunkStorage(
 			uint32_t N_sources,
@@ -431,13 +445,17 @@ namespace Sim
 	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::FBChunk(
 		const uint32_t chunk) const noexcept
 	{
-		return MakeReadSpanFB(chunk);
+		return MakeReadSpan(chunk, N_F_,
+			nbrCountFB_, nbrChunkMaxCountFB_, nbrChunkBaseIdxFB_, nbrChunkFormatFB_,
+			nbrChunkOffsetsFB_, nbrList16FB_, nbrList32FB_);
 	}
 
 	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::FRChunk(
 		const uint32_t chunk) const noexcept
 	{
-		return MakeReadSpanFR(chunk);
+		return MakeReadSpan(chunk, N_F_,
+			nbrCountFR_, nbrChunkMaxCountFR_, nbrChunkBaseIdxFR_, nbrChunkFormatFR_,
+			nbrChunkOffsetsFR_, nbrList16FR_, nbrList32FR_);
 	}
 
 	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpanFF(
@@ -472,46 +490,31 @@ namespace Sim
 		};
 	}
 
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpanFB(
-		const uint32_t chunk) const noexcept
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpan(
+		const uint32_t chunk, const uint32_t N_sources,
+		const std::vector<SELLNeighborCount>& nbrCount,
+		const std::vector<SELLNeighborCount>& nbrChunkMaxCount,
+		const std::vector<uint32_t>& nbrChunkBaseIdx,
+		const std::vector<SELLChunkFormat>& nbrChunkFormat,
+		const std::vector<uint64_t>& nbrChunkOffsets,
+		const std::vector<uint16_t>& nbrList16,
+		const std::vector<uint32_t>& nbrList32) noexcept
 	{
 		const uint32_t begin = ChunkBegin(chunk);
-		const uint32_t end = ChunkEnd(chunk, N_F_);
-		const uint64_t offset = nbrChunkOffsetsFB_[chunk];
-		const SELLChunkFormat format = nbrChunkFormatFB_[chunk];
+		const uint32_t end = ChunkEnd(chunk, N_sources);
+		const uint64_t offset = nbrChunkOffsets[chunk];
+		const SELLChunkFormat format = nbrChunkFormat[chunk];
 
 		return ChunkedSELLNeighborSpan_Read
 		{
-			.data32 = format == SELLChunkFormat::Abs32 && !nbrList32FB_.empty()
-				? nbrList32FB_.data() + offset : nullptr,
-			.data16 = format == SELLChunkFormat::Delta16 && !nbrList16FB_.empty()
-				? nbrList16FB_.data() + offset : nullptr,
-			.counts = nbrCountFB_.empty() ? nullptr : nbrCountFB_.data(),
-			.baseIdx = nbrChunkBaseIdxFB_[chunk],
+			.data32 = format == SELLChunkFormat::Abs32 && !nbrList32.empty()
+				? nbrList32.data() + offset : nullptr,
+			.data16 = format == SELLChunkFormat::Delta16 && !nbrList16.empty()
+				? nbrList16.data() + offset : nullptr,
+			.counts = nbrCount.empty() ? nullptr : nbrCount.data(),
+			.baseIdx = nbrChunkBaseIdx[chunk],
 			.chunk = chunk, .begin = begin, .end = end,
-			.pitch = nbrChunkMaxCountFB_[chunk],
-			.format = format
-		};
-	}
-
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpanFR(
-		const uint32_t chunk) const noexcept
-	{
-		const uint32_t begin = ChunkBegin(chunk);
-		const uint32_t end = ChunkEnd(chunk, N_F_);
-		const uint64_t offset = nbrChunkOffsetsFR_[chunk];
-		const SELLChunkFormat format = nbrChunkFormatFR_[chunk];
-
-		return ChunkedSELLNeighborSpan_Read
-		{
-			.data32 = format == SELLChunkFormat::Abs32 && !nbrList32FR_.empty()
-				? nbrList32FR_.data() + offset : nullptr,
-			.data16 = format == SELLChunkFormat::Delta16 && !nbrList16FR_.empty()
-				? nbrList16FR_.data() + offset : nullptr,
-			.counts = nbrCountFR_.empty() ? nullptr : nbrCountFR_.data(),
-			.baseIdx = nbrChunkBaseIdxFR_[chunk],
-			.chunk = chunk, .begin = begin, .end = end,
-			.pitch = nbrChunkMaxCountFR_[chunk],
+			.pitch = nbrChunkMaxCount[chunk],
 			.format = format
 		};
 	}
@@ -519,85 +522,25 @@ namespace Sim
 	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::RFChunk(
 		const uint32_t chunk) const noexcept
 	{
-		return MakeReadSpanRF(chunk);
+		return MakeReadSpan(chunk, N_R_,
+			nbrCountRF_, nbrChunkMaxCountRF_, nbrChunkBaseIdxRF_, nbrChunkFormatRF_,
+			nbrChunkOffsetsRF_, nbrList16RF_, nbrList32RF_);
 	}
 
 	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::RBChunk(
 		const uint32_t chunk) const noexcept
 	{
-		return MakeReadSpanRB(chunk);
+		return MakeReadSpan(chunk, N_R_,
+			nbrCountRB_, nbrChunkMaxCountRB_, nbrChunkBaseIdxRB_, nbrChunkFormatRB_,
+			nbrChunkOffsetsRB_, nbrList16RB_, nbrList32RB_);
 	}
 
 	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::RRChunk(
 		const uint32_t chunk) const noexcept
 	{
-		return MakeReadSpanRR(chunk);
-	}
-
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpanRF(
-		const uint32_t chunk) const noexcept
-	{
-		const uint32_t begin = ChunkBegin(chunk);
-		const uint32_t end = ChunkEnd(chunk, N_R_);
-		const uint64_t offset = nbrChunkOffsetsRF_[chunk];
-		const SELLChunkFormat format = nbrChunkFormatRF_[chunk];
-
-		return ChunkedSELLNeighborSpan_Read
-		{
-			.data32 = format == SELLChunkFormat::Abs32 && !nbrList32RF_.empty()
-				? nbrList32RF_.data() + offset : nullptr,
-			.data16 = format == SELLChunkFormat::Delta16 && !nbrList16RF_.empty()
-				? nbrList16RF_.data() + offset : nullptr,
-			.counts = nbrCountRF_.empty() ? nullptr : nbrCountRF_.data(),
-			.baseIdx = nbrChunkBaseIdxRF_[chunk],
-			.chunk = chunk, .begin = begin, .end = end,
-			.pitch = nbrChunkMaxCountRF_[chunk],
-			.format = format
-		};
-	}
-
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpanRB(
-		const uint32_t chunk) const noexcept
-	{
-		const uint32_t begin = ChunkBegin(chunk);
-		const uint32_t end = ChunkEnd(chunk, N_R_);
-		const uint64_t offset = nbrChunkOffsetsRB_[chunk];
-		const SELLChunkFormat format = nbrChunkFormatRB_[chunk];
-
-		return ChunkedSELLNeighborSpan_Read
-		{
-			.data32 = format == SELLChunkFormat::Abs32 && !nbrList32RB_.empty()
-				? nbrList32RB_.data() + offset : nullptr,
-			.data16 = format == SELLChunkFormat::Delta16 && !nbrList16RB_.empty()
-				? nbrList16RB_.data() + offset : nullptr,
-			.counts = nbrCountRB_.empty() ? nullptr : nbrCountRB_.data(),
-			.baseIdx = nbrChunkBaseIdxRB_[chunk],
-			.chunk = chunk, .begin = begin, .end = end,
-			.pitch = nbrChunkMaxCountRB_[chunk],
-			.format = format
-		};
-	}
-
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpanRR(
-		const uint32_t chunk) const noexcept
-	{
-		const uint32_t begin = ChunkBegin(chunk);
-		const uint32_t end = ChunkEnd(chunk, N_R_);
-		const uint64_t offset = nbrChunkOffsetsRR_[chunk];
-		const SELLChunkFormat format = nbrChunkFormatRR_[chunk];
-
-		return ChunkedSELLNeighborSpan_Read
-		{
-			.data32 = format == SELLChunkFormat::Abs32 && !nbrList32RR_.empty()
-				? nbrList32RR_.data() + offset : nullptr,
-			.data16 = format == SELLChunkFormat::Delta16 && !nbrList16RR_.empty()
-				? nbrList16RR_.data() + offset : nullptr,
-			.counts = nbrCountRR_.empty() ? nullptr : nbrCountRR_.data(),
-			.baseIdx = nbrChunkBaseIdxRR_[chunk],
-			.chunk = chunk, .begin = begin, .end = end,
-			.pitch = nbrChunkMaxCountRR_[chunk],
-			.format = format
-		};
+		return MakeReadSpan(chunk, N_R_,
+			nbrCountRR_, nbrChunkMaxCountRR_, nbrChunkBaseIdxRR_, nbrChunkFormatRR_,
+			nbrChunkOffsetsRR_, nbrList16RR_, nbrList32RR_);
 	}
 
 } // namespace Sim
