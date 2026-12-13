@@ -195,13 +195,23 @@ namespace GPU
 			return;
 		}
 
+		const uint32_t chunk = i / N_SELL_WIDTH;
+		const uint32_t lane = i % N_SELL_WIDTH;
+		const uint64_t baseRR = contactNeighbors.nbrChunkOffsetsRR[chunk];
+		const uint32_t baseIdxRR = contactNeighbors.nbrChunkBaseIdxRR[chunk];
+		const uint8_t formatRR = contactNeighbors.nbrChunkFormatRR[chunk];
+		// RR chunks never split, their second base index sits 0x8000 above the first
+		const uint32_t baseIdx2RR = baseIdxRR + 0x8000u;
+		const uint32_t countRR = static_cast<uint32_t>(contactNeighbors.nbrCountRR[i]);
+
 		// RR contact neighbors
-		const uint64_t beginRR = contactNeighbors.nbrOffsetsRR[i];
-		const uint32_t N_nbrsRR = contactNeighbors.nbrCountRR[i];
-		for (uint32_t k = 0; k < N_nbrsRR; k++) { function(contactNeighbors.nbrListRR[beginRR + k], false); }
+		ComputeForEachNeighbor_SELL32(
+			baseRR, baseIdxRR, baseIdx2RR, formatRR, lane, countRR,
+			contactNeighbors.nbrListDelta16RR, contactNeighbors.nbrListAbs32RR,
+			[&](const uint32_t j) { function(j, false); });
 
 		// RB contact neighbors
-		const uint64_t beginRB = contactNeighbors.nbrOffsetsRB[i];
+		const uint64_t beginRB = contactNeighbors.offsetsRB[i];
 		const uint32_t N_nbrsRB = contactNeighbors.nbrCountRB[i];
 		for (uint32_t k = 0; k < N_nbrsRB; k++) { function(contactNeighbors.indicesRB[beginRB + k], true); }
 	}
@@ -348,8 +358,11 @@ namespace GPU
 		const float* __restrict__ xVelR, const float* __restrict__ yVelR, const float* __restrict__ zVelR,
 		const float* __restrict__ volR,
 		const uint16_t* __restrict__ nbrCountRF,
-		const uint64_t* __restrict__ nbrOffsetsRF,
-		const uint32_t* __restrict__ nbrListRF,
+		const uint64_t* __restrict__ nbrChunkOffsetsRF,
+		const uint32_t* __restrict__ nbrChunkBaseIdxRF,
+		const uint8_t* __restrict__ nbrChunkFormatRF,
+		const uint16_t* __restrict__ nbrListDelta16RF,
+		const uint32_t* __restrict__ nbrListAbs32RF,
 		const float particleSizeInvF,
 		const float particleSizeSquF,
 		const float kernelRadiusSqu,
@@ -367,35 +380,43 @@ namespace GPU
 		float yForce = 0.0f;
 		float zForce = 0.0f;
 
+		const uint32_t chunk = i / N_SELL_WIDTH;
+		const uint32_t lane = i % N_SELL_WIDTH;
+		const uint64_t baseRF = nbrChunkOffsetsRF[chunk];
+		const uint32_t baseIdxRF = nbrChunkBaseIdxRF[chunk];
+		const uint8_t formatRF = nbrChunkFormatRF[chunk];
+		// RF chunks never split, their second base index sits 0x8000 above the first
+		const uint32_t baseIdx2RF = baseIdxRF + 0x8000u;
+		const uint32_t countRF = static_cast<uint32_t>(nbrCountRF[i]);
+
 		// RF viscosity reaction force
-		const uint64_t begin = nbrOffsetsRF[i];
-		const uint32_t N_nbrs = nbrCountRF[i];
-		for (uint32_t k = 0; k < N_nbrs; k++)
-		{
-			const uint32_t j = nbrListRF[begin + k];
+		ComputeForEachNeighbor_SELL32(
+			baseRF, baseIdxRF, baseIdx2RF, formatRF, lane, countRF,
+			nbrListDelta16RF, nbrListAbs32RF,
+			[&](const uint32_t j)
+			{
+				const float dx = xPosF[j] - xPosR[i];
+				const float dy = yPosF[j] - yPosR[i];
+				const float dz = zPosF[j] - zPosR[i];
 
-			const float dx = xPosF[j] - xPosR[i];
-			const float dy = yPosF[j] - yPosR[i];
-			const float dz = zPosF[j] - zPosR[i];
+				const float dvx = xVelF[j] - xVelR[i];
+				const float dvy = yVelF[j] - yVelR[i];
+				const float dvz = zVelF[j] - zVelR[i];
 
-			const float dvx = xVelF[j] - xVelR[i];
-			const float dvy = yVelF[j] - yVelR[i];
-			const float dvz = zVelF[j] - zVelR[i];
+				float xkg = 0.0f, ykg = 0.0f, zkg = 0.0f;
+				KernelGradient_CubicSpline(
+					dx, dy, dz, particleSizeInvF, kernelRadiusSqu,
+					cubicSplineAlpha, xkg, ykg, zkg);
 
-			float xkg = 0.0f, ykg = 0.0f, zkg = 0.0f;
-			KernelGradient_CubicSpline(
-				dx, dy, dz, particleSizeInvF, kernelRadiusSqu,
-				cubicSplineAlpha, xkg, ykg, zkg);
+				const float dot = fmaf(dvx, dx, fmaf(dvy, dy, dvz * dz));
+				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
+				const float accCoeff = volR[i] * dot / (distSqu + 0.01f * particleSizeSquF);
+				const float forceCoeff = -massF * 10.0f * viscosityB * accCoeff;
 
-			const float dot = fmaf(dvx, dx, fmaf(dvy, dy, dvz * dz));
-			const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-			const float accCoeff = volR[i] * dot / (distSqu + 0.01f * particleSizeSquF);
-			const float forceCoeff = -massF * 10.0f * viscosityB * accCoeff;
-
-			xForce = fmaf(forceCoeff, xkg, xForce);
-			yForce = fmaf(forceCoeff, ykg, yForce);
-			zForce = fmaf(forceCoeff, zkg, zForce);
-		}
+				xForce = fmaf(forceCoeff, xkg, xForce);
+				yForce = fmaf(forceCoeff, ykg, yForce);
+				zForce = fmaf(forceCoeff, zkg, zForce);
+			});
 		xForceR[i] = xForce;
 		yForceR[i] = yForce;
 		zForceR[i] = zForce;
@@ -408,8 +429,11 @@ namespace GPU
 		const float* __restrict__ pressureF,
 		const float* __restrict__ psiR,
 		const uint16_t* __restrict__ nbrCountRF,
-		const uint64_t* __restrict__ nbrOffsetsRF,
-		const uint32_t* __restrict__ nbrListRF,
+		const uint64_t* __restrict__ nbrChunkOffsetsRF,
+		const uint32_t* __restrict__ nbrChunkBaseIdxRF,
+		const uint8_t* __restrict__ nbrChunkFormatRF,
+		const uint16_t* __restrict__ nbrListDelta16RF,
+		const uint32_t* __restrict__ nbrListAbs32RF,
 		const float particleSizeInvF,
 		const float kernelRadiusSqu,
 		const float cubicSplineAlpha,
@@ -428,29 +452,37 @@ namespace GPU
 		float zForce = 0.0f;
 		const float densityInvSqu = 1.0f / (restDensity * restDensity);
 
+		const uint32_t chunk = i / N_SELL_WIDTH;
+		const uint32_t lane = i % N_SELL_WIDTH;
+		const uint64_t baseRF = nbrChunkOffsetsRF[chunk];
+		const uint32_t baseIdxRF = nbrChunkBaseIdxRF[chunk];
+		const uint8_t formatRF = nbrChunkFormatRF[chunk];
+		// RF chunks never split, their second base index sits 0x8000 above the first
+		const uint32_t baseIdx2RF = baseIdxRF + 0x8000u;
+		const uint32_t countRF = static_cast<uint32_t>(nbrCountRF[i]);
+
 		// RF pressure reaction force
-		const uint64_t begin = nbrOffsetsRF[i];
-		const uint32_t N_nbrs = nbrCountRF[i];
-		for (uint32_t k = 0; k < N_nbrs; k++)
-		{
-			const uint32_t j = nbrListRF[begin + k];
+		ComputeForEachNeighbor_SELL32(
+			baseRF, baseIdxRF, baseIdx2RF, formatRF, lane, countRF,
+			nbrListDelta16RF, nbrListAbs32RF,
+			[&](const uint32_t j)
+			{
+				const float dx = xPosF[j] - xPosR[i];
+				const float dy = yPosF[j] - yPosR[i];
+				const float dz = zPosF[j] - zPosR[i];
 
-			const float dx = xPosF[j] - xPosR[i];
-			const float dy = yPosF[j] - yPosR[i];
-			const float dz = zPosF[j] - zPosR[i];
+				float xkg = 0.0f, ykg = 0.0f, zkg = 0.0f;
+				KernelGradient_CubicSpline(
+					dx, dy, dz, particleSizeInvF, kernelRadiusSqu,
+					cubicSplineAlpha, xkg, ykg, zkg);
 
-			float xkg = 0.0f, ykg = 0.0f, zkg = 0.0f;
-			KernelGradient_CubicSpline(
-				dx, dy, dz, particleSizeInvF, kernelRadiusSqu,
-				cubicSplineAlpha, xkg, ykg, zkg);
+				const float forceCoeff = massF * pressGamma * 2.0f
+					* psiR[i] * pressureF[j] * densityInvSqu;
 
-			const float forceCoeff = massF * pressGamma * 2.0f
-				* psiR[i] * pressureF[j] * densityInvSqu;
-
-			xForce = fmaf(forceCoeff, xkg, xForce);
-			yForce = fmaf(forceCoeff, ykg, yForce);
-			zForce = fmaf(forceCoeff, zkg, zForce);
-		}
+				xForce = fmaf(forceCoeff, xkg, xForce);
+				yForce = fmaf(forceCoeff, ykg, yForce);
+				zForce = fmaf(forceCoeff, zkg, zForce);
+			});
 		xForceR[i] += xForce;
 		yForceR[i] += yForce;
 		zForceR[i] += zForce;
@@ -696,8 +728,11 @@ namespace GPU
 	__global__
 	void K_CountRigidBoundaryNeighbors(
 		const uint16_t* __restrict__ nbrCountRB,
-		const uint64_t* __restrict__ nbrOffsetsRB,
-		const uint32_t* __restrict__ nbrListRB,
+		const uint64_t* __restrict__ nbrChunkOffsetsRB,
+		const uint32_t* __restrict__ nbrChunkBaseIdxRB,
+		const uint8_t* __restrict__ nbrChunkFormatRB,
+		const uint16_t* __restrict__ nbrListDelta16RB,
+		const uint32_t* __restrict__ nbrListAbs32RB,
 		const uint32_t N_R,
 		// destinations
 		uint32_t* __restrict__ countsB)
@@ -705,9 +740,19 @@ namespace GPU
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_R) { return; }
 
-		const uint64_t begin = nbrOffsetsRB[i];
-		const uint32_t N_nbrs = nbrCountRB[i];
-		for (uint32_t k = 0; k < N_nbrs; k++) { atomicAdd(&countsB[nbrListRB[begin + k]], 1u); }
+		const uint32_t chunk = i / N_SELL_WIDTH;
+		const uint32_t lane = i % N_SELL_WIDTH;
+		const uint64_t baseRB = nbrChunkOffsetsRB[chunk];
+		const uint32_t baseIdxRB = nbrChunkBaseIdxRB[chunk];
+		const uint8_t formatRB = nbrChunkFormatRB[chunk];
+		// RB chunks never split, their second base index sits 0x8000 above the first
+		const uint32_t baseIdx2RB = baseIdxRB + 0x8000u;
+		const uint32_t countRB = static_cast<uint32_t>(nbrCountRB[i]);
+
+		ComputeForEachNeighbor_SELL32(
+			baseRB, baseIdxRB, baseIdx2RB, formatRB, lane, countRB,
+			nbrListDelta16RB, nbrListAbs32RB,
+			[&](const uint32_t j) { atomicAdd(&countsB[j], 1u); });
 	}
 
 	__global__
@@ -730,8 +775,12 @@ namespace GPU
 	__global__
 	void K_FillRigidBoundaryNeighbors(
 		const uint16_t* __restrict__ nbrCountRB,
-		const uint64_t* __restrict__ nbrOffsetsRB,
-		const uint32_t* __restrict__ nbrListRB,
+		const uint64_t* __restrict__ nbrChunkOffsetsRB,
+		const uint32_t* __restrict__ nbrChunkBaseIdxRB,
+		const uint8_t* __restrict__ nbrChunkFormatRB,
+		const uint16_t* __restrict__ nbrListDelta16RB,
+		const uint32_t* __restrict__ nbrListAbs32RB,
+		const uint64_t* __restrict__ offsetsRB,
 		const uint32_t* __restrict__ contactIdxsB,
 		const uint32_t N_R,
 		// destinations
@@ -742,15 +791,27 @@ namespace GPU
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_R) { return; }
 
-		const uint64_t begin = nbrOffsetsRB[i];
-		const uint32_t N_nbrs = nbrCountRB[i];
-		for (uint32_t k = 0; k < N_nbrs; k++)
-		{
-			const uint32_t contactIdxB = contactIdxsB[nbrListRB[begin + k]];
-			indicesRB[begin + k] = contactIdxB;
-			sortKeysBR[begin + k] = contactIdxB;
-			indicesBR[begin + k] = i;
-		}
+		const uint32_t chunk = i / N_SELL_WIDTH;
+		const uint32_t lane = i % N_SELL_WIDTH;
+		const uint64_t baseRB = nbrChunkOffsetsRB[chunk];
+		const uint32_t baseIdxRB = nbrChunkBaseIdxRB[chunk];
+		const uint8_t formatRB = nbrChunkFormatRB[chunk];
+		// RB chunks never split, their second base index sits 0x8000 above the first
+		const uint32_t baseIdx2RB = baseIdxRB + 0x8000u;
+		const uint32_t countRB = static_cast<uint32_t>(nbrCountRB[i]);
+
+		uint64_t k = offsetsRB[i];
+		ComputeForEachNeighbor_SELL32(
+			baseRB, baseIdxRB, baseIdx2RB, formatRB, lane, countRB,
+			nbrListDelta16RB, nbrListAbs32RB,
+			[&](const uint32_t j)
+			{
+				const uint32_t contactIdxB = contactIdxsB[j];
+				indicesRB[k] = contactIdxB;
+				sortKeysBR[k] = contactIdxB;
+				indicesBR[k] = i;
+				k++;
+			});
 	}
 
 	__global__
@@ -1390,8 +1451,11 @@ namespace GPU
 		const float* xVelR, const float* yVelR, const float* zVelR,
 		const float* volR,
 		const uint16_t* nbrCountRF,
-		const uint64_t* nbrOffsetsRF,
-		const uint32_t* nbrListRF,
+		const uint64_t* nbrChunkOffsetsRF,
+		const uint32_t* nbrChunkBaseIdxRF,
+		const uint8_t* nbrChunkFormatRF,
+		const uint16_t* nbrListDelta16RF,
+		const uint32_t* nbrListAbs32RF,
 		const float particleSizeInvF,
 		const float particleSizeSquF,
 		const float kernelRadiusSqu,
@@ -1409,7 +1473,8 @@ namespace GPU
 		K_AccumulateRigidParticleNonPressureForces<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosR, yPosR, zPosR,
 			xVelF, yVelF, zVelF, xVelR, yVelR, zVelR, volR,
-			nbrCountRF, nbrOffsetsRF, nbrListRF,
+			nbrCountRF, nbrChunkOffsetsRF, nbrChunkBaseIdxRF, nbrChunkFormatRF,
+			nbrListDelta16RF, nbrListAbs32RF,
 			particleSizeInvF, particleSizeSquF, kernelRadiusSqu, cubicSplineAlpha,
 			massF, viscosityB, N_R, xForceR, yForceR, zForceR);
 		GPU::CheckLastKernel("K_AccumulateRigidParticleNonPressureForces()");
@@ -1421,8 +1486,11 @@ namespace GPU
 		const float* pressureF,
 		const float* psiR,
 		const uint16_t* nbrCountRF,
-		const uint64_t* nbrOffsetsRF,
-		const uint32_t* nbrListRF,
+		const uint64_t* nbrChunkOffsetsRF,
+		const uint32_t* nbrChunkBaseIdxRF,
+		const uint8_t* nbrChunkFormatRF,
+		const uint16_t* nbrListDelta16RF,
+		const uint32_t* nbrListAbs32RF,
 		const float particleSizeInvF,
 		const float kernelRadiusSqu,
 		const float cubicSplineAlpha,
@@ -1439,7 +1507,8 @@ namespace GPU
 		const uint32_t N_GRID_SIZE = (N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 		K_AccumulateRigidParticlePressureForces<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosR, yPosR, zPosR, pressureF, psiR,
-			nbrCountRF, nbrOffsetsRF, nbrListRF,
+			nbrCountRF, nbrChunkOffsetsRF, nbrChunkBaseIdxRF, nbrChunkFormatRF,
+			nbrListDelta16RF, nbrListAbs32RF,
 			particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha,
 			restDensity, massF, pressGamma, N_R, xForceR, yForceR, zForceR);
 		GPU::CheckLastKernel("K_AccumulateRigidParticlePressureForces()");
@@ -1578,13 +1647,23 @@ namespace GPU
 		GPU::CheckLastKernel("K_IntegrateRigidBodies()");
 	}
 
+	struct ToUInt64
+	{
+		__host__ __device__ uint64_t operator()(const uint16_t count) const { return static_cast<uint64_t>(count); }
+	};
+
 	struct IsReferencedBoundaryParticle
 	{
 		__host__ __device__ uint32_t operator()(const uint32_t count) const { return count > 0u ? 1u : 0u; }
 	};
 
 	uint32_t Launch_CountRigidBoundaryNeighbors(
-		const uint16_t* nbrCountRB, const uint64_t* nbrOffsetsRB, const uint32_t* nbrListRB,
+		const uint16_t* nbrCountRB,
+		const uint64_t* nbrChunkOffsetsRB,
+		const uint32_t* nbrChunkBaseIdxRB,
+		const uint8_t* nbrChunkFormatRB,
+		const uint16_t* nbrListDelta16RB,
+		const uint32_t* nbrListAbs32RB,
 		const uint32_t N_R, const uint32_t N_B,
 		cudaStream_t stream,
 		// destinations
@@ -1595,7 +1674,8 @@ namespace GPU
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		GPU::MemsetZero(countsB, N_B, stream);
 		K_CountRigidBoundaryNeighbors<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			nbrCountRB, nbrOffsetsRB, nbrListRB, N_R, countsB);
+			nbrCountRB, nbrChunkOffsetsRB, nbrChunkBaseIdxRB, nbrChunkFormatRB,
+			nbrListDelta16RB, nbrListAbs32RB, N_R, countsB);
 		GPU::CheckLastKernel("K_CountRigidBoundaryNeighbors()");
 
 		// RB assign contact indices to boundary particles referenced by rigid neighbors
@@ -1615,15 +1695,28 @@ namespace GPU
 	}
 
 	void Launch_BuildRigidBoundaryNeighbors(
-		const uint16_t* nbrCountRB, const uint64_t* nbrOffsetsRB, const uint32_t* nbrListRB,
+		const uint16_t* nbrCountRB,
+		const uint64_t* nbrChunkOffsetsRB,
+		const uint32_t* nbrChunkBaseIdxRB,
+		const uint8_t* nbrChunkFormatRB,
+		const uint16_t* nbrListDelta16RB,
+		const uint32_t* nbrListAbs32RB,
 		const uint32_t* countsB, const uint32_t* contactIdxsB,
 		const uint32_t N_R, const uint32_t N_B, const uint32_t N_contactB, const uint64_t N_totalRB,
 		cudaStream_t stream,
 		// destinations
-		uint32_t* localIdxsB, uint32_t* indicesRB, uint64_t* offsetsBR, uint32_t* indicesBR,
+		uint64_t* offsetsRB, uint32_t* localIdxsB, uint32_t* indicesRB, uint64_t* offsetsBR, uint32_t* indicesBR,
 		uint32_t* sortKeysBR)
 	{
 		if (N_contactB == 0) { return; }
+
+		// RB start of each rigid particle's boundary contact indices
+		const thrust::device_ptr<const uint16_t> beginCountsRB = thrust::device_pointer_cast(nbrCountRB);
+		thrust::transform_exclusive_scan(
+			thrust::cuda::par.on(stream),
+			beginCountsRB, beginCountsRB + N_R,
+			thrust::device_pointer_cast(offsetsRB),
+			ToUInt64{}, uint64_t{ 0 }, thrust::plus<uint64_t>());
 
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		GPU::MemsetZero(offsetsBR + N_contactB, 1, stream);
@@ -1638,7 +1731,9 @@ namespace GPU
 
 		// BR build the reverse rigid-to-boundary neighbor list
 		K_FillRigidBoundaryNeighbors<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			nbrCountRB, nbrOffsetsRB, nbrListRB, contactIdxsB, N_R, indicesRB, indicesBR, sortKeysBR);
+			nbrCountRB, nbrChunkOffsetsRB, nbrChunkBaseIdxRB, nbrChunkFormatRB,
+			nbrListDelta16RB, nbrListAbs32RB,
+			offsetsRB, contactIdxsB, N_R, indicesRB, indicesBR, sortKeysBR);
 		GPU::CheckLastKernel("K_FillRigidBoundaryNeighbors()");
 		const thrust::device_ptr<uint32_t> beginSortKeysBR = thrust::device_pointer_cast(sortKeysBR);
 		thrust::stable_sort_by_key(

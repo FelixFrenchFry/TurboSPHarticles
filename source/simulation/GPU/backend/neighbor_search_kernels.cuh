@@ -66,19 +66,19 @@ namespace GPU
 		// destinations
 		uint32_t* cellPrefixStartIdx);
 
-	void Launch_FillQueryCellRefsByCellF(
-		const float* xPosF, const float* yPosF, const float* zPosF,
-		const uint32_t* cellStartIdxF,
+	void Launch_FillQueryCellRefsByCell(
+		const float* xPos, const float* yPos, const float* zPos,
+		const uint32_t* cellStartIdx,
 		const uint64_t* uniqueCellIdAny,
 		const uint32_t* cellPrefixStartIdxAny,
 		const uint32_t* cellPrefixStartIdxHaloAny,
 		const uint32_t cellPrefixShift,
-		const uint32_t N_nonEmptyCellsF,
+		const uint32_t N_nonEmptyCells,
 		const uint32_t N_queryCellSlots,
 		cudaStream_t stream,
 		// destinations
-		uint32_t* compactCellIdxByParticleF,
-		uint32_t* queryCellRefAnyByCellF);
+		uint32_t* compactCellIdxByParticle,
+		uint32_t* queryCellRefAnyByCell);
 
 	void Launch_FillCellIdAndInitParticleIdx(
 		const float* xPos, const float* yPos, const float* zPos,
@@ -154,40 +154,60 @@ namespace GPU
 		const float* xPosB, const float* yPosB, const float* zPosB,
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const uint32_t* bodyIdR,
-		const uint64_t* uniqueCellIdAny,
-		const uint32_t* cellPrefixStartIdxAny,
-		const uint32_t* cellPrefixStartIdxHaloAny,
-		const uint32_t cellPrefixShift,
 		const CellRangeByAny* cellRangeByAny,
+		const uint32_t* compactCellIdxByParticleR,
+		const uint32_t* queryCellRefAnyByCellR,
 		const CellRange* cellRangeRByAny,
+		const uint32_t N_queryCellSlots,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		const uint32_t N_ownedR,
 		cudaStream_t stream,
 		// destinations
 		uint16_t* nbrCountRF,
 		uint16_t* nbrCountRB,
-		uint16_t* nbrCountRR);
+		uint16_t* nbrCountRR,
+		uint16_t* nbrChunkMaxCountRF,
+		uint16_t* nbrChunkMaxCountRB,
+		uint16_t* nbrChunkMaxCountRR,
+		uint32_t* nbrChunkBaseIdxRF,
+		uint32_t* nbrChunkBaseIdxRB,
+		uint32_t* nbrChunkBaseIdxRR,
+		uint8_t* nbrChunkFormatRF,
+		uint8_t* nbrChunkFormatRB,
+		uint8_t* nbrChunkFormatRR);
 
 	void Launch_CellLinkedList_Compact_Query_Fill_RF_RB_RR(
 		const float* xPosF, const float* yPosF, const float* zPosF,
 		const float* xPosB, const float* yPosB, const float* zPosB,
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const uint32_t* bodyIdR,
-		const uint64_t* uniqueCellIdAny,
-		const uint32_t* cellPrefixStartIdxAny,
-		const uint32_t* cellPrefixStartIdxHaloAny,
-		const uint32_t cellPrefixShift,
 		const CellRangeByAny* cellRangeByAny,
+		const uint32_t* compactCellIdxByParticleR,
+		const uint32_t* queryCellRefAnyByCellR,
 		const CellRange* cellRangeRByAny,
+		const uint32_t N_queryCellSlots,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		const uint32_t N_ownedR,
 		cudaStream_t stream,
-		const uint64_t* nbrOffsetsRF,
-		const uint64_t* nbrOffsetsRB,
-		const uint64_t* nbrOffsetsRR,
+		const uint16_t* nbrChunkMaxCountRF,
+		const uint16_t* nbrChunkMaxCountRB,
+		const uint16_t* nbrChunkMaxCountRR,
+		const uint64_t* nbrChunkOffsetsRF,
+		const uint64_t* nbrChunkOffsetsRB,
+		const uint64_t* nbrChunkOffsetsRR,
+		const uint32_t* nbrChunkBaseIdxRF,
+		const uint32_t* nbrChunkBaseIdxRB,
+		const uint32_t* nbrChunkBaseIdxRR,
+		const uint8_t* nbrChunkFormatRF,
+		const uint8_t* nbrChunkFormatRB,
+		const uint8_t* nbrChunkFormatRR,
 		// destinations
-		uint32_t* nbrListRF,
-		uint32_t* nbrListRB,
-		uint32_t* nbrListRR);
+		uint16_t* nbrListDelta16RF,
+		uint16_t* nbrListDelta16RB,
+		uint16_t* nbrListDelta16RR,
+		uint32_t* nbrListAbs32RF,
+		uint32_t* nbrListAbs32RB,
+		uint32_t* nbrListAbs32RR,
+		uint32_t* overflowFlag);
 
 } // namespace GPU

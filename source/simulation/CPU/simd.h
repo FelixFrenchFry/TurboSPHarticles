@@ -99,6 +99,28 @@ namespace CPU
 		return LoadFloat32xSIMD(tmp);
 	}
 
+	// load a full SIMD chunk or only the valid lanes of the final partial chunk
+	inline UInt32xSIMD LoadUInt32xSIMDPartial(
+		const uint32_t* p,
+		const uint32_t begin,
+		const uint32_t end) noexcept
+	{
+		if (end - begin == N_SIMD_WIDTH)
+		{
+			return LoadUInt32xSIMD(p + begin);
+		}
+
+		alignas(N_SIMD_ALIGNMENT) uint32_t tmp[N_SIMD_WIDTH]{};
+		const uint32_t last = end - 1u;
+
+		for (uint32_t lane = 0; lane < N_SIMD_WIDTH; lane++)
+		{
+			tmp[lane] = p[std::min(begin + lane, last)];
+		}
+
+		return LoadUInt32xSIMD(tmp);
+	}
+
 	// fused multiply-add for hot inner-loop arithmetic
 	inline Float32xSIMD FmaFloat32xSIMD(
 		const Float32xSIMD a,

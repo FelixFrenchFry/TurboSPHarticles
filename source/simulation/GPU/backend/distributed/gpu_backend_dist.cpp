@@ -708,6 +708,7 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 		: N_B_;
 	const uint32_t N_finalR = mutationR.N_retained + payloadsR.N_recv() + payloadsR.N_localHalo();
 	const uint32_t N_finalChunksF = GPU::SellChunkNumTotal(N_finalF);
+	const uint32_t N_finalChunksR = GPU::SellChunkNumTotal(N_finalR);
 	const float extraPct = particleFieldExtraAllocCapacityPct_;
 
 	// reserve all required field capacity before compacting particles in place,
@@ -779,9 +780,18 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	ReserveParticleFieldWithExtra(d_nbrCountRF_, N_finalR, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrCountRB_, N_finalR, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrCountRR_, N_finalR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrOffsetsRF_, N_finalR + 1ull, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrOffsetsRB_, N_finalR + 1ull, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrOffsetsRR_, N_finalR + 1ull, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountRF_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountRB_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountRR_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxRF_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxRB_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxRR_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkFormatRF_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkFormatRB_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkFormatRR_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsRF_, N_finalChunksR + 1ull, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsRB_, N_finalChunksR + 1ull, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsRR_, N_finalChunksR + 1ull, 0, extraPct, stream_);
 
 	// compact retained fluid particles into a dense prefix, filling its holes with particles from the old tail
 	GPU::Launch_CompactFluidParticles(

@@ -282,7 +282,7 @@ void SimBackend_CPU::PullFromUniversalSimState(
 
 	// initialize derived rigid state and neighbor storage
 	UpdateRigidParticles();
-	neighborList_->Resize(N_F_, N_B_, N_R_, params);
+	neighborList_->Resize(N_F_, N_B_, N_R_);
 }
 
 void SimBackend_CPU::PushToUniversalSimState(

@@ -24,6 +24,9 @@
 static constexpr uint32_t N_PER_SCRATCH_INLINE_FF = 64;
 static constexpr uint32_t N_PER_SCRATCH_INLINE_FB = 48;
 static constexpr uint32_t N_PER_SCRATCH_INLINE_FR = 48;
+static constexpr uint32_t N_PER_SCRATCH_INLINE_RF = 48;
+static constexpr uint32_t N_PER_SCRATCH_INLINE_RB = 48;
+static constexpr uint32_t N_PER_SCRATCH_INLINE_RR = 48;
 
 namespace Sim
 {
@@ -227,25 +230,13 @@ namespace Sim
 	{
 	public:
 
-		void Resize(
-			uint32_t N_F, uint32_t N_B, uint32_t N_R,
-			const SimParams& params);
+		void Resize(uint32_t N_F, uint32_t N_B, uint32_t N_R);
 
-		// lays out the chunk and CSR neighbor storage from the counts of the count-query
+		// lays out the chunk neighbor storage from the counts of the count-query
 		void Finalize_Count();
 
-		// sets the neighbor count of rigid particle i, computed by the count-query
-		void SetNbrCountRF(uint32_t i, uint32_t N_nbrs);
-		void SetNbrCountRB(uint32_t i, uint32_t N_nbrs);
-		void SetNbrCountRR(uint32_t i, uint32_t N_nbrs);
-
-		// stores the neighbor list of rigid particle i from the fill-query
-		void SetNbrListRF(uint32_t i, const uint32_t* js, uint32_t N_nbrs);
-		void SetNbrListRB(uint32_t i, const uint32_t* js, uint32_t N_nbrs);
-		void SetNbrListRR(uint32_t i, const uint32_t* js, uint32_t N_nbrs);
-
 		// gets a "span" of the list of neighbors for a source particle i
-		// (FF/FB/FR point to per-thread scratch space that the next call overwrites)
+		// (they point to per-thread scratch space that the next call overwrites)
 		NeighborSpan FF(uint32_t i) const;
 		NeighborSpan FB(uint32_t i) const;
 		NeighborSpan FR(uint32_t i) const;
@@ -271,9 +262,20 @@ namespace Sim
 		ChunkedSELLNeighborSpan_Write FBChunkWrite(uint32_t chunk) noexcept;
 		ChunkedSELLNeighborSpan_Write FRChunkWrite(uint32_t chunk) noexcept;
 
+		uint32_t ChunkNumTotalRigid() const noexcept;
+		ChunkedSELLNeighborSpan_Read RFChunk(uint32_t chunk) const noexcept;
+		ChunkedSELLNeighborSpan_Read RBChunk(uint32_t chunk) const noexcept;
+		ChunkedSELLNeighborSpan_Read RRChunk(uint32_t chunk) const noexcept;
+		ChunkedSELLNeighborSpan_Write RFChunkWrite(uint32_t chunk) noexcept;
+		ChunkedSELLNeighborSpan_Write RBChunkWrite(uint32_t chunk) noexcept;
+		ChunkedSELLNeighborSpan_Write RRChunkWrite(uint32_t chunk) noexcept;
+
 		void FinishFFChunkWrite(uint32_t chunk, const uint32_t* writtenCounts);
 		void FinishFBChunkWrite(uint32_t chunk, const uint32_t* writtenCounts);
 		void FinishFRChunkWrite(uint32_t chunk, const uint32_t* writtenCounts);
+		void FinishRFChunkWrite(uint32_t chunk, const uint32_t* writtenCounts);
+		void FinishRBChunkWrite(uint32_t chunk, const uint32_t* writtenCounts);
+		void FinishRRChunkWrite(uint32_t chunk, const uint32_t* writtenCounts);
 
 		void PrepareFluidCountWrite(bool allChunksWillBeWritten);
 		void CommitFluidChunkCounts(
@@ -281,6 +283,12 @@ namespace Sim
 			const ChunkedSELLNeighborCountResult& countsFF,
 			const ChunkedSELLNeighborCountResult& countsFB,
 			const ChunkedSELLNeighborCountResult& countsFR);
+		// (the rigid count-query writes every chunk)
+		void CommitRigidChunkCounts(
+			uint32_t chunk,
+			const ChunkedSELLNeighborCountResult& countsRF,
+			const ChunkedSELLNeighborCountResult& countsRB,
+			const ChunkedSELLNeighborCountResult& countsRR);
 
 	private:
 
@@ -319,16 +327,29 @@ namespace Sim
 		std::vector<uint32_t> nbrList32FB_;
 		std::vector<uint32_t> nbrList32FR_;
 
-		// CSR neighbor storage for rigid source particles
-		std::vector<SELLNeighborCount> nbrCountRF_;
+		// compressed chunked SELL neighbor storage
+		// (for rigid source particles)
+		std::vector<SELLNeighborCount> nbrCountRF_; // per-particle neighbor count
 		std::vector<SELLNeighborCount> nbrCountRB_;
 		std::vector<SELLNeighborCount> nbrCountRR_;
-		std::vector<uint64_t> nbrOffsetsRF_;
-		std::vector<uint64_t> nbrOffsetsRB_;
-		std::vector<uint64_t> nbrOffsetsRR_;
-		std::vector<uint32_t> nbrListRF_;
-		std::vector<uint32_t> nbrListRB_;
-		std::vector<uint32_t> nbrListRR_;
+		std::vector<SELLNeighborCount> nbrChunkMaxCountRF_; // per-chunk max neighbor count (pitch used for chunk length)
+		std::vector<SELLNeighborCount> nbrChunkMaxCountRB_;
+		std::vector<SELLNeighborCount> nbrChunkMaxCountRR_;
+		std::vector<uint32_t> nbrChunkBaseIdxRF_; // per-chunk base index used for delta storage
+		std::vector<uint32_t> nbrChunkBaseIdxRB_;
+		std::vector<uint32_t> nbrChunkBaseIdxRR_;
+		std::vector<SELLChunkFormat> nbrChunkFormatRF_; // per-chunk storage format
+		std::vector<SELLChunkFormat> nbrChunkFormatRB_;
+		std::vector<SELLChunkFormat> nbrChunkFormatRR_;
+		std::vector<uint64_t> nbrChunkOffsetsRF_; // per-chunk starting index into the selected format buffer
+		std::vector<uint64_t> nbrChunkOffsetsRB_;
+		std::vector<uint64_t> nbrChunkOffsetsRR_;
+		std::vector<uint16_t> nbrList16RF_;
+		std::vector<uint16_t> nbrList16RB_;
+		std::vector<uint16_t> nbrList16RR_;
+		std::vector<uint32_t> nbrList32RF_;
+		std::vector<uint32_t> nbrList32RB_;
+		std::vector<uint32_t> nbrList32RR_;
 
 		// thread-local neighbor scratch for contiguous access
 		mutable tbb::enumerable_thread_specific<boost::container::small_vector<
@@ -337,6 +358,12 @@ namespace Sim
 			uint32_t, N_PER_SCRATCH_INLINE_FB>> nbrScratchFB_;
 		mutable tbb::enumerable_thread_specific<boost::container::small_vector<
 			uint32_t, N_PER_SCRATCH_INLINE_FR>> nbrScratchFR_;
+		mutable tbb::enumerable_thread_specific<boost::container::small_vector<
+			uint32_t, N_PER_SCRATCH_INLINE_RF>> nbrScratchRF_;
+		mutable tbb::enumerable_thread_specific<boost::container::small_vector<
+			uint32_t, N_PER_SCRATCH_INLINE_RB>> nbrScratchRB_;
+		mutable tbb::enumerable_thread_specific<boost::container::small_vector<
+			uint32_t, N_PER_SCRATCH_INLINE_RR>> nbrScratchRR_;
 
 		// per-thread write blocks of the count-query, taken from the front of the dict pages
 		struct DictWriteBlock
@@ -361,8 +388,8 @@ namespace Sim
 		static uint32_t ChunkOfParticle(uint32_t i) noexcept;
 		static uint32_t LaneOfParticle(uint32_t i) noexcept;
 		static uint32_t ChunkBegin(uint32_t chunk) noexcept;
-		static uint32_t ChunkEnd(uint32_t chunk, uint32_t N_F) noexcept;
-		static uint32_t ChunkNumTotal(uint32_t N_F) noexcept;
+		static uint32_t ChunkEnd(uint32_t chunk, uint32_t N_sources) noexcept;
+		static uint32_t ChunkNumTotal(uint32_t N_sources) noexcept;
 		static SELLChunkFormat ChooseChunkFormat(uint32_t pitch, uint32_t minRef, uint32_t maxRef) noexcept;
 		static bool SplitDictDelta16x2(
 			const ChunkedSELLNeighborCountResult& counts, uint32_t& N_dictLow, uint32_t& baseIdx2) noexcept;
@@ -376,8 +403,15 @@ namespace Sim
 		ChunkedSELLNeighborSpan_Write MakeWriteSpanFF(uint32_t chunk) noexcept;
 		ChunkedSELLNeighborSpan_Write MakeWriteSpanFB(uint32_t chunk) noexcept;
 		ChunkedSELLNeighborSpan_Write MakeWriteSpanFR(uint32_t chunk) noexcept;
+		ChunkedSELLNeighborSpan_Read MakeReadSpanRF(uint32_t chunk) const noexcept;
+		ChunkedSELLNeighborSpan_Read MakeReadSpanRB(uint32_t chunk) const noexcept;
+		ChunkedSELLNeighborSpan_Read MakeReadSpanRR(uint32_t chunk) const noexcept;
+		ChunkedSELLNeighborSpan_Write MakeWriteSpanRF(uint32_t chunk) noexcept;
+		ChunkedSELLNeighborSpan_Write MakeWriteSpanRB(uint32_t chunk) noexcept;
+		ChunkedSELLNeighborSpan_Write MakeWriteSpanRR(uint32_t chunk) noexcept;
 
 		void FinalizeChunkStorage(
+			uint32_t N_sources,
 			const std::vector<SELLNeighborCount>& nbrChunkMaxCount,
 			const std::vector<SELLChunkFormat>& nbrChunkFormat,
 			const std::vector<uint16_t>* nbrChunkDictSize, // nullptr without dict chunks
@@ -395,9 +429,9 @@ namespace Sim
 	}
 
 	inline uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkEnd(
-		const uint32_t chunk, const uint32_t N_F) noexcept
+		const uint32_t chunk, const uint32_t N_sources) noexcept
 	{
-		return std::min(ChunkBegin(chunk) + chunkWidth, N_F);
+		return std::min(ChunkBegin(chunk) + chunkWidth, N_sources);
 	}
 
 	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::FFChunk(
@@ -490,6 +524,90 @@ namespace Sim
 			.baseIdx = nbrChunkBaseIdxFR_[chunk],
 			.chunk = chunk, .begin = begin, .end = end,
 			.pitch = nbrChunkMaxCountFR_[chunk],
+			.format = format
+		};
+	}
+
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::RFChunk(
+		const uint32_t chunk) const noexcept
+	{
+		return MakeReadSpanRF(chunk);
+	}
+
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::RBChunk(
+		const uint32_t chunk) const noexcept
+	{
+		return MakeReadSpanRB(chunk);
+	}
+
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::RRChunk(
+		const uint32_t chunk) const noexcept
+	{
+		return MakeReadSpanRR(chunk);
+	}
+
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpanRF(
+		const uint32_t chunk) const noexcept
+	{
+		const uint32_t begin = ChunkBegin(chunk);
+		const uint32_t end = ChunkEnd(chunk, N_R_);
+		const uint64_t offset = nbrChunkOffsetsRF_[chunk];
+		const SELLChunkFormat format = nbrChunkFormatRF_[chunk];
+
+		return ChunkedSELLNeighborSpan_Read
+		{
+			.data32 = format == SELLChunkFormat::Abs32 && !nbrList32RF_.empty()
+				? nbrList32RF_.data() + offset : nullptr,
+			.data16 = format == SELLChunkFormat::Delta16 && !nbrList16RF_.empty()
+				? nbrList16RF_.data() + offset : nullptr,
+			.counts = nbrCountRF_.empty() ? nullptr : nbrCountRF_.data(),
+			.baseIdx = nbrChunkBaseIdxRF_[chunk],
+			.chunk = chunk, .begin = begin, .end = end,
+			.pitch = nbrChunkMaxCountRF_[chunk],
+			.format = format
+		};
+	}
+
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpanRB(
+		const uint32_t chunk) const noexcept
+	{
+		const uint32_t begin = ChunkBegin(chunk);
+		const uint32_t end = ChunkEnd(chunk, N_R_);
+		const uint64_t offset = nbrChunkOffsetsRB_[chunk];
+		const SELLChunkFormat format = nbrChunkFormatRB_[chunk];
+
+		return ChunkedSELLNeighborSpan_Read
+		{
+			.data32 = format == SELLChunkFormat::Abs32 && !nbrList32RB_.empty()
+				? nbrList32RB_.data() + offset : nullptr,
+			.data16 = format == SELLChunkFormat::Delta16 && !nbrList16RB_.empty()
+				? nbrList16RB_.data() + offset : nullptr,
+			.counts = nbrCountRB_.empty() ? nullptr : nbrCountRB_.data(),
+			.baseIdx = nbrChunkBaseIdxRB_[chunk],
+			.chunk = chunk, .begin = begin, .end = end,
+			.pitch = nbrChunkMaxCountRB_[chunk],
+			.format = format
+		};
+	}
+
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpanRR(
+		const uint32_t chunk) const noexcept
+	{
+		const uint32_t begin = ChunkBegin(chunk);
+		const uint32_t end = ChunkEnd(chunk, N_R_);
+		const uint64_t offset = nbrChunkOffsetsRR_[chunk];
+		const SELLChunkFormat format = nbrChunkFormatRR_[chunk];
+
+		return ChunkedSELLNeighborSpan_Read
+		{
+			.data32 = format == SELLChunkFormat::Abs32 && !nbrList32RR_.empty()
+				? nbrList32RR_.data() + offset : nullptr,
+			.data16 = format == SELLChunkFormat::Delta16 && !nbrList16RR_.empty()
+				? nbrList16RR_.data() + offset : nullptr,
+			.counts = nbrCountRR_.empty() ? nullptr : nbrCountRR_.data(),
+			.baseIdx = nbrChunkBaseIdxRR_[chunk],
+			.chunk = chunk, .begin = begin, .end = end,
+			.pitch = nbrChunkMaxCountRR_[chunk],
 			.format = format
 		};
 	}

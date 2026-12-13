@@ -264,9 +264,9 @@ void SimBackend_GPU::PullFromUniversalSimState(
 	GPU::MemsetZero(d_nbrCountRR_.Data(), N_R_, stream_);
 	GPU::MemsetZero(d_nbrOverflowFlag_.Data(), 1, stream_);
 	N_totalFF_ = N_totalFB_ = N_totalFR_ = N_totalRF_ = N_totalRB_ = N_totalRR_ = 0;
-	N_packedFF_ = N_packedFB_ = N_packedFR_ = 0;
-	N_delta16FF_ = N_delta16FB_ = N_delta16FR_ = 0;
-	N_abs32FF_ = N_abs32FB_ = N_abs32FR_ = 0;
+	N_packedFF_ = N_packedFB_ = N_packedFR_ = N_packedRF_ = N_packedRB_ = N_packedRR_ = 0;
+	N_delta16FF_ = N_delta16FB_ = N_delta16FR_ = N_delta16RF_ = N_delta16RB_ = N_delta16RR_ = 0;
+	N_abs32FF_ = N_abs32FB_ = N_abs32FR_ = N_abs32RF_ = N_abs32RB_ = N_abs32RR_ = 0;
 
 	GPU::StreamSync(stream_);
 }
@@ -1056,11 +1056,20 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrCountRF_));
 		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrCountRB_));
 		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrCountRR_));
-		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrOffsetsRF_));
-		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrOffsetsRB_));
-		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrOffsetsRR_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkMaxCountRF_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkMaxCountRB_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkMaxCountRR_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkBaseIdxRF_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkBaseIdxRB_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkBaseIdxRR_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkFormatRF_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkFormatRB_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkFormatRR_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkOffsetsRF_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkOffsetsRB_));
+		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkOffsetsRR_));
 
-		// compressed SELL32 storage used for FF, FB, and FR neighbors
+		// compressed SELL32 storage used for every neighbor list
 		// FF neighbor list memory usage
 		MemUsage listFF{};
 		listFF.N_usedBytes = static_cast<uint64_t>(N_packedFF_);
@@ -1087,20 +1096,26 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 
 		// RF neighbor list memory usage
 		MemUsage listRF{};
-		listRF.N_usedBytes = N_totalRF_ * sizeof(uint32_t);
-		listRF.N_allocBytes = static_cast<uint64_t>(d_nbrListRF_.Size()) * sizeof(uint32_t);
+		listRF.N_usedBytes = static_cast<uint64_t>(N_packedRF_);
+		listRF.N_allocBytes =
+			static_cast<uint64_t>(d_nbrListDelta16RF_.Size()) * sizeof(uint16_t)
+			+ static_cast<uint64_t>(d_nbrListAbs32RF_.Size()) * sizeof(uint32_t);
 		Add(usageR, listRF);
 
 		// RB neighbor list memory usage
 		MemUsage listRB{};
-		listRB.N_usedBytes = N_totalRB_ * sizeof(uint32_t);
-		listRB.N_allocBytes = static_cast<uint64_t>(d_nbrListRB_.Size()) * sizeof(uint32_t);
+		listRB.N_usedBytes = static_cast<uint64_t>(N_packedRB_);
+		listRB.N_allocBytes =
+			static_cast<uint64_t>(d_nbrListDelta16RB_.Size()) * sizeof(uint16_t)
+			+ static_cast<uint64_t>(d_nbrListAbs32RB_.Size()) * sizeof(uint32_t);
 		Add(usageR, listRB);
 
 		// RR neighbor list memory usage
 		MemUsage listRR{};
-		listRR.N_usedBytes = N_totalRR_ * sizeof(uint32_t);
-		listRR.N_allocBytes = static_cast<uint64_t>(d_nbrListRR_.Size()) * sizeof(uint32_t);
+		listRR.N_usedBytes = static_cast<uint64_t>(N_packedRR_);
+		listRR.N_allocBytes =
+			static_cast<uint64_t>(d_nbrListDelta16RR_.Size()) * sizeof(uint16_t)
+			+ static_cast<uint64_t>(d_nbrListAbs32RR_.Size()) * sizeof(uint32_t);
 		Add(usageR, listRR);
 
 		// shared overflow flag is accounted in the fluid-side bucket to avoid double-counting
@@ -1199,6 +1214,7 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.countsB));
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.contactIdxsB));
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.localIdxsB));
+		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.offsetsRB));
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.indicesRB));
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.offsetsBR));
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.indicesBR));
@@ -1531,20 +1547,23 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 		reserve(contactStorage.countsB, N_B_);
 		reserve(contactStorage.contactIdxsB, N_B_);
 		N_contactB = GPU::Launch_CountRigidBoundaryNeighbors(
-			d_nbrCountRB_.Data(), d_nbrOffsetsRB_.Data(), d_nbrListRB_.Data(),
+			d_nbrCountRB_.Data(), d_nbrChunkOffsetsRB_.Data(), d_nbrChunkBaseIdxRB_.Data(), d_nbrChunkFormatRB_.Data(),
+			d_nbrListDelta16RB_.Data(), d_nbrListAbs32RB_.Data(),
 			N_R_, N_B_, stream_,
 			contactStorage.countsB.Data(), contactStorage.contactIdxsB.Data());
 	}
 	reserve(contactStorage.localIdxsB, N_contactB);
+	reserve(contactStorage.offsetsRB, N_R_);
 	reserve(contactStorage.indicesRB, N_totalRB_);
 	reserve(contactStorage.offsetsBR, static_cast<uint64_t>(N_contactB) + 1);
 	reserve(contactStorage.indicesBR, N_totalRB_);
 	reserve(contactStorage.sortKeysBR, N_totalRB_);
 	GPU::Launch_BuildRigidBoundaryNeighbors(
-		d_nbrCountRB_.Data(), d_nbrOffsetsRB_.Data(), d_nbrListRB_.Data(),
+		d_nbrCountRB_.Data(), d_nbrChunkOffsetsRB_.Data(), d_nbrChunkBaseIdxRB_.Data(), d_nbrChunkFormatRB_.Data(),
+		d_nbrListDelta16RB_.Data(), d_nbrListAbs32RB_.Data(),
 		contactStorage.countsB.Data(), contactStorage.contactIdxsB.Data(),
 		N_R_, N_B_, N_contactB, N_totalRB_, stream_,
-		contactStorage.localIdxsB.Data(), contactStorage.indicesRB.Data(),
+		contactStorage.offsetsRB.Data(), contactStorage.localIdxsB.Data(), contactStorage.indicesRB.Data(),
 		contactStorage.offsetsBR.Data(), contactStorage.indicesBR.Data(),
 		contactStorage.sortKeysBR.Data());
 	reserve(d_densityContactB_, N_contactB);
@@ -1556,10 +1575,13 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 
 	GPU::RigidBoundaryContactNeighbors contactNeighbors;
 	contactNeighbors.nbrCountRR = d_nbrCountRR_.Data();
-	contactNeighbors.nbrOffsetsRR = d_nbrOffsetsRR_.Data();
-	contactNeighbors.nbrListRR = d_nbrListRR_.Data();
+	contactNeighbors.nbrChunkOffsetsRR = d_nbrChunkOffsetsRR_.Data();
+	contactNeighbors.nbrChunkBaseIdxRR = d_nbrChunkBaseIdxRR_.Data();
+	contactNeighbors.nbrChunkFormatRR = d_nbrChunkFormatRR_.Data();
+	contactNeighbors.nbrListDelta16RR = d_nbrListDelta16RR_.Data();
+	contactNeighbors.nbrListAbs32RR = d_nbrListAbs32RR_.Data();
 	contactNeighbors.nbrCountRB = d_nbrCountRB_.Data();
-	contactNeighbors.nbrOffsetsRB = d_nbrOffsetsRB_.Data();
+	contactNeighbors.offsetsRB = contactStorage.offsetsRB.Data();
 	contactNeighbors.localIdxsB = contactStorage.localIdxsB.Data();
 	contactNeighbors.indicesRB = contactStorage.indicesRB.Data();
 	contactNeighbors.offsetsBR = contactStorage.offsetsBR.Data();
@@ -1847,9 +1869,9 @@ void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
 	if (N_F_ == 0 && N_R_ == 0)
 	{
 		N_totalFF_ = N_totalFB_ = N_totalFR_ = N_totalRF_ = N_totalRB_ = N_totalRR_ = 0;
-		N_packedFF_ = N_packedFB_ = N_packedFR_ = 0;
-		N_delta16FF_ = N_delta16FB_ = N_delta16FR_ = 0;
-		N_abs32FF_ = N_abs32FB_ = N_abs32FR_ = 0;
+		N_packedFF_ = N_packedFB_ = N_packedFR_ = N_packedRF_ = N_packedRB_ = N_packedRR_ = 0;
+		N_delta16FF_ = N_delta16FB_ = N_delta16FR_ = N_delta16RF_ = N_delta16RB_ = N_delta16RR_ = 0;
+		N_abs32FF_ = N_abs32FB_ = N_abs32FR_ = N_abs32RF_ = N_abs32RB_ = N_abs32RR_ = 0;
 		return;
 	}
 
@@ -1968,9 +1990,9 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 		{
 			// distributed rank without fluid and boundary particles, its rigid particles have no neighbors
 			N_totalFF_ = N_totalFB_ = N_totalFR_ = N_totalRF_ = N_totalRB_ = N_totalRR_ = 0;
-			N_packedFF_ = N_packedFB_ = N_packedFR_ = 0;
-			N_delta16FF_ = N_delta16FB_ = N_delta16FR_ = 0;
-			N_abs32FF_ = N_abs32FB_ = N_abs32FR_ = 0;
+			N_packedFF_ = N_packedFB_ = N_packedFR_ = N_packedRF_ = N_packedRB_ = N_packedRR_ = 0;
+			N_delta16FF_ = N_delta16FB_ = N_delta16FR_ = N_delta16RF_ = N_delta16RB_ = N_delta16RR_ = 0;
+			N_abs32FF_ = N_abs32FB_ = N_abs32FR_ = N_abs32RF_ = N_abs32RB_ = N_abs32RR_ = 0;
 			GPU::MemsetZero(d_nbrCountRF_.Data(), N_R_, stream_);
 			GPU::MemsetZero(d_nbrCountRB_.Data(), N_R_, stream_);
 			GPU::MemsetZero(d_nbrCountRR_.Data(), N_R_, stream_);
@@ -2078,7 +2100,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_xVelF_.Data(), d_yVelF_.Data(), d_zVelF_.Data(),
 				d_xVelR_.Data(), d_yVelR_.Data(), d_zVelR_.Data(),
 				d_volR_.Data(),
-				d_nbrCountRF_.Data(), d_nbrOffsetsRF_.Data(), d_nbrListRF_.Data(),
+				d_nbrCountRF_.Data(), d_nbrChunkOffsetsRF_.Data(), d_nbrChunkBaseIdxRF_.Data(), d_nbrChunkFormatRF_.Data(),
+				d_nbrListDelta16RF_.Data(), d_nbrListAbs32RF_.Data(),
 				solverConstants.sizeInvF, solverConstants.sizeSquF,
 				params.kernelRadiusSqu, solverConstants.cubicSplineAlpha,
 				params.massF, params.viscosityB, N_workR, stream_,
@@ -2353,7 +2376,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
 				d_pressureF_.Data(),
 				d_psiR_.Data(),
-				d_nbrCountRF_.Data(), d_nbrOffsetsRF_.Data(), d_nbrListRF_.Data(),
+				d_nbrCountRF_.Data(), d_nbrChunkOffsetsRF_.Data(), d_nbrChunkBaseIdxRF_.Data(), d_nbrChunkFormatRF_.Data(),
+				d_nbrListDelta16RF_.Data(), d_nbrListAbs32RF_.Data(),
 				solverConstants.sizeInvF, params.kernelRadiusSqu, solverConstants.cubicSplineAlpha,
 				params.restDensity, params.massF, params.pressGamma, N_workR, stream_,
 				d_xForceR_.Data(), d_yForceR_.Data(), d_zForceR_.Data());

@@ -171,8 +171,10 @@ namespace Sim
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesF,
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesB,
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesR) const;
+		// query cell ranges of a chunk, from the cell IDs and positions of its source particles
 		void GatherChunkQueryRanges(
 			uint32_t begin, uint32_t end,
+			std::span<const uint64_t> cellIds, const float* xPos, const float* yPos, const float* zPos,
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesF,
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesB,
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesR) const;

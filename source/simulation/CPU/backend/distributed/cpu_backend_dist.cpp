@@ -564,6 +564,8 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 	const RigidRedistributionMutation& mutationR,
 	const SimParams& params)
 {
+	(void)params;
+
 	const bool redistributeParticlesB = mutationB != nullptr;
 	if (!redistributeParticlesB && !useDistributedParticleLayout_)
 	{
@@ -961,7 +963,7 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 	solverSyncRecvLocalIdxsF_[0].clear();
 	solverSyncRecvLocalIdxsF_[1].clear();
 	useDistributedStepWork_ = false;
-	neighborList_->Resize(N_F_, N_B_, N_R_, params);
+	neighborList_->Resize(N_F_, N_B_, N_R_);
 }
 
 void SimBackend_CPU::CopyRigidBodyStateTo(

@@ -69,7 +69,7 @@ namespace Sim
 		uint32_t expctdNbrCountSoftMax_FB = 20;
 		uint32_t expctdNbrCountHardMax_FF = 64;
 		uint32_t expctdNbrCountHardMax_FB = 32;
-		// (used for the initial reserve of large packed CSR neighbor list buffers)
+		// (the FF value scales the surface neighbor count threshold)
 		uint32_t expctdAvgNbrCountHardMax_FF = 36;
 		uint32_t expctdAvgNbrCountHardMax_FB = 4;
 

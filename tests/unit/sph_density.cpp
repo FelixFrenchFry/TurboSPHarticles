@@ -148,10 +148,7 @@ namespace
 			const uint32_t N_F = static_cast<uint32_t>(scene[0].xPos.size());
 			const uint32_t N_B = static_cast<uint32_t>(scene[1].xPos.size());
 			const uint32_t N_R = static_cast<uint32_t>(scene[2].xPos.size());
-			Sim::SimParams params;
-			params.expctdAvgNbrCountHardMax_FF = 0;
-			params.expctdAvgNbrCountHardMax_FB = 0;
-			lists_->Resize(N_F, N_B, N_R, params);
+			lists_->Resize(N_F, N_B, N_R);
 			lists_->PrepareFluidCountWrite(true);
 			for (uint32_t chunk = 0; chunk < lists_->ChunkNumTotal(); chunk++)
 			{
@@ -178,11 +175,13 @@ namespace
 					{ counts[1].data(), minRef[1], maxRef[1] },
 					{ counts[2].data(), minRef[2], maxRef[2] });
 			}
-			for (uint32_t i = 0; i < N_R; i++)
+			const std::array<uint32_t, CPU::N_SIMD_WIDTH> noCountsR{};
+			for (uint32_t chunk = 0; chunk < lists_->ChunkNumTotalRigid(); chunk++)
 			{
-				lists_->SetNbrCountRF(i, 0);
-				lists_->SetNbrCountRB(i, 0);
-				lists_->SetNbrCountRR(i, 0);
+				lists_->CommitRigidChunkCounts(chunk,
+					{ noCountsR.data(), std::numeric_limits<uint32_t>::max(), 0 },
+					{ noCountsR.data(), std::numeric_limits<uint32_t>::max(), 0 },
+					{ noCountsR.data(), std::numeric_limits<uint32_t>::max(), 0 });
 			}
 			lists_->Finalize_Count();
 			for (uint32_t chunk = 0; chunk < lists_->ChunkNumTotal(); chunk++)

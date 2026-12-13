@@ -89,7 +89,7 @@ namespace Sim
 
 		DeviceBuffer<uint64_t> d_uniqueCellIdR_;
 		DeviceBuffer<uint32_t> d_cellStartIdxR_;
-		DeviceBuffer<uint32_t> d_sortedParticleIdxR_;
+		DeviceBuffer<uint32_t> d_sortedParticleIdxR_; // rigid particle permutation / per-particle compact cell index
 
 		DeviceBuffer<uint64_t> d_uniqueCellIdAny_; // unique cell IDs of all non-empty fluid/boundary/rigid cells
 		DeviceBuffer<uint32_t> d_cellPrefixStartIdxAny_; // per-bucket start index into one sorted occupied-cell table, bucketed by the top cell ID bits

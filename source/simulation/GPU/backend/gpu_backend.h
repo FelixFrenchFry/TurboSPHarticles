@@ -153,6 +153,7 @@ namespace Sim
 		DeviceBuffer<uint32_t> countsB; // rigid neighbor count of every boundary particle
 		DeviceBuffer<uint32_t> contactIdxsB; // contact index of every boundary particle with rigid neighbors
 		DeviceBuffer<uint32_t> localIdxsB; // boundary particle local index for each contact index
+		DeviceBuffer<uint64_t> offsetsRB; // start of each rigid particle's boundary contact indices
 		DeviceBuffer<uint32_t> indicesRB; // boundary contact indices
 		DeviceBuffer<uint64_t> offsetsBR;
 		DeviceBuffer<uint32_t> indicesBR; // rigid particle local indices
@@ -449,7 +450,7 @@ namespace Sim
 		DeviceBuffer<float> d_iBodyInv20RB_, d_iBodyInv21RB_, d_iBodyInv22RB_;
 
 		// neighbor list storage
-		// (compressed SELL32 for FF, FB, and FR neighbors / CSR for RF, RB, and RR)
+		// (compressed SELL32 for every neighbor list)
 		DeviceBuffer<uint16_t> d_nbrCountFF_; // temporary counts written by count-query
 		DeviceBuffer<uint16_t> d_nbrCountFB_;
 		DeviceBuffer<uint16_t> d_nbrCountFR_;
@@ -459,28 +460,40 @@ namespace Sim
 		DeviceBuffer<uint16_t> d_nbrChunkMaxCountFF_; // per-SELL32-chunk max neighbor count (pitch)
 		DeviceBuffer<uint16_t> d_nbrChunkMaxCountFB_;
 		DeviceBuffer<uint16_t> d_nbrChunkMaxCountFR_;
+		DeviceBuffer<uint16_t> d_nbrChunkMaxCountRF_;
+		DeviceBuffer<uint16_t> d_nbrChunkMaxCountRB_;
+		DeviceBuffer<uint16_t> d_nbrChunkMaxCountRR_;
 		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxFF_; // per-chunk base index used for delta storage
 		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxFB_;
 		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxFR_;
+		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxRF_;
+		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxRB_;
+		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxRR_;
 		DeviceBuffer<uint32_t> d_nbrChunkBaseIdx2FF_; // per-chunk second base index of Delta16x2 chunks
 		DeviceBuffer<uint8_t> d_nbrChunkFormatFF_; // per-chunk storage format
 		DeviceBuffer<uint8_t> d_nbrChunkFormatFB_;
 		DeviceBuffer<uint8_t> d_nbrChunkFormatFR_;
+		DeviceBuffer<uint8_t> d_nbrChunkFormatRF_;
+		DeviceBuffer<uint8_t> d_nbrChunkFormatRB_;
+		DeviceBuffer<uint8_t> d_nbrChunkFormatRR_;
 		DeviceBuffer<uint64_t> d_nbrChunkOffsetsFF_; // per-chunk starting index into the selected format buffer
 		DeviceBuffer<uint64_t> d_nbrChunkOffsetsFB_;
 		DeviceBuffer<uint64_t> d_nbrChunkOffsetsFR_;
-		DeviceBuffer<uint64_t> d_nbrOffsetsRF_;
-		DeviceBuffer<uint64_t> d_nbrOffsetsRB_;
-		DeviceBuffer<uint64_t> d_nbrOffsetsRR_;
+		DeviceBuffer<uint64_t> d_nbrChunkOffsetsRF_;
+		DeviceBuffer<uint64_t> d_nbrChunkOffsetsRB_;
+		DeviceBuffer<uint64_t> d_nbrChunkOffsetsRR_;
 		DeviceBuffer<uint16_t> d_nbrListDelta16FF_; // contiguous delta16 neighbor storage
 		DeviceBuffer<uint16_t> d_nbrListDelta16FB_;
 		DeviceBuffer<uint16_t> d_nbrListDelta16FR_;
+		DeviceBuffer<uint16_t> d_nbrListDelta16RF_;
+		DeviceBuffer<uint16_t> d_nbrListDelta16RB_;
+		DeviceBuffer<uint16_t> d_nbrListDelta16RR_;
 		DeviceBuffer<uint32_t> d_nbrListAbs32FF_; // contiguous abs32 neighbor storage
 		DeviceBuffer<uint32_t> d_nbrListAbs32FB_;
 		DeviceBuffer<uint32_t> d_nbrListAbs32FR_;
-		DeviceBuffer<uint32_t> d_nbrListRF_;
-		DeviceBuffer<uint32_t> d_nbrListRB_;
-		DeviceBuffer<uint32_t> d_nbrListRR_;
+		DeviceBuffer<uint32_t> d_nbrListAbs32RF_;
+		DeviceBuffer<uint32_t> d_nbrListAbs32RB_;
+		DeviceBuffer<uint32_t> d_nbrListAbs32RR_;
 		DeviceBuffer<uint32_t> d_nbrOverflowFlag_; // TODO: use smaller data type?
 		uint64_t N_totalFF_ = 0; // actual neighbor count sum over all particles
 		uint64_t N_totalFB_ = 0;
@@ -491,12 +504,22 @@ namespace Sim
 		uint64_t N_packedFF_ = 0; // total compressed storage length in bytes
 		uint64_t N_packedFB_ = 0;
 		uint64_t N_packedFR_ = 0;
+		uint64_t N_packedRF_ = 0;
+		uint64_t N_packedRB_ = 0;
+		uint64_t N_packedRR_ = 0;
 		uint64_t N_delta16FF_ = 0; // compressed delta16 storage length in refs
 		uint64_t N_delta16FB_ = 0;
 		uint64_t N_delta16FR_ = 0;
+		uint64_t N_delta16RF_ = 0;
+		uint64_t N_delta16RB_ = 0;
+		uint64_t N_delta16RR_ = 0;
 		uint64_t N_abs32FF_ = 0; // compressed abs32 storage length in refs
 		uint64_t N_abs32FB_ = 0;
 		uint64_t N_abs32FR_ = 0;
+		uint64_t N_abs32RF_ = 0;
+		uint64_t N_abs32RB_ = 0;
+		uint64_t N_abs32RR_ = 0;
+
 		const float extraAllocCapacityPct_ = 2.0f; // TODO: fine-tune
 		DeviceBuffer<uint8_t> d_nsSharedScratch_; // shared scratch arena for neighbor search/query/finalize
 		DeviceBuffer<uint8_t> d_scanTempStorage_; // prefix sum / set union temp storage, kept between steps
@@ -812,9 +835,9 @@ namespace Sim
 				d_volR_.Size() != N_newR || d_psiR_.Size() != N_newR ||
 				d_nbrCountRF_.Size() != N_newR || d_nbrCountRB_.Size() != N_newR ||
 				d_nbrCountRR_.Size() != N_newR ||
-				d_nbrOffsetsRF_.Size() != static_cast<uint64_t>(N_newR) + 1 ||
-				d_nbrOffsetsRB_.Size() != static_cast<uint64_t>(N_newR) + 1 ||
-				d_nbrOffsetsRR_.Size() != static_cast<uint64_t>(N_newR) + 1;
+				d_nbrChunkOffsetsRF_.Size() != static_cast<uint64_t>(GPU::SellChunkNumTotal(N_newR)) + 1 ||
+				d_nbrChunkOffsetsRB_.Size() != static_cast<uint64_t>(GPU::SellChunkNumTotal(N_newR)) + 1 ||
+				d_nbrChunkOffsetsRR_.Size() != static_cast<uint64_t>(GPU::SellChunkNumTotal(N_newR)) + 1;
 			if (!(needRigidBodies || needParticlesR)) { return; }
 
 			N_RB_ = N_newRB;
@@ -827,9 +850,13 @@ namespace Sim
 			d_xForceR_.Resize(N_R_); d_yForceR_.Resize(N_R_); d_zForceR_.Resize(N_R_);
 			d_volR_.Resize(N_R_); d_psiR_.Resize(N_R_);
 			d_nbrCountRF_.Resize(N_R_); d_nbrCountRB_.Resize(N_R_); d_nbrCountRR_.Resize(N_R_);
-			d_nbrOffsetsRF_.Resize(static_cast<uint64_t>(N_R_) + 1);
-			d_nbrOffsetsRB_.Resize(static_cast<uint64_t>(N_R_) + 1);
-			d_nbrOffsetsRR_.Resize(static_cast<uint64_t>(N_R_) + 1);
+			const uint32_t N_chunksR = GPU::SellChunkNumTotal(N_R_);
+			d_nbrChunkMaxCountRF_.Resize(N_chunksR); d_nbrChunkMaxCountRB_.Resize(N_chunksR); d_nbrChunkMaxCountRR_.Resize(N_chunksR);
+			d_nbrChunkBaseIdxRF_.Resize(N_chunksR); d_nbrChunkBaseIdxRB_.Resize(N_chunksR); d_nbrChunkBaseIdxRR_.Resize(N_chunksR);
+			d_nbrChunkFormatRF_.Resize(N_chunksR); d_nbrChunkFormatRB_.Resize(N_chunksR); d_nbrChunkFormatRR_.Resize(N_chunksR);
+			d_nbrChunkOffsetsRF_.Resize(static_cast<uint64_t>(N_chunksR) + 1);
+			d_nbrChunkOffsetsRB_.Resize(static_cast<uint64_t>(N_chunksR) + 1);
+			d_nbrChunkOffsetsRR_.Resize(static_cast<uint64_t>(N_chunksR) + 1);
 
 			d_idRB_.Resize(N_RB_);
 			d_particleOffsetsR_ByBody_.Resize(static_cast<uint64_t>(N_RB_) + 1);

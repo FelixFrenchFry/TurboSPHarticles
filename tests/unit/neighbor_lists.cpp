@@ -21,11 +21,6 @@ namespace
 
 	// categories follow the public interface order: FF, FB, FR, RF, RB, RR
 	using NeighborData = std::array<std::vector<std::vector<uint32_t>>, 6>;
-	// per-particle writes of the rigid source categories RF, RB, RR
-	constexpr std::array setCountsR{
-		&NeighborLists::SetNbrCountRF, &NeighborLists::SetNbrCountRB, &NeighborLists::SetNbrCountRR };
-	constexpr std::array setListsR{
-		&NeighborLists::SetNbrListRF, &NeighborLists::SetNbrListRB, &NeighborLists::SetNbrListRR };
 	constexpr std::array readCounts{
 		&NeighborLists::CountFF, &NeighborLists::CountFB,
 		&NeighborLists::CountFR, &NeighborLists::CountRF,
@@ -42,6 +37,13 @@ namespace
 	constexpr std::array finishChunks{
 		&NeighborLists::FinishFFChunkWrite, &NeighborLists::FinishFBChunkWrite,
 		&NeighborLists::FinishFRChunkWrite };
+	// chunk writes of the rigid source categories RF, RB, RR
+	constexpr std::array writeChunksR{
+		&NeighborLists::RFChunkWrite, &NeighborLists::RBChunkWrite,
+		&NeighborLists::RRChunkWrite };
+	constexpr std::array finishChunksR{
+		&NeighborLists::FinishRFChunkWrite, &NeighborLists::FinishRBChunkWrite,
+		&NeighborLists::FinishRRChunkWrite };
 
 	NeighborData MakeNeighborData(const uint32_t N_F, const uint32_t N_R)
 	{
@@ -71,7 +73,7 @@ namespace
 		return data;
 	}
 
-	struct FluidChunkCounts
+	struct ChunkCounts
 	{
 		std::array<std::array<uint32_t, CPU::N_SIMD_WIDTH>, 3> counts{};
 		std::array<uint32_t, 3> minRef{
@@ -80,15 +82,16 @@ namespace
 		std::array<uint32_t, 3> maxRef{};
 	};
 
-	FluidChunkCounts CountFluidChunk(const NeighborData& data, const uint32_t chunk)
+	// counts of the three categories from firstCategory on, fluid (0) or rigid (3) source particles
+	ChunkCounts CountChunk(const NeighborData& data, const uint32_t chunk, const uint32_t firstCategory = 0)
 	{
-		FluidChunkCounts result;
+		ChunkCounts result;
 		const uint32_t begin = chunk * CPU::N_SIMD_WIDTH;
 		for (uint32_t category = 0; category < 3; category++)
 		{
-			for (uint32_t lane = 0; lane < CPU::N_SIMD_WIDTH && begin + lane < data[category].size(); lane++)
+			for (uint32_t lane = 0; lane < CPU::N_SIMD_WIDTH && begin + lane < data[firstCategory + category].size(); lane++)
 			{
-				const auto& neighbors = data[category][begin + lane];
+				const auto& neighbors = data[firstCategory + category][begin + lane];
 				result.counts[category][lane] = static_cast<uint32_t>(neighbors.size());
 				for (const uint32_t j : neighbors)
 				{
@@ -132,7 +135,7 @@ namespace
 	void CommitFluidCounts(NeighborLists& lists, const NeighborData& data, const uint32_t chunk,
 		const bool trackDistinctFF = false)
 	{
-		const auto counts = CountFluidChunk(data, chunk);
+		const auto counts = CountChunk(data, chunk);
 		const auto distinctFF = trackDistinctFF ? DistinctChunkNeighbors(data, 0, chunk) : std::vector<uint32_t>{};
 		std::vector<uint32_t> laneMasksFF;
 		for (const uint32_t j : distinctFF) { laneMasksFF.push_back(ChunkLaneMask(data, 0, chunk, j)); }
@@ -143,24 +146,27 @@ namespace
 			{ counts.counts[2].data(), counts.minRef[2], counts.maxRef[2] });
 	}
 
+	void CommitRigidCounts(NeighborLists& lists, const NeighborData& data, const uint32_t chunk)
+	{
+		const auto counts = CountChunk(data, chunk, 3);
+		lists.CommitRigidChunkCounts(chunk,
+			{ counts.counts[0].data(), counts.minRef[0], counts.maxRef[0] },
+			{ counts.counts[1].data(), counts.minRef[1], counts.maxRef[1] },
+			{ counts.counts[2].data(), counts.minRef[2], counts.maxRef[2] });
+	}
+
 	void PrepareStorage(NeighborLists& lists, const NeighborData& data, const uint32_t N_B,
 		const bool trackDistinctFF = false)
 	{
-		Sim::SimParams params;
-		params.expctdAvgNbrCountHardMax_FF = 0;
-		params.expctdAvgNbrCountHardMax_FB = 0;
-		lists.Resize(static_cast<uint32_t>(data[0].size()), N_B, static_cast<uint32_t>(data[3].size()), params);
+		lists.Resize(static_cast<uint32_t>(data[0].size()), N_B, static_cast<uint32_t>(data[3].size()));
 		lists.PrepareFluidCountWrite(true);
 		for (uint32_t chunk = 0; chunk < lists.ChunkNumTotal(); chunk++)
 		{
 			CommitFluidCounts(lists, data, chunk, trackDistinctFF);
 		}
-		for (uint32_t category = 3; category < data.size(); category++)
+		for (uint32_t chunk = 0; chunk < lists.ChunkNumTotalRigid(); chunk++)
 		{
-			for (uint32_t i = 0; i < data[category].size(); i++)
-			{
-				(lists.*setCountsR[category - 3])(i, static_cast<uint32_t>(data[category][i].size()));
-			}
+			CommitRigidCounts(lists, data, chunk);
 		}
 		lists.Finalize_Count();
 	}
@@ -169,7 +175,7 @@ namespace
 	{
 		for (uint32_t chunk = 0; chunk < lists.ChunkNumTotal(); chunk++)
 		{
-			const auto counts = CountFluidChunk(data, chunk);
+			const auto counts = CountChunk(data, chunk);
 			for (uint32_t category = 0; category < 3; category++)
 			{
 				auto view = (lists.*writeChunks[category])(chunk);
@@ -191,12 +197,26 @@ namespace
 				(lists.*finishChunks[category])(chunk, counts.counts[category].data());
 			}
 		}
-		for (uint32_t category = 3; category < data.size(); category++)
+		for (uint32_t chunk = 0; chunk < lists.ChunkNumTotalRigid(); chunk++)
 		{
-			for (uint32_t i = 0; i < data[category].size(); i++)
+			const auto counts = CountChunk(data, chunk, 3);
+			for (uint32_t category = 0; category < 3; category++)
 			{
-				const auto& neighbors = data[category][i];
-				(lists.*setListsR[category - 3])(i, neighbors.data(), static_cast<uint32_t>(neighbors.size()));
+				auto view = (lists.*writeChunksR[category])(chunk);
+				if (view.pitch == 0) { continue; }
+				// poison payloads so unwritten padding cannot pass through zero-initialized storage
+				const uint64_t N_entries = static_cast<uint64_t>(view.pitch) * CPU::N_SIMD_WIDTH;
+				if (view.data16) { std::fill_n(view.data16, N_entries, std::numeric_limits<uint16_t>::max()); }
+				if (view.data32) { std::fill_n(view.data32, N_entries, std::numeric_limits<uint32_t>::max()); }
+				for (uint32_t i = view.begin; i < view.end; i++)
+				{
+					const auto& neighbors = data[3 + category][i];
+					for (uint32_t k = 0; k < neighbors.size(); k++)
+					{
+						view.StoreNeighbor(i - view.begin, k, neighbors[k]);
+					}
+				}
+				(lists.*finishChunksR[category])(chunk, counts.counts[category].data());
 			}
 		}
 	}
@@ -454,9 +474,9 @@ namespace
 
 			lists_->PrepareFluidCountWrite(false);
 			CommitFluidCounts(*lists_, data, 1, trackDistinctFF);
-			for (uint32_t category = 3; category < data.size(); category++)
+			for (uint32_t chunk = 0; chunk < lists_->ChunkNumTotalRigid(); chunk++)
 			{
-				for (uint32_t i = 0; i < data[category].size(); i++) { (lists_.get()->*setCountsR[category - 3])(i, 0); }
+				CommitRigidCounts(*lists_, data, chunk);
 			}
 			lists_->Finalize_Count();
 			FillStorage(*lists_, data);
@@ -595,10 +615,7 @@ namespace
 		const uint32_t N_chunks = 12'000;
 		const auto RebuildDictChunks = [&](const uint32_t N_dict)
 		{
-			Sim::SimParams params;
-			params.expctdAvgNbrCountHardMax_FF = 0;
-			params.expctdAvgNbrCountHardMax_FB = 0;
-			lists_->Resize(N_chunks * CPU::N_SIMD_WIDTH, 0, 0, params);
+			lists_->Resize(N_chunks * CPU::N_SIMD_WIDTH, 0, 0);
 			lists_->PrepareFluidCountWrite(true);
 			// (the first lane of every chunk has the same N_dict neighbors)
 			std::vector<uint32_t> distinct(N_dict);
@@ -648,14 +665,13 @@ namespace
 	TEST_F(NeighborListStorageTests, RejectsNeighborCountOverflow)
 	{
 		PrepareStorage(*lists_, MakeNeighborData(1, 1), 1);
-		for (const auto setCount : setCountsR)
-		{
-			EXPECT_THROW((lists_.get()->*setCount)(0, 65'536), std::runtime_error);
-		}
 		auto data = MakeNeighborData(1, 1);
-		auto counts = CountFluidChunk(data, 0);
+		auto counts = CountChunk(data, 0);
 		counts.counts[0][0] = 65'536;
 		EXPECT_THROW(lists_->CommitFluidChunkCounts(0,
+			{ counts.counts[0].data(), 0, 0 }, { counts.counts[1].data(), 0, 0 },
+			{ counts.counts[2].data(), 0, 0 }), std::runtime_error);
+		EXPECT_THROW(lists_->CommitRigidChunkCounts(0,
 			{ counts.counts[0].data(), 0, 0 }, { counts.counts[1].data(), 0, 0 },
 			{ counts.counts[2].data(), 0, 0 }), std::runtime_error);
 	}
@@ -666,12 +682,12 @@ namespace
 		const auto data = MakeMixedNeighbors(CPU::N_SIMD_WIDTH + 1);
 		PrepareStorage(*lists_, data, 8);
 		FillStorage(*lists_, data);
-		for (const auto setList : setListsR)
-		{
-			EXPECT_THROW((lists_.get()->*setList)(0, nullptr, 0), std::runtime_error);
-		}
 		const std::array<uint32_t, CPU::N_SIMD_WIDTH> writtenCounts{};
 		for (const auto finishChunk : finishChunks)
+		{
+			EXPECT_THROW((lists_.get()->*finishChunk)(0, writtenCounts.data()), std::runtime_error);
+		}
+		for (const auto finishChunk : finishChunksR)
 		{
 			EXPECT_THROW((lists_.get()->*finishChunk)(0, writtenCounts.data()), std::runtime_error);
 		}

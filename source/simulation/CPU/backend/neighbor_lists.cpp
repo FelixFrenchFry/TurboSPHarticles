@@ -18,14 +18,6 @@ using namespace Sim;
 
 namespace
 {
-	uint64_t ExpectedPackedCSRCapacity(
-		const uint32_t N_F,
-		const uint32_t N_expectedAvgNbrsHardMax)
-	{
-		return static_cast<uint64_t>(N_F) *
-			static_cast<uint64_t>(N_expectedAvgNbrsHardMax);
-	}
-
 	SELLNeighborCount NarrowNeighborCount_Debug(
 		const uint32_t N_nbrs,
 		const char* overflowMsg)
@@ -122,69 +114,16 @@ namespace
 		);
 	}
 
-	template<typename ValueAtIdx>
-	uint64_t BuildExclusivePrefixSum_Parallel(
-		const uint32_t N_values,
-		const ValueAtIdx& valueAtIdx,
-		std::vector<uint64_t>& offsets)
-	{
-		offsets.resize(static_cast<uint64_t>(N_values) + 1ull);
-		offsets[0] = 0;
-		if (N_values == 0u) { return 0; }
-
-		return tbb::parallel_scan(
-			tbb::blocked_range<uint32_t>(0, N_values),
-			uint64_t{ 0 },
-			[&](const tbb::blocked_range<uint32_t>& r,
-				const uint64_t prefix,
-				const bool isFinalScan)
-			{
-				uint64_t sum = prefix;
-				for (uint32_t i = r.begin(); i != r.end(); i++)
-				{
-					sum += valueAtIdx(i);
-					if (isFinalScan)
-					{
-						offsets[static_cast<uint64_t>(i) + 1ull] = sum;
-					}
-				}
-				return sum;
-			},
-			[](const uint64_t lhs, const uint64_t rhs)
-			{
-				return lhs + rhs;
-			},
-			tbb::auto_partitioner{}
-		);
-	}
-
 	struct ChunkStorageTotals
 	{
 		uint64_t N_entries16 = 0;
 		uint64_t N_entries32 = 0;
 	};
 
-	void FinalizeCSRNeighborStorage(
-		const std::vector<SELLNeighborCount>& nbrCount,
-		std::vector<uint64_t>& nbrOffsets,
-		std::vector<uint32_t>& nbrList,
-		const float extraAllocCapacityPct)
-	{
-		const uint64_t N_total = BuildExclusivePrefixSum_Parallel(
-			static_cast<uint32_t>(nbrCount.size()),
-			[&](const uint32_t i)
-			{
-				return static_cast<uint64_t>(nbrCount[i]);
-			},
-			nbrOffsets);
-		Base::ResizeScratchVector(nbrList, N_total, extraAllocCapacityPct);
-	}
-
 } // namespace anonymous
 
 void NeighborLists_ChunkedSELL_AdaptCompress_CPU::Resize(
-	const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
-	const SimParams& params)
+	const uint32_t N_F, const uint32_t N_B, const uint32_t N_R)
 {
 	N_F_ = N_F;
 	N_B_ = N_B;
@@ -216,66 +155,49 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::Resize(
 	nbrChunkBaseIdx2FF_.resize(N_chunks);
 	nbrChunkDictFF_.resize(N_chunks);
 
-	// rigid source particles use CSR because they are not SIMD-reordered
-	// TODO: use chunked SELL too?
-	// (the query writes every rigid count and the prefix scan every offset)
-	Base::ResizeScratchVector(nbrCountRF_, N_R_);
-	Base::ResizeScratchVector(nbrCountRB_, N_R_);
-	Base::ResizeScratchVector(nbrCountRR_, N_R_);
-	Base::ResizeScratchVector(nbrOffsetsRF_, static_cast<uint64_t>(N_R_) + 1ull);
-	Base::ResizeScratchVector(nbrOffsetsRB_, static_cast<uint64_t>(N_R_) + 1ull);
-	Base::ResizeScratchVector(nbrOffsetsRR_, static_cast<uint64_t>(N_R_) + 1ull);
+	const uint32_t N_chunksR = ChunkNumTotal(N_R_);
+	const uint32_t N_paddedR = Sim::CheckedPaddedLocalCount(
+		N_R_, chunkWidth, "Compressed SELL rigid particle count");
 
-	// reserve packed rigid storage up front based on the expected neighbor count
-	// (the compressed fluid payloads are left to the growth headroom in Finalize_Count)
-	// NOTE: memory weights in repartition_profile.h must be adjusted when this rigid list storage is reworked
-	Base::ReserveScratchVector(nbrListRF_,
-		ExpectedPackedCSRCapacity(N_R_, params.expctdAvgNbrCountHardMax_FF), 0.0f);
-	Base::ReserveScratchVector(nbrListRB_,
-		ExpectedPackedCSRCapacity(N_R_, params.expctdAvgNbrCountHardMax_FB), 0.0f);
-	Base::ReserveScratchVector(nbrListRR_,
-		ExpectedPackedCSRCapacity(N_R_, params.expctdAvgNbrCountHardMax_FF), 0.0f);
+	// count arrays are padded, tail chunk still has a full SIMD width
+	Base::ResizeScratchVector(nbrCountRF_, N_paddedR);
+	Base::ResizeScratchVector(nbrCountRB_, N_paddedR);
+	Base::ResizeScratchVector(nbrCountRR_, N_paddedR);
+	Base::ResizeScratchVector(nbrChunkMaxCountRF_, N_chunksR);
+	Base::ResizeScratchVector(nbrChunkMaxCountRB_, N_chunksR);
+	Base::ResizeScratchVector(nbrChunkMaxCountRR_, N_chunksR);
+	nbrChunkBaseIdxRF_.resize(N_chunksR);
+	nbrChunkBaseIdxRB_.resize(N_chunksR);
+	nbrChunkBaseIdxRR_.resize(N_chunksR);
+	nbrChunkFormatRF_.resize(N_chunksR);
+	nbrChunkFormatRB_.resize(N_chunksR);
+	nbrChunkFormatRR_.resize(N_chunksR);
+	nbrChunkOffsetsRF_.resize(static_cast<uint64_t>(N_chunksR) + 1ull);
+	nbrChunkOffsetsRB_.resize(static_cast<uint64_t>(N_chunksR) + 1ull);
+	nbrChunkOffsetsRR_.resize(static_cast<uint64_t>(N_chunksR) + 1ull);
 }
 
 void NeighborLists_ChunkedSELL_AdaptCompress_CPU::Finalize_Count()
 {
 	// chunk formats and pitches are fixed by the count-query
-	FinalizeChunkStorage(
+	FinalizeChunkStorage(N_F_,
 		nbrChunkMaxCountFF_, nbrChunkFormatFF_, &nbrChunkDictSizeFF_, nbrChunkOffsetsFF_,
 		nbrList16FF_, nbrList32FF_);
-	FinalizeChunkStorage(
+	FinalizeChunkStorage(N_F_,
 		nbrChunkMaxCountFB_, nbrChunkFormatFB_, nullptr, nbrChunkOffsetsFB_,
 		nbrList16FB_, nbrList32FB_);
-	FinalizeChunkStorage(
+	FinalizeChunkStorage(N_F_,
 		nbrChunkMaxCountFR_, nbrChunkFormatFR_, nullptr, nbrChunkOffsetsFR_,
 		nbrList16FR_, nbrList32FR_);
-	FinalizeCSRNeighborStorage(nbrCountRF_, nbrOffsetsRF_, nbrListRF_, extraAllocCapacityPct_);
-	FinalizeCSRNeighborStorage(nbrCountRB_, nbrOffsetsRB_, nbrListRB_, extraAllocCapacityPct_);
-	FinalizeCSRNeighborStorage(nbrCountRR_, nbrOffsetsRR_, nbrListRR_, extraAllocCapacityPct_);
-}
-
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::SetNbrCountRF(
-	const uint32_t i, const uint32_t N_nbrs)
-{
-	nbrCountRF_[i] = NarrowNeighborCount_Debug(
-		N_nbrs,
-		"RF neighbor count exceeds uint16 count storage.");
-}
-
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::SetNbrCountRB(
-	const uint32_t i, const uint32_t N_nbrs)
-{
-	nbrCountRB_[i] = NarrowNeighborCount_Debug(
-		N_nbrs,
-		"RB neighbor count exceeds uint16 count storage.");
-}
-
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::SetNbrCountRR(
-	const uint32_t i, const uint32_t N_nbrs)
-{
-	nbrCountRR_[i] = NarrowNeighborCount_Debug(
-		N_nbrs,
-		"RR neighbor count exceeds uint16 count storage.");
+	FinalizeChunkStorage(N_R_,
+		nbrChunkMaxCountRF_, nbrChunkFormatRF_, nullptr, nbrChunkOffsetsRF_,
+		nbrList16RF_, nbrList32RF_);
+	FinalizeChunkStorage(N_R_,
+		nbrChunkMaxCountRB_, nbrChunkFormatRB_, nullptr, nbrChunkOffsetsRB_,
+		nbrList16RB_, nbrList32RB_);
+	FinalizeChunkStorage(N_R_,
+		nbrChunkMaxCountRR_, nbrChunkFormatRR_, nullptr, nbrChunkOffsetsRR_,
+		nbrList16RR_, nbrList32RR_);
 }
 
 void NeighborLists_ChunkedSELL_AdaptCompress_CPU::PrepareFluidCountWrite(
@@ -359,6 +281,38 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::CommitFluidChunkCounts(
 	}
 }
 
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU::CommitRigidChunkCounts(
+	const uint32_t chunk,
+	const ChunkedSELLNeighborCountResult& countsRF,
+	const ChunkedSELLNeighborCountResult& countsRB,
+	const ChunkedSELLNeighborCountResult& countsRR)
+{
+	const uint32_t begin = ChunkBegin(chunk);
+	nbrChunkMaxCountRF_[chunk] = CommitChunkNeighborCounts(
+		begin, countsRF.counts, nbrCountRF_,
+		"Compressed chunked SELL RF neighbor count exceeds uint16 count storage.");
+	nbrChunkMaxCountRB_[chunk] = CommitChunkNeighborCounts(
+		begin, countsRB.counts, nbrCountRB_,
+		"Compressed chunked SELL RB neighbor count exceeds uint16 count storage.");
+	nbrChunkMaxCountRR_[chunk] = CommitChunkNeighborCounts(
+		begin, countsRR.counts, nbrCountRR_,
+		"Compressed chunked SELL RR neighbor count exceeds uint16 count storage.");
+
+	// the chunk pitch and neighbor index range are complete here
+	const SELLChunkFormat formatRF = ChooseChunkFormat(
+		nbrChunkMaxCountRF_[chunk], countsRF.minRef, countsRF.maxRef);
+	const SELLChunkFormat formatRB = ChooseChunkFormat(
+		nbrChunkMaxCountRB_[chunk], countsRB.minRef, countsRB.maxRef);
+	const SELLChunkFormat formatRR = ChooseChunkFormat(
+		nbrChunkMaxCountRR_[chunk], countsRR.minRef, countsRR.maxRef);
+	nbrChunkFormatRF_[chunk] = formatRF;
+	nbrChunkFormatRB_[chunk] = formatRB;
+	nbrChunkFormatRR_[chunk] = formatRR;
+	nbrChunkBaseIdxRF_[chunk] = (formatRF == SELLChunkFormat::Abs32) ? 0u : countsRF.minRef;
+	nbrChunkBaseIdxRB_[chunk] = (formatRB == SELLChunkFormat::Abs32) ? 0u : countsRB.minRef;
+	nbrChunkBaseIdxRR_[chunk] = (formatRR == SELLChunkFormat::Abs32) ? 0u : countsRR.minRef;
+}
+
 uint8_t* NeighborLists_ChunkedSELL_AdaptCompress_CPU::AllocateDictFF(const uint32_t N_bytes)
 {
 	static_assert(N_DICT_WRITE_BLOCK_BYTES >= N_SELL_DICT_SIZE_MAX * (sizeof(uint32_t) + sizeof(SELLLaneMask)),
@@ -385,57 +339,6 @@ uint8_t* NeighborLists_ChunkedSELL_AdaptCompress_CPU::AllocateDictFF(const uint3
 	uint8_t* dict = block.cursor;
 	block.cursor += N_bytes;
 	return dict;
-}
-
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::SetNbrListRF(
-	const uint32_t i, const uint32_t* js, const uint32_t N_nbrs)
-{
-	#if defined(_DEBUG)
-	if (nbrCountRF_[i] != N_nbrs) [[unlikely]]
-	{
-		throw std::runtime_error(
-			"Count and fill query mismatch in RF neighbor storage.");
-	}
-	#endif
-
-	if (N_nbrs > 0)
-	{
-		std::copy_n(js, N_nbrs, nbrListRF_.data() + nbrOffsetsRF_[i]);
-	}
-}
-
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::SetNbrListRB(
-	const uint32_t i, const uint32_t* js, const uint32_t N_nbrs)
-{
-	#if defined(_DEBUG)
-	if (nbrCountRB_[i] != N_nbrs) [[unlikely]]
-	{
-		throw std::runtime_error(
-			"Count and fill query mismatch in RB neighbor storage.");
-	}
-	#endif
-
-	if (N_nbrs > 0)
-	{
-		std::copy_n(js, N_nbrs, nbrListRB_.data() + nbrOffsetsRB_[i]);
-	}
-}
-
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::SetNbrListRR(
-	const uint32_t i, const uint32_t* js, const uint32_t N_nbrs)
-{
-	#if defined(_DEBUG)
-	if (nbrCountRR_[i] != N_nbrs) [[unlikely]]
-	{
-		throw std::runtime_error(
-			"Count and fill query mismatch in RR neighbor storage.");
-	}
-	#endif
-
-	if (N_nbrs > 0)
-	{
-		std::copy_n(js, N_nbrs, nbrListRR_.data() + nbrOffsetsRR_[i]);
-	}
 }
 
 NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::FF(
@@ -525,7 +428,20 @@ NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::RF(
 	const uint32_t N_nbrs = nbrCountRF_[i];
 	if (N_nbrs == 0) [[likely]] { return NeighborSpan{ nullptr, 0 }; }
 
-	return NeighborSpan{ nbrListRF_.data() + nbrOffsetsRF_[i], N_nbrs };
+	auto& out = nbrScratchRF_.local();
+	out.resize(N_nbrs, boost::container::default_init);
+
+	const uint32_t chunk = ChunkOfParticle(i);
+	const uint32_t lane = LaneOfParticle(i);
+	const ChunkedSELLNeighborSpan_Read chunkRF = RFChunk(chunk);
+
+	// reconstruct fluid neighbor list of one rigid particle from compressed SELL storage
+	for (uint32_t k = 0; k < N_nbrs; k++)
+	{
+		out[k] = chunkRF.ReadNeighborIdx(lane, k);
+	}
+
+	return NeighborSpan{ out.data(), N_nbrs };
 }
 
 NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::RB(
@@ -534,7 +450,20 @@ NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::RB(
 	const uint32_t N_nbrs = nbrCountRB_[i];
 	if (N_nbrs == 0) [[likely]] { return NeighborSpan{ nullptr, 0 }; }
 
-	return NeighborSpan{ nbrListRB_.data() + nbrOffsetsRB_[i], N_nbrs };
+	auto& out = nbrScratchRB_.local();
+	out.resize(N_nbrs, boost::container::default_init);
+
+	const uint32_t chunk = ChunkOfParticle(i);
+	const uint32_t lane = LaneOfParticle(i);
+	const ChunkedSELLNeighborSpan_Read chunkRB = RBChunk(chunk);
+
+	// reconstruct boundary neighbor list of one rigid particle from compressed SELL storage
+	for (uint32_t k = 0; k < N_nbrs; k++)
+	{
+		out[k] = chunkRB.ReadNeighborIdx(lane, k);
+	}
+
+	return NeighborSpan{ out.data(), N_nbrs };
 }
 
 NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::RR(
@@ -543,7 +472,20 @@ NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::RR(
 	const uint32_t N_nbrs = nbrCountRR_[i];
 	if (N_nbrs == 0) [[likely]] { return NeighborSpan{ nullptr, 0 }; }
 
-	return NeighborSpan{ nbrListRR_.data() + nbrOffsetsRR_[i], N_nbrs };
+	auto& out = nbrScratchRR_.local();
+	out.resize(N_nbrs, boost::container::default_init);
+
+	const uint32_t chunk = ChunkOfParticle(i);
+	const uint32_t lane = LaneOfParticle(i);
+	const ChunkedSELLNeighborSpan_Read chunkRR = RRChunk(chunk);
+
+	// reconstruct rigid neighbor list of one rigid particle from compressed SELL storage
+	for (uint32_t k = 0; k < N_nbrs; k++)
+	{
+		out[k] = chunkRR.ReadNeighborIdx(lane, k);
+	}
+
+	return NeighborSpan{ out.data(), N_nbrs };
 }
 
 uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountFF(
@@ -627,18 +569,30 @@ NeighborLists_ChunkedSELL_AdaptCompress_CPU::GetMemUsage() const
 
 	// RF neighbor list memory usage
 	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrCountRF_));
-	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrOffsetsRF_));
-	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrListRF_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkMaxCountRF_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkBaseIdxRF_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkFormatRF_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkOffsetsRF_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrList16RF_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrList32RF_));
 
 	// RB neighbor list memory usage
 	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrCountRB_));
-	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrOffsetsRB_));
-	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrListRB_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkMaxCountRB_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkBaseIdxRB_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkFormatRB_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkOffsetsRB_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrList16RB_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrList32RB_));
 
 	// RR neighbor list memory usage
 	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrCountRR_));
-	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrOffsetsRR_));
-	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrListRR_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkMaxCountRR_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkBaseIdxRR_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkFormatRR_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrChunkOffsetsRR_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrList16RR_));
+	Mem::Add(usageFR, Mem::MemUsageOf_Vector(nbrList32RR_));
 
 	return { usageFF, usageFB, usageFR };
 }
@@ -664,6 +618,29 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::FRChu
 	const uint32_t chunk) noexcept
 {
 	return MakeWriteSpanFR(chunk);
+}
+
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkNumTotalRigid() const noexcept
+{
+	return ChunkNumTotal(N_R_);
+}
+
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::RFChunkWrite(
+	const uint32_t chunk) noexcept
+{
+	return MakeWriteSpanRF(chunk);
+}
+
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::RBChunkWrite(
+	const uint32_t chunk) noexcept
+{
+	return MakeWriteSpanRB(chunk);
+}
+
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::RRChunkWrite(
+	const uint32_t chunk) noexcept
+{
+	return MakeWriteSpanRR(chunk);
 }
 
 void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishFFChunkWrite(
@@ -801,6 +778,141 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishFRChunkWrite(
 	}
 }
 
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishRFChunkWrite(
+	const uint32_t chunk, const uint32_t* writtenCounts)
+{
+	const uint32_t begin = ChunkBegin(chunk);
+	const uint32_t end = ChunkEnd(chunk, N_R_);
+	const uint32_t safeFluidIdx = 0;
+	ChunkedSELLNeighborSpan_Write chunkRF = RFChunkWrite(chunk);
+
+	// the chunk fill already wrote the real neighbors
+	for (uint32_t i = begin; i < end; i++)
+	{
+		const uint32_t lane = LaneOfParticle(i);
+		const uint32_t N_written = writtenCounts[lane];
+
+		#if defined(_DEBUG)
+		if (nbrCountRF_[i] != N_written) [[unlikely]]
+		{
+			throw std::runtime_error(
+				"Count and fill query mismatch in compressed chunked SELL RF neighbor storage.");
+		}
+		#endif
+
+		// padding entries are valid indices so SIMD gathers never touch invalid memory
+		const uint32_t safePaddingFluidIdx = (chunkRF.format == SELLChunkFormat::Delta16)
+			? chunkRF.baseIdx
+			: safeFluidIdx;
+		for (uint32_t k = N_written; k < chunkRF.pitch; k++)
+		{
+			chunkRF.StoreNeighbor(lane, k, safePaddingFluidIdx);
+		}
+	}
+
+	// tail lanes of the final partial chunk still get loaded by SIMD gathers
+	const uint32_t safeTailFluidIdx = (chunkRF.format == SELLChunkFormat::Delta16)
+		? chunkRF.baseIdx
+		: safeFluidIdx;
+	for (uint32_t lane = end - begin; lane < chunkWidth; lane++)
+	{
+		for (uint32_t k = 0; k < chunkRF.pitch; k++)
+		{
+			chunkRF.StoreNeighbor(lane, k, safeTailFluidIdx);
+		}
+	}
+}
+
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishRBChunkWrite(
+	const uint32_t chunk, const uint32_t* writtenCounts)
+{
+	const uint32_t begin = ChunkBegin(chunk);
+	const uint32_t end = ChunkEnd(chunk, N_R_);
+	const uint32_t safeBoundaryIdx = 0;
+	ChunkedSELLNeighborSpan_Write chunkRB = RBChunkWrite(chunk);
+
+	// the chunk fill already wrote the real neighbors
+	for (uint32_t i = begin; i < end; i++)
+	{
+		const uint32_t lane = LaneOfParticle(i);
+		const uint32_t N_written = writtenCounts[lane];
+
+		#if defined(_DEBUG)
+		if (nbrCountRB_[i] != N_written) [[unlikely]]
+		{
+			throw std::runtime_error(
+				"Count and fill query mismatch in compressed chunked SELL RB neighbor storage.");
+		}
+		#endif
+
+		// padding entries are valid indices so SIMD gathers never touch invalid memory
+		const uint32_t safePaddingBoundaryIdx = (chunkRB.format == SELLChunkFormat::Delta16)
+			? chunkRB.baseIdx
+			: safeBoundaryIdx;
+		for (uint32_t k = N_written; k < chunkRB.pitch; k++)
+		{
+			chunkRB.StoreNeighbor(lane, k, safePaddingBoundaryIdx);
+		}
+	}
+
+	// tail lanes of the final partial chunk still get loaded by SIMD gathers
+	const uint32_t safeTailBoundaryIdx = (chunkRB.format == SELLChunkFormat::Delta16)
+		? chunkRB.baseIdx
+		: safeBoundaryIdx;
+	for (uint32_t lane = end - begin; lane < chunkWidth; lane++)
+	{
+		for (uint32_t k = 0; k < chunkRB.pitch; k++)
+		{
+			chunkRB.StoreNeighbor(lane, k, safeTailBoundaryIdx);
+		}
+	}
+}
+
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishRRChunkWrite(
+	const uint32_t chunk, const uint32_t* writtenCounts)
+{
+	const uint32_t begin = ChunkBegin(chunk);
+	const uint32_t end = ChunkEnd(chunk, N_R_);
+	const uint32_t safeRigidIdx = 0;
+	ChunkedSELLNeighborSpan_Write chunkRR = RRChunkWrite(chunk);
+
+	// the chunk fill already wrote the real neighbors
+	for (uint32_t i = begin; i < end; i++)
+	{
+		const uint32_t lane = LaneOfParticle(i);
+		const uint32_t N_written = writtenCounts[lane];
+
+		#if defined(_DEBUG)
+		if (nbrCountRR_[i] != N_written) [[unlikely]]
+		{
+			throw std::runtime_error(
+				"Count and fill query mismatch in compressed chunked SELL RR neighbor storage.");
+		}
+		#endif
+
+		// padding entries are valid indices so SIMD gathers never touch invalid memory
+		const uint32_t safePaddingRigidIdx = (chunkRR.format == SELLChunkFormat::Delta16)
+			? chunkRR.baseIdx
+			: safeRigidIdx;
+		for (uint32_t k = N_written; k < chunkRR.pitch; k++)
+		{
+			chunkRR.StoreNeighbor(lane, k, safePaddingRigidIdx);
+		}
+	}
+
+	// tail lanes of the final partial chunk still get loaded by SIMD gathers
+	const uint32_t safeTailRigidIdx = (chunkRR.format == SELLChunkFormat::Delta16)
+		? chunkRR.baseIdx
+		: safeRigidIdx;
+	for (uint32_t lane = end - begin; lane < chunkWidth; lane++)
+	{
+		for (uint32_t k = 0; k < chunkRR.pitch; k++)
+		{
+			chunkRR.StoreNeighbor(lane, k, safeTailRigidIdx);
+		}
+	}
+}
+
 uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkOfParticle(
 	const uint32_t i) noexcept
 {
@@ -814,9 +926,9 @@ uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::LaneOfParticle(
 }
 
 uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkNumTotal(
-	const uint32_t N_F) noexcept
+	const uint32_t N_sources) noexcept
 {
-	return (N_F == 0u) ? 0u : ((N_F - 1u) / chunkWidth) + 1u;
+	return (N_sources == 0u) ? 0u : ((N_sources - 1u) / chunkWidth) + 1u;
 }
 
 SELLChunkFormat NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChooseChunkFormat(
@@ -935,7 +1047,74 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeW
 	};
 }
 
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeWriteSpanRF(
+	const uint32_t chunk) noexcept
+{
+	const uint32_t begin = ChunkBegin(chunk);
+	const uint32_t end = ChunkEnd(chunk, N_R_);
+	const uint64_t offset = nbrChunkOffsetsRF_[chunk];
+	const SELLChunkFormat format = nbrChunkFormatRF_[chunk];
+
+	return ChunkedSELLNeighborSpan_Write
+	{
+		.data32 = format == SELLChunkFormat::Abs32 && !nbrList32RF_.empty()
+			? nbrList32RF_.data() + offset : nullptr,
+		.data16 = format == SELLChunkFormat::Delta16 && !nbrList16RF_.empty()
+			? nbrList16RF_.data() + offset : nullptr,
+		.counts = nbrCountRF_.empty() ? nullptr : nbrCountRF_.data(),
+		.baseIdx = nbrChunkBaseIdxRF_[chunk],
+		.chunk = chunk, .begin = begin, .end = end,
+		.pitch = nbrChunkMaxCountRF_[chunk],
+		.format = format
+	};
+}
+
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeWriteSpanRB(
+	const uint32_t chunk) noexcept
+{
+	const uint32_t begin = ChunkBegin(chunk);
+	const uint32_t end = ChunkEnd(chunk, N_R_);
+	const uint64_t offset = nbrChunkOffsetsRB_[chunk];
+	const SELLChunkFormat format = nbrChunkFormatRB_[chunk];
+
+	return ChunkedSELLNeighborSpan_Write
+	{
+		.data32 = format == SELLChunkFormat::Abs32 && !nbrList32RB_.empty()
+			? nbrList32RB_.data() + offset : nullptr,
+		.data16 = format == SELLChunkFormat::Delta16 && !nbrList16RB_.empty()
+			? nbrList16RB_.data() + offset : nullptr,
+		.counts = nbrCountRB_.empty() ? nullptr : nbrCountRB_.data(),
+		.baseIdx = nbrChunkBaseIdxRB_[chunk],
+		.chunk = chunk, .begin = begin, .end = end,
+		.pitch = nbrChunkMaxCountRB_[chunk],
+		.format = format
+	};
+}
+
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeWriteSpanRR(
+	const uint32_t chunk) noexcept
+{
+	const uint32_t begin = ChunkBegin(chunk);
+	const uint32_t end = ChunkEnd(chunk, N_R_);
+	const uint64_t offset = nbrChunkOffsetsRR_[chunk];
+	const SELLChunkFormat format = nbrChunkFormatRR_[chunk];
+
+	return ChunkedSELLNeighborSpan_Write
+	{
+		.data32 = format == SELLChunkFormat::Abs32 && !nbrList32RR_.empty()
+			? nbrList32RR_.data() + offset : nullptr,
+		.data16 = format == SELLChunkFormat::Delta16 && !nbrList16RR_.empty()
+			? nbrList16RR_.data() + offset : nullptr,
+		.counts = nbrCountRR_.empty() ? nullptr : nbrCountRR_.data(),
+		.baseIdx = nbrChunkBaseIdxRR_[chunk],
+		.chunk = chunk, .begin = begin, .end = end,
+		.pitch = nbrChunkMaxCountRR_[chunk],
+		.format = format
+	};
+}
+
 void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinalizeChunkStorage(
+	const uint32_t N_sources,
 	const std::vector<SELLNeighborCount>& nbrChunkMaxCount,
 	const std::vector<SELLChunkFormat>& nbrChunkFormat,
 	const std::vector<uint16_t>* nbrChunkDictSize,
@@ -943,7 +1122,7 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinalizeChunkStorage(
 	std::vector<uint16_t>& nbrList16,
 	std::vector<uint32_t>& nbrList32) const
 {
-	const uint32_t N_chunks = ChunkNumTotal(N_F_);
+	const uint32_t N_chunks = ChunkNumTotal(N_sources);
 	nbrChunkOffsets.resize(static_cast<uint64_t>(N_chunks) + 1ull);
 	nbrChunkOffsets[N_chunks] = 0;
 

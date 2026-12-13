@@ -21,10 +21,13 @@ namespace GPU
 	struct RigidBoundaryContactNeighbors
 	{
 		const uint16_t* nbrCountRR = nullptr;
-		const uint64_t* nbrOffsetsRR = nullptr;
-		const uint32_t* nbrListRR = nullptr;
+		const uint64_t* nbrChunkOffsetsRR = nullptr;
+		const uint32_t* nbrChunkBaseIdxRR = nullptr;
+		const uint8_t* nbrChunkFormatRR = nullptr;
+		const uint16_t* nbrListDelta16RR = nullptr;
+		const uint32_t* nbrListAbs32RR = nullptr;
 		const uint16_t* nbrCountRB = nullptr;
-		const uint64_t* nbrOffsetsRB = nullptr;
+		const uint64_t* offsetsRB = nullptr; // start of each rigid particle's boundary contact indices
 		const uint32_t* localIdxsB = nullptr; // boundary particle local index for each contact index
 		const uint32_t* indicesRB = nullptr; // boundary contact indices
 		const uint64_t* offsetsBR = nullptr;
@@ -72,8 +75,11 @@ namespace GPU
 		const float* xVelR, const float* yVelR, const float* zVelR,
 		const float* volR,
 		const uint16_t* nbrCountRF,
-		const uint64_t* nbrOffsetsRF,
-		const uint32_t* nbrListRF,
+		const uint64_t* nbrChunkOffsetsRF,
+		const uint32_t* nbrChunkBaseIdxRF,
+		const uint8_t* nbrChunkFormatRF,
+		const uint16_t* nbrListDelta16RF,
+		const uint32_t* nbrListAbs32RF,
 		float particleSizeInvF,
 		float particleSizeSquF,
 		float kernelRadiusSqu,
@@ -91,8 +97,11 @@ namespace GPU
 		const float* pressureF,
 		const float* psiR,
 		const uint16_t* nbrCountRF,
-		const uint64_t* nbrOffsetsRF,
-		const uint32_t* nbrListRF,
+		const uint64_t* nbrChunkOffsetsRF,
+		const uint32_t* nbrChunkBaseIdxRF,
+		const uint8_t* nbrChunkFormatRF,
+		const uint16_t* nbrListDelta16RF,
+		const uint32_t* nbrListAbs32RF,
 		float particleSizeInvF,
 		float kernelRadiusSqu,
 		float cubicSplineAlpha,
@@ -164,19 +173,29 @@ namespace GPU
 	// counts the rigid neighbors of every boundary particle, returns the number of boundary particles referenced by them
 	// (syncs the stream)
 	uint32_t Launch_CountRigidBoundaryNeighbors(
-		const uint16_t* nbrCountRB, const uint64_t* nbrOffsetsRB, const uint32_t* nbrListRB,
+		const uint16_t* nbrCountRB,
+		const uint64_t* nbrChunkOffsetsRB,
+		const uint32_t* nbrChunkBaseIdxRB,
+		const uint8_t* nbrChunkFormatRB,
+		const uint16_t* nbrListDelta16RB,
+		const uint32_t* nbrListAbs32RB,
 		uint32_t N_R, uint32_t N_B,
 		cudaStream_t stream,
 		// destinations
 		uint32_t* countsB, uint32_t* contactIdxsB);
 
 	void Launch_BuildRigidBoundaryNeighbors(
-		const uint16_t* nbrCountRB, const uint64_t* nbrOffsetsRB, const uint32_t* nbrListRB,
+		const uint16_t* nbrCountRB,
+		const uint64_t* nbrChunkOffsetsRB,
+		const uint32_t* nbrChunkBaseIdxRB,
+		const uint8_t* nbrChunkFormatRB,
+		const uint16_t* nbrListDelta16RB,
+		const uint32_t* nbrListAbs32RB,
 		const uint32_t* countsB, const uint32_t* contactIdxsB,
 		uint32_t N_R, uint32_t N_B, uint32_t N_contactB, uint64_t N_totalRB,
 		cudaStream_t stream,
 		// destinations
-		uint32_t* localIdxsB, uint32_t* indicesRB, uint64_t* offsetsBR, uint32_t* indicesBR,
+		uint64_t* offsetsRB, uint32_t* localIdxsB, uint32_t* indicesRB, uint64_t* offsetsBR, uint32_t* indicesBR,
 		uint32_t* sortKeysBR);
 
 	void Launch_RigidContactGeometry(

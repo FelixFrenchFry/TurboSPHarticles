@@ -623,45 +623,45 @@ namespace GPU
 	}
 
 	__global__
-	void K_FillQueryCellRefsByCellF(
-		const float* __restrict__ xPosF,
-		const float* __restrict__ yPosF,
-		const float* __restrict__ zPosF,
-		const uint32_t* __restrict__ cellStartIdxF,
+	void K_FillQueryCellRefsByCell(
+		const float* __restrict__ xPos,
+		const float* __restrict__ yPos,
+		const float* __restrict__ zPos,
+		const uint32_t* __restrict__ cellStartIdx,
 		const uint64_t* __restrict__ uniqueCellIdAny,
 		const uint32_t* __restrict__ cellPrefixStartIdxAny,
 		const uint32_t* __restrict__ cellPrefixStartIdxHaloAny,
 		const uint32_t cellPrefixShift,
-		const uint32_t N_nonEmptyCellsF,
+		const uint32_t N_nonEmptyCells,
 		const uint32_t N_queryCellSlots,
 		// destinations
-		uint32_t* __restrict__ compactCellIdxByParticleF,
-		uint32_t* __restrict__ queryCellRefAnyByCellF)
+		uint32_t* __restrict__ compactCellIdxByParticle,
+		uint32_t* __restrict__ queryCellRefAnyByCell)
 	{
-		const uint32_t cF = blockIdx.x * blockDim.x + threadIdx.x;
-		if (cF >= N_nonEmptyCellsF) { return; }
+		const uint32_t cSrc = blockIdx.x * blockDim.x + threadIdx.x;
+		if (cSrc >= N_nonEmptyCells) { return; }
 
-		const uint32_t srcBegin = cellStartIdxF[cF];
-		const uint32_t srcEnd = cellStartIdxF[cF + 1];
+		const uint32_t srcBegin = cellStartIdx[cSrc];
+		const uint32_t srcEnd = cellStartIdx[cSrc + 1];
 		for (uint32_t i = srcBegin; i < srcEnd; i++)
 		{
-			compactCellIdxByParticleF[i] = cF;
+			compactCellIdxByParticle[i] = cSrc;
 		}
 		const uint64_t slotBase =
-			static_cast<uint64_t>(cF) * static_cast<uint64_t>(N_queryCellSlots);
+			static_cast<uint64_t>(cSrc) * static_cast<uint64_t>(N_queryCellSlots);
 
 		if (srcBegin >= srcEnd)
 		{
 			for (uint32_t s = 0; s < N_queryCellSlots; s++)
 			{
-				queryCellRefAnyByCellF[slotBase + s] = Sim::EMPTY_32;
+				queryCellRefAnyByCell[slotBase + s] = Sim::EMPTY_32;
 			}
 			return;
 		}
 
-		const float x0 = xPosF[srcBegin];
-		const float y0 = yPosF[srcBegin];
-		const float z0 = zPosF[srcBegin];
+		const float x0 = xPos[srcBegin];
+		const float y0 = yPos[srcBegin];
+		const float z0 = zPos[srcBegin];
 
 		const int cx = FloorToInt(x0 * c_ns.cellSizeInv);
 		const int cy = FloorToInt(y0 * c_ns.cellSizeInv);
@@ -672,7 +672,7 @@ namespace GPU
 		{
 			for (uint32_t s = 0; s < N_queryCellSlots; s++)
 			{
-				queryCellRefAnyByCellF[slotBase + s] = Sim::EMPTY_32;
+				queryCellRefAnyByCell[slotBase + s] = Sim::EMPTY_32;
 			}
 			return;
 		}
@@ -703,7 +703,7 @@ namespace GPU
 
 					if (s < N_queryCellSlots)
 					{
-						queryCellRefAnyByCellF[slotBase + s] = cAny_nbr;
+						queryCellRefAnyByCell[slotBase + s] = cAny_nbr;
 					}
 					s++;
 				}
@@ -727,7 +727,7 @@ namespace GPU
 
 						if (s < N_queryCellSlots)
 						{
-							queryCellRefAnyByCellF[slotBase + s] = cAny_nbr;
+							queryCellRefAnyByCell[slotBase + s] = cAny_nbr;
 						}
 						s++;
 					}
@@ -737,7 +737,7 @@ namespace GPU
 
 		for (; s < N_queryCellSlots; s++)
 		{
-			queryCellRefAnyByCellF[slotBase + s] = Sim::EMPTY_32;
+			queryCellRefAnyByCell[slotBase + s] = Sim::EMPTY_32;
 		}
 	}
 
@@ -1141,111 +1141,134 @@ namespace GPU
 		const float* __restrict__ yPosR,
 		const float* __restrict__ zPosR,
 		const uint32_t* __restrict__ bodyIdR,
-		const uint64_t* __restrict__ uniqueCellIdAny,
-		const uint32_t* __restrict__ cellPrefixStartIdxAny,
-		const uint32_t* __restrict__ cellPrefixStartIdxHaloAny,
-		const uint32_t cellPrefixShift,
 		const CellRangeByAny* __restrict__ cellRangeByAny,
+		const uint32_t* __restrict__ compactCellIdxByParticleR,
+		const uint32_t* __restrict__ queryCellRefAnyByCellR,
+		const uint32_t N_queryCellSlots,
 		const CellRange* __restrict__ cellRangeRByAny,
 		const uint32_t N_ownedR,
 		// destinations
 		uint16_t* __restrict__ nbrCountRF,
 		uint16_t* __restrict__ nbrCountRB,
-		uint16_t* __restrict__ nbrCountRR)
+		uint16_t* __restrict__ nbrCountRR,
+		uint16_t* __restrict__ nbrChunkMaxCountRF,
+		uint16_t* __restrict__ nbrChunkMaxCountRB,
+		uint16_t* __restrict__ nbrChunkMaxCountRR,
+		uint32_t* __restrict__ nbrChunkBaseIdxRF,
+		uint32_t* __restrict__ nbrChunkBaseIdxRB,
+		uint32_t* __restrict__ nbrChunkBaseIdxRR,
+		uint8_t* __restrict__ nbrChunkFormatRF,
+		uint8_t* __restrict__ nbrChunkFormatRB,
+		uint8_t* __restrict__ nbrChunkFormatRR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= c_ns.N_R) { return; }
+		const uint32_t chunk = i / N_SELL_WIDTH;
+		// one chunk per warp, only lane 0 writes the metadata after the reduction
+		// (lanes 1-31 only feed the reduction that produces it, but do not write)
+		const bool isChunkOwner = (i < c_ns.N_R) && ((threadIdx.x % N_SELL_WIDTH) == 0u);
 
-		// halo rigid particles keep empty lists
-		if (i >= N_ownedR)
-		{
-			nbrCountRF[i] = 0u;
-			nbrCountRB[i] = 0u;
-			nbrCountRR[i] = 0u;
-			return;
-		}
-
-		const float x = xPosR[i];
-		const float y = yPosR[i];
-		const float z = zPosR[i];
-		const int cx = FloorToInt(x * c_ns.cellSizeInv);
-		const int cy = FloorToInt(y * c_ns.cellSizeInv);
-		const int cz = FloorToInt(z * c_ns.cellSizeInv);
-		const int cellQueryReach = static_cast<int>(c_ns.cellQueryReach);
 		uint32_t cntRF = 0;
 		uint32_t cntRB = 0;
 		uint32_t cntRR = 0;
+		uint32_t minRefRF = 0xffffffffu;
+		uint32_t maxRefRF = 0u;
+		uint32_t minRefRB = 0xffffffffu;
+		uint32_t maxRefRB = 0u;
+		uint32_t minRefRR = 0xffffffffu;
+		uint32_t maxRefRR = 0u;
 
-		for (int oz = cz - cellQueryReach; oz <= cz + cellQueryReach; oz++)
+		if (i < c_ns.N_R && i < N_ownedR)
 		{
-			for (int oy = cy - cellQueryReach; oy <= cy + cellQueryReach; oy++)
+			// particle i data
+			const float x = xPosR[i];
+			const float y = yPosR[i];
+			const float z = zPosR[i];
+			const uint32_t cR_src = compactCellIdxByParticleR[i];
+			const uint64_t querySlotBase =
+				static_cast<uint64_t>(cR_src) * static_cast<uint64_t>(N_queryCellSlots);
+
+			// check all particles j in the cached neighboring grid cells
+			for (uint32_t s = 0; s < N_queryCellSlots; s++)
 			{
-				for (int ox = cx - cellQueryReach; ox <= cx + cellQueryReach; ox++)
+				const uint32_t cellAny = queryCellRefAnyByCellR[querySlotBase + s];
+				if (cellAny == Sim::EMPTY_32) { continue; }
+
+				// particle ranges of the neighbor cell, an absent species has an empty range
+				const CellRangeByAny cellRange = cellRangeByAny[cellAny];
+
+				// RF count neighbors
+				for (uint32_t j = cellRange.rangeF.begin; j < cellRange.rangeF.end; j++)
 				{
-					const uint64_t cellId = MapToCellId(ox, oy, oz);
+					const float dx = x - xPosF[j];
+					const float dy = y - yPosF[j];
+					const float dz = z - zPosF[j];
+					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-					// stencil cells outside the frame hold no particles
-					if (cellId == Sim::CELL_ID_OUT_OF_FRAME) { continue; }
-
-					// owned and halo particles of a cell sit in separate cells, the halo ones marked by the halo bit
-					for (uint32_t part = 0; part < c_ns.cellIdKeyFormat.N_partitions; part++)
+					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
 					{
-						const uint64_t cellIdPart = (part == 0u) ? cellId : (cellId | Sim::CELL_ID_HALO);
-						const uint32_t cellAny = FindCompactCellIdx(
-							uniqueCellIdAny, cellIdPart,
-							(part == 0u) ? cellPrefixStartIdxAny : cellPrefixStartIdxHaloAny, cellPrefixShift);
-						if (cellAny == Sim::EMPTY_32) { continue; }
+						cntRF++;
+						minRefRF = (j < minRefRF) ? j : minRefRF;
+						maxRefRF = (j > maxRefRF) ? j : maxRefRF;
+					}
+				}
 
-						// particle ranges of the neighbor cell, an absent species has an empty range
-						const CellRangeByAny cellRange = cellRangeByAny[cellAny];
+				// RB count neighbors
+				for (uint32_t j = cellRange.rangeB.begin; j < cellRange.rangeB.end; j++)
+				{
+					const float dx = x - xPosB[j];
+					const float dy = y - yPosB[j];
+					const float dz = z - zPosB[j];
+					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-						// RF count neighbors
-						for (uint32_t j = cellRange.rangeF.begin; j < cellRange.rangeF.end; j++)
-						{
-							const float dx = x - xPosF[j];
-							const float dy = y - yPosF[j];
-							const float dz = z - zPosF[j];
-							const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-							if (distSqu <= c_ns.kernelRadiusSqu)
-							{
-								cntRF++;
-							}
-						}
+					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
+					{
+						cntRB++;
+						minRefRB = (j < minRefRB) ? j : minRefRB;
+						maxRefRB = (j > maxRefRB) ? j : maxRefRB;
+					}
+				}
 
-						// RB count neighbors
-						for (uint32_t j = cellRange.rangeB.begin; j < cellRange.rangeB.end; j++)
-						{
-							const float dx = x - xPosB[j];
-							const float dy = y - yPosB[j];
-							const float dz = z - zPosB[j];
-							const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-							if (distSqu <= c_ns.kernelRadiusSqu)
-							{
-								cntRB++;
-							}
-						}
+				// RR count neighbors from other bodies
+				const CellRange cellRangeR = cellRangeRByAny[cellAny];
+				for (uint32_t j = cellRangeR.begin; j < cellRangeR.end; j++)
+				{
+					if (j == i || bodyIdR[j] == bodyIdR[i]) { continue; }
+					const float dx = x - xPosR[j];
+					const float dy = y - yPosR[j];
+					const float dz = z - zPosR[j];
+					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-						// RR count neighbors from other bodies
-						const CellRange cellRangeR = cellRangeRByAny[cellAny];
-						for (uint32_t j = cellRangeR.begin; j < cellRangeR.end; j++)
-						{
-							if (j == i || bodyIdR[j] == bodyIdR[i]) { continue; }
-							const float dx = x - xPosR[j];
-							const float dy = y - yPosR[j];
-							const float dz = z - zPosR[j];
-							const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-							if (distSqu <= c_ns.kernelRadiusSqu)
-							{
-								cntRR++;
-							}
-						}
+					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
+					{
+						cntRR++;
+						minRefRR = (j < minRefRR) ? j : minRefRR;
+						maxRefRR = (j > maxRefRR) ? j : maxRefRR;
 					}
 				}
 			}
+
+			// update neighbor counts
+			nbrCountRF[i] = static_cast<uint16_t>(cntRF);
+			nbrCountRB[i] = static_cast<uint16_t>(cntRB);
+			nbrCountRR[i] = static_cast<uint16_t>(cntRR);
 		}
-		nbrCountRF[i] = static_cast<uint16_t>(cntRF);
-		nbrCountRB[i] = static_cast<uint16_t>(cntRB);
-		nbrCountRR[i] = static_cast<uint16_t>(cntRR);
+		else if (i < c_ns.N_R)
+		{
+			// halo rigid particles keep empty lists
+			nbrCountRF[i] = 0u;
+			nbrCountRB[i] = 0u;
+			nbrCountRR[i] = 0u;
+		}
+
+		CommitChunkCompressionMeta(
+			chunk, isChunkOwner, cntRF, minRefRF, maxRefRF,
+			nbrChunkMaxCountRF, nbrChunkBaseIdxRF, nbrChunkFormatRF);
+		CommitChunkCompressionMeta(
+			chunk, isChunkOwner, cntRB, minRefRB, maxRefRB,
+			nbrChunkMaxCountRB, nbrChunkBaseIdxRB, nbrChunkFormatRB);
+		CommitChunkCompressionMeta(
+			chunk, isChunkOwner, cntRR, minRefRR, maxRefRR,
+			nbrChunkMaxCountRR, nbrChunkBaseIdxRR, nbrChunkFormatRR);
 	}
 
 	__global__
@@ -1260,102 +1283,146 @@ namespace GPU
 		const float* __restrict__ yPosR,
 		const float* __restrict__ zPosR,
 		const uint32_t* __restrict__ bodyIdR,
-		const uint64_t* __restrict__ uniqueCellIdAny,
-		const uint32_t* __restrict__ cellPrefixStartIdxAny,
-		const uint32_t* __restrict__ cellPrefixStartIdxHaloAny,
-		const uint32_t cellPrefixShift,
 		const CellRangeByAny* __restrict__ cellRangeByAny,
+		const uint32_t* __restrict__ compactCellIdxByParticleR,
+		const uint32_t* __restrict__ queryCellRefAnyByCellR,
+		const uint32_t N_queryCellSlots,
 		const CellRange* __restrict__ cellRangeRByAny,
 		const uint32_t N_ownedR,
-		const uint64_t* __restrict__ nbrOffsetsRF,
-		const uint64_t* __restrict__ nbrOffsetsRB,
-		const uint64_t* __restrict__ nbrOffsetsRR,
+		const uint16_t* __restrict__ nbrChunkMaxCountRF,
+		const uint16_t* __restrict__ nbrChunkMaxCountRB,
+		const uint16_t* __restrict__ nbrChunkMaxCountRR,
+		const uint64_t* __restrict__ nbrChunkOffsetsRF,
+		const uint64_t* __restrict__ nbrChunkOffsetsRB,
+		const uint64_t* __restrict__ nbrChunkOffsetsRR,
+		const uint32_t* __restrict__ nbrChunkBaseIdxRF,
+		const uint32_t* __restrict__ nbrChunkBaseIdxRB,
+		const uint32_t* __restrict__ nbrChunkBaseIdxRR,
+		const uint8_t* __restrict__ nbrChunkFormatRF,
+		const uint8_t* __restrict__ nbrChunkFormatRB,
+		const uint8_t* __restrict__ nbrChunkFormatRR,
 		// destinations
-		uint32_t* __restrict__ nbrListRF,
-		uint32_t* __restrict__ nbrListRB,
-		uint32_t* __restrict__ nbrListRR)
+		uint16_t* __restrict__ nbrListDelta16RF,
+		uint16_t* __restrict__ nbrListDelta16RB,
+		uint16_t* __restrict__ nbrListDelta16RR,
+		uint32_t* __restrict__ nbrListAbs32RF,
+		uint32_t* __restrict__ nbrListAbs32RB,
+		uint32_t* __restrict__ nbrListAbs32RR,
+		uint32_t* __restrict__ overflowFlag)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= c_ns.N_R || i >= N_ownedR) { return; }
 
+		// particle i data
 		const float x = xPosR[i];
 		const float y = yPosR[i];
 		const float z = zPosR[i];
-		const int cx = FloorToInt(x * c_ns.cellSizeInv);
-		const int cy = FloorToInt(y * c_ns.cellSizeInv);
-		const int cz = FloorToInt(z * c_ns.cellSizeInv);
-		const int cellQueryReach = static_cast<int>(c_ns.cellQueryReach);
-		uint64_t wrRF = nbrOffsetsRF[i];
-		uint64_t wrRB = nbrOffsetsRB[i];
-		uint64_t wrRR = nbrOffsetsRR[i];
+		const uint32_t cR_src = compactCellIdxByParticleR[i];
+		const uint64_t querySlotBase =
+			static_cast<uint64_t>(cR_src) * static_cast<uint64_t>(N_queryCellSlots);
 
-		for (int oz = cz - cellQueryReach; oz <= cz + cellQueryReach; oz++)
+		// write ranges of packed SELL32 neighbor lists
+		const uint32_t chunk = i / N_SELL_WIDTH;
+		const uint32_t lane = i % N_SELL_WIDTH;
+		const uint64_t baseRF = nbrChunkOffsetsRF[chunk];
+		const uint64_t baseRB = nbrChunkOffsetsRB[chunk];
+		const uint64_t baseRR = nbrChunkOffsetsRR[chunk];
+		const uint32_t pitchRF = static_cast<uint32_t>(nbrChunkMaxCountRF[chunk]);
+		const uint32_t pitchRB = static_cast<uint32_t>(nbrChunkMaxCountRB[chunk]);
+		const uint32_t pitchRR = static_cast<uint32_t>(nbrChunkMaxCountRR[chunk]);
+		const uint32_t baseIdxRF = nbrChunkBaseIdxRF[chunk];
+		const uint32_t baseIdxRB = nbrChunkBaseIdxRB[chunk];
+		const uint32_t baseIdxRR = nbrChunkBaseIdxRR[chunk];
+		const uint8_t formatRF = nbrChunkFormatRF[chunk];
+		const uint8_t formatRB = nbrChunkFormatRB[chunk];
+		const uint8_t formatRR = nbrChunkFormatRR[chunk];
+		// rigid source chunks never split, their second base index sits 0x8000 above the first
+		const uint32_t baseIdx2RF = baseIdxRF + 0x8000u;
+		const uint32_t baseIdx2RB = baseIdxRB + 0x8000u;
+		const uint32_t baseIdx2RR = baseIdxRR + 0x8000u;
+		uint32_t wrRF = 0;
+		uint32_t wrRB = 0;
+		uint32_t wrRR = 0;
+		uint64_t rowGroupRF = 0;
+		uint64_t rowGroupRB = 0;
+		uint64_t rowGroupRR = 0;
+
+		// store all particles j in the cached neighboring grid cells
+		for (uint32_t s = 0; s < N_queryCellSlots; s++)
 		{
-			for (int oy = cy - cellQueryReach; oy <= cy + cellQueryReach; oy++)
+			const uint32_t cellAny = queryCellRefAnyByCellR[querySlotBase + s];
+			if (cellAny == Sim::EMPTY_32) { continue; }
+
+			// particle ranges of the neighbor cell, an absent species has an empty range
+			const CellRangeByAny cellRange = cellRangeByAny[cellAny];
+
+			// RF fill neighbor list
+			for (uint32_t j = cellRange.rangeF.begin; j < cellRange.rangeF.end; j++)
 			{
-				for (int ox = cx - cellQueryReach; ox <= cx + cellQueryReach; ox++)
+				const float dx = x - xPosF[j];
+				const float dy = y - yPosF[j];
+				const float dz = z - zPosF[j];
+				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
+
+				if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
 				{
-					const uint64_t cellId = MapToCellId(ox, oy, oz);
+					// add fluid neighbor to the list
+					StoreNeighbor_CompressedSell32(
+						baseRF, pitchRF, lane, wrRF, rowGroupRF, j,
+						baseIdxRF, baseIdx2RF, formatRF,
+						nbrListDelta16RF, nbrListAbs32RF,
+						overflowFlag);
+				}
+			}
 
-					// stencil cells outside the frame hold no particles
-					if (cellId == Sim::CELL_ID_OUT_OF_FRAME) { continue; }
+			// RB fill neighbor list
+			for (uint32_t j = cellRange.rangeB.begin; j < cellRange.rangeB.end; j++)
+			{
+				const float dx = x - xPosB[j];
+				const float dy = y - yPosB[j];
+				const float dz = z - zPosB[j];
+				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-					// owned and halo particles of a cell sit in separate cells, the halo ones marked by the halo bit
-					for (uint32_t part = 0; part < c_ns.cellIdKeyFormat.N_partitions; part++)
-					{
-						const uint64_t cellIdPart = (part == 0u) ? cellId : (cellId | Sim::CELL_ID_HALO);
-						const uint32_t cellAny = FindCompactCellIdx(
-							uniqueCellIdAny, cellIdPart,
-							(part == 0u) ? cellPrefixStartIdxAny : cellPrefixStartIdxHaloAny, cellPrefixShift);
-						if (cellAny == Sim::EMPTY_32) { continue; }
+				if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
+				{
+					// add boundary neighbor to the list
+					StoreNeighbor_CompressedSell32(
+						baseRB, pitchRB, lane, wrRB, rowGroupRB, j,
+						baseIdxRB, baseIdx2RB, formatRB,
+						nbrListDelta16RB, nbrListAbs32RB,
+						overflowFlag);
+				}
+			}
 
-						// particle ranges of the neighbor cell, an absent species has an empty range
-						const CellRangeByAny cellRange = cellRangeByAny[cellAny];
+			// RR fill neighbor list from other bodies
+			const CellRange cellRangeR = cellRangeRByAny[cellAny];
+			for (uint32_t j = cellRangeR.begin; j < cellRangeR.end; j++)
+			{
+				if (j == i || bodyIdR[j] == bodyIdR[i]) { continue; }
+				const float dx = x - xPosR[j];
+				const float dy = y - yPosR[j];
+				const float dz = z - zPosR[j];
+				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 
-						// RF fill neighbor list
-						for (uint32_t j = cellRange.rangeF.begin; j < cellRange.rangeF.end; j++)
-						{
-							const float dx = x - xPosF[j];
-							const float dy = y - yPosF[j];
-							const float dz = z - zPosF[j];
-							const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-							if (distSqu <= c_ns.kernelRadiusSqu)
-							{
-								nbrListRF[wrRF++] = j;
-							}
-						}
-
-						// RB fill neighbor list
-						for (uint32_t j = cellRange.rangeB.begin; j < cellRange.rangeB.end; j++)
-						{
-							const float dx = x - xPosB[j];
-							const float dy = y - yPosB[j];
-							const float dz = z - zPosB[j];
-							const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-							if (distSqu <= c_ns.kernelRadiusSqu)
-							{
-								nbrListRB[wrRB++] = j;
-							}
-						}
-
-						// RR fill neighbor list from other bodies
-						const CellRange cellRangeR = cellRangeRByAny[cellAny];
-						for (uint32_t j = cellRangeR.begin; j < cellRangeR.end; j++)
-						{
-							if (j == i || bodyIdR[j] == bodyIdR[i]) { continue; }
-							const float dx = x - xPosR[j];
-							const float dy = y - yPosR[j];
-							const float dz = z - zPosR[j];
-							const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-							if (distSqu <= c_ns.kernelRadiusSqu)
-							{
-								nbrListRR[wrRR++] = j;
-							}
-						}
-					}
+				if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
+				{
+					// add rigid neighbor to the list
+					StoreNeighbor_CompressedSell32(
+						baseRR, pitchRR, lane, wrRR, rowGroupRR, j,
+						baseIdxRR, baseIdx2RR, formatRR,
+						nbrListDelta16RR, nbrListAbs32RR,
+						overflowFlag);
 				}
 			}
 		}
+
+		// store the last neighbors of the lists
+		StoreOpenRowGroup_CompressedSell32(
+			baseRF, lane, wrRF, rowGroupRF, formatRF, nbrListDelta16RF, nbrListAbs32RF);
+		StoreOpenRowGroup_CompressedSell32(
+			baseRB, lane, wrRB, rowGroupRB, formatRB, nbrListDelta16RB, nbrListAbs32RB);
+		StoreOpenRowGroup_CompressedSell32(
+			baseRR, lane, wrRR, rowGroupRR, formatRR, nbrListDelta16RR, nbrListAbs32RR);
 	}
 
 } // namespace GPU
@@ -1454,31 +1521,31 @@ namespace GPU
 		GPU::CheckLastKernel("K_FillCellPrefixStartIdx()");
 	}
 
-	void Launch_FillQueryCellRefsByCellF(
-		const float* xPosF, const float* yPosF, const float* zPosF,
-		const uint32_t* cellStartIdxF,
+	void Launch_FillQueryCellRefsByCell(
+		const float* xPos, const float* yPos, const float* zPos,
+		const uint32_t* cellStartIdx,
 		const uint64_t* uniqueCellIdAny,
 		const uint32_t* cellPrefixStartIdxAny,
 		const uint32_t* cellPrefixStartIdxHaloAny,
 		const uint32_t cellPrefixShift,
-		const uint32_t N_nonEmptyCellsF,
+		const uint32_t N_nonEmptyCells,
 		const uint32_t N_queryCellSlots,
 		cudaStream_t stream,
 		// destinations
-		uint32_t* compactCellIdxByParticleF,
-		uint32_t* queryCellRefAnyByCellF)
+		uint32_t* compactCellIdxByParticle,
+		uint32_t* queryCellRefAnyByCell)
 	{
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = (N_nonEmptyCellsF + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		const uint32_t N_GRID_SIZE = (N_nonEmptyCells + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
-		K_FillQueryCellRefsByCellF<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			xPosF, yPosF, zPosF,
-			cellStartIdxF, uniqueCellIdAny,
+		K_FillQueryCellRefsByCell<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			xPos, yPos, zPos,
+			cellStartIdx, uniqueCellIdAny,
 			cellPrefixStartIdxAny, cellPrefixStartIdxHaloAny, cellPrefixShift,
-			N_nonEmptyCellsF, N_queryCellSlots,
-			compactCellIdxByParticleF, queryCellRefAnyByCellF);
+			N_nonEmptyCells, N_queryCellSlots,
+			compactCellIdxByParticle, queryCellRefAnyByCell);
 
-		GPU::CheckLastKernel("K_FillQueryCellRefsByCellF()");
+		GPU::CheckLastKernel("K_FillQueryCellRefsByCell()");
 	}
 
 	void Launch_FillCellIdAndInitParticleIdx(
@@ -1611,19 +1678,27 @@ namespace GPU
 		const float* xPosB, const float* yPosB, const float* zPosB,
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const uint32_t* bodyIdR,
-		const uint64_t* uniqueCellIdAny,
-		const uint32_t* cellPrefixStartIdxAny,
-		const uint32_t* cellPrefixStartIdxHaloAny,
-		const uint32_t cellPrefixShift,
 		const CellRangeByAny* cellRangeByAny,
+		const uint32_t* compactCellIdxByParticleR,
+		const uint32_t* queryCellRefAnyByCellR,
 		const CellRange* cellRangeRByAny,
+		const uint32_t N_queryCellSlots,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		const uint32_t N_ownedR,
 		cudaStream_t stream,
 		// destinations
 		uint16_t* nbrCountRF,
 		uint16_t* nbrCountRB,
-		uint16_t* nbrCountRR)
+		uint16_t* nbrCountRR,
+		uint16_t* nbrChunkMaxCountRF,
+		uint16_t* nbrChunkMaxCountRB,
+		uint16_t* nbrChunkMaxCountRR,
+		uint32_t* nbrChunkBaseIdxRF,
+		uint32_t* nbrChunkBaseIdxRB,
+		uint32_t* nbrChunkBaseIdxRR,
+		uint8_t* nbrChunkFormatRF,
+		uint8_t* nbrChunkFormatRB,
+		uint8_t* nbrChunkFormatRR)
 	{
 		(void)N_F;
 		(void)N_B;
@@ -1635,10 +1710,15 @@ namespace GPU
 		{
 			K_CellLinkedList_Compact_Query_Count_RF_RB_RR<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 				xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR, bodyIdR,
-				uniqueCellIdAny, cellPrefixStartIdxAny, cellPrefixStartIdxHaloAny, cellPrefixShift,
-				cellRangeByAny, cellRangeRByAny,
+				cellRangeByAny,
+				compactCellIdxByParticleR,
+				queryCellRefAnyByCellR, N_queryCellSlots,
+				cellRangeRByAny,
 				N_ownedR,
-				nbrCountRF, nbrCountRB, nbrCountRR);
+				nbrCountRF, nbrCountRB, nbrCountRR,
+				nbrChunkMaxCountRF, nbrChunkMaxCountRB, nbrChunkMaxCountRR,
+				nbrChunkBaseIdxRF, nbrChunkBaseIdxRB, nbrChunkBaseIdxRR,
+				nbrChunkFormatRF, nbrChunkFormatRB, nbrChunkFormatRR);
 			GPU::CheckLastKernel("K_CellLinkedList_Compact_Query_Count_RF_RB_RR()");
 		}
 	}
@@ -1648,22 +1728,34 @@ namespace GPU
 		const float* xPosB, const float* yPosB, const float* zPosB,
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const uint32_t* bodyIdR,
-		const uint64_t* uniqueCellIdAny,
-		const uint32_t* cellPrefixStartIdxAny,
-		const uint32_t* cellPrefixStartIdxHaloAny,
-		const uint32_t cellPrefixShift,
 		const CellRangeByAny* cellRangeByAny,
+		const uint32_t* compactCellIdxByParticleR,
+		const uint32_t* queryCellRefAnyByCellR,
 		const CellRange* cellRangeRByAny,
+		const uint32_t N_queryCellSlots,
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		const uint32_t N_ownedR,
 		cudaStream_t stream,
-		const uint64_t* nbrOffsetsRF,
-		const uint64_t* nbrOffsetsRB,
-		const uint64_t* nbrOffsetsRR,
+		const uint16_t* nbrChunkMaxCountRF,
+		const uint16_t* nbrChunkMaxCountRB,
+		const uint16_t* nbrChunkMaxCountRR,
+		const uint64_t* nbrChunkOffsetsRF,
+		const uint64_t* nbrChunkOffsetsRB,
+		const uint64_t* nbrChunkOffsetsRR,
+		const uint32_t* nbrChunkBaseIdxRF,
+		const uint32_t* nbrChunkBaseIdxRB,
+		const uint32_t* nbrChunkBaseIdxRR,
+		const uint8_t* nbrChunkFormatRF,
+		const uint8_t* nbrChunkFormatRB,
+		const uint8_t* nbrChunkFormatRR,
 		// destinations
-		uint32_t* nbrListRF,
-		uint32_t* nbrListRB,
-		uint32_t* nbrListRR)
+		uint16_t* nbrListDelta16RF,
+		uint16_t* nbrListDelta16RB,
+		uint16_t* nbrListDelta16RR,
+		uint32_t* nbrListAbs32RF,
+		uint32_t* nbrListAbs32RB,
+		uint32_t* nbrListAbs32RR,
+		uint32_t* overflowFlag)
 	{
 		(void)N_F;
 		(void)N_B;
@@ -1676,11 +1768,18 @@ namespace GPU
 			K_CellLinkedList_Compact_Query_Fill_RF_RB_RR<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 				xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
 				bodyIdR,
-				uniqueCellIdAny, cellPrefixStartIdxAny, cellPrefixStartIdxHaloAny, cellPrefixShift,
-				cellRangeByAny, cellRangeRByAny,
+				cellRangeByAny,
+				compactCellIdxByParticleR,
+				queryCellRefAnyByCellR, N_queryCellSlots,
+				cellRangeRByAny,
 				N_ownedR,
-				nbrOffsetsRF, nbrOffsetsRB, nbrOffsetsRR,
-				nbrListRF, nbrListRB, nbrListRR);
+				nbrChunkMaxCountRF, nbrChunkMaxCountRB, nbrChunkMaxCountRR,
+				nbrChunkOffsetsRF, nbrChunkOffsetsRB, nbrChunkOffsetsRR,
+				nbrChunkBaseIdxRF, nbrChunkBaseIdxRB, nbrChunkBaseIdxRR,
+				nbrChunkFormatRF, nbrChunkFormatRB, nbrChunkFormatRR,
+				nbrListDelta16RF, nbrListDelta16RB, nbrListDelta16RR,
+				nbrListAbs32RF, nbrListAbs32RB, nbrListAbs32RR,
+				overflowFlag);
 			GPU::CheckLastKernel("K_CellLinkedList_Compact_Query_Fill_RF_RB_RR()");
 		}
 	}
