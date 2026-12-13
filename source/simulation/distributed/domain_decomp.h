@@ -45,10 +45,8 @@ namespace Dist
 		std::span<const float> binMin_BySlotAxis;
 		std::span<const float> binWidthInv_BySlotAxis;
 
-		// particle weight per particle type
-		uint64_t weightF = 0;
-		uint64_t weightB = 0;
-		uint64_t weightR = 0;
+		// particle weights of the weight model
+		ParticleTypeWeights weights{};
 	};
 
 	// interface for domain decomp strategies
@@ -79,8 +77,7 @@ namespace Dist
 		// re-derives the rank subdomains from the globally reduced weight profile
 		virtual void Repartition(
 			const DomainDecompRepartitionProfile& profile,
-			std::span<const double> loadByRank,
-			const ParticleTypeWeights& weights) = 0;
+			std::span<const double> loadByRank) = 0;
 
 		// fills the globally reduced histograms of one level query, the same on every rank
 		using LevelProfileFn = std::function<void(const OrbLevelProfileQuery& query, std::vector<uint64_t>& weightBySlotAxisBin)>;

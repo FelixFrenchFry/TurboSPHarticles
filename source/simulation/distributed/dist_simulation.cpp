@@ -1073,8 +1073,13 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 		std::vector<float> ownedXPos;
 		std::vector<float> ownedYPos;
 		std::vector<float> ownedZPos;
+
+		// probe particles carry no neighbor counts, only the base weights apply
+		const ParticleTypeWeights weights =
+			ParticleTypeWeightsOf(simParams_.loadBalanceWeightModel, simParams_.backendType);
 		const auto AccumulateOwned = [&](
 			const std::vector<float>& xPos, const std::vector<float>& yPos, const std::vector<float>& zPos,
+			const ParticleWeightView& particleWeights,
 			std::vector<uint64_t>& profileByUnit, const char* particleTypeName)
 			{
 				ownedXPos.clear();
@@ -1088,19 +1093,21 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 					ownedZPos.push_back(zPos[i]);
 				}
 				AccumulateRepartitionProfile(
-					{ .x = ownedXPos, .y = ownedYPos, .z = ownedZPos }, binning, profileByUnit, particleTypeName);
+					{ .x = ownedXPos, .y = ownedYPos, .z = ownedZPos }, particleWeights, binning,
+					profileByUnit, particleTypeName);
 			};
 		AccumulateOwned(probeState.particlesF.xPos, probeState.particlesF.yPos, probeState.particlesF.zPos,
-			profile.ownedFluidByUnit, "fluid");
+			ParticleWeightsFluid(weights, nullptr, nullptr, nullptr), profile.ownedWeightByUnitF, "fluid");
 		AccumulateOwned(probeState.particlesB.xPos, probeState.particlesB.yPos, probeState.particlesB.zPos,
-			profile.ownedBoundaryByUnit, "boundary");
-		AccumulateOwned(probeXPosR, probeYPosR, probeZPosR, profile.ownedRigidByUnit, "rigid");
+			ParticleWeightsBoundary(weights), profile.ownedWeightByUnitB, "boundary");
+		AccumulateOwned(probeXPosR, probeYPosR, probeZPosR,
+			ParticleWeightsRigid(weights, nullptr, nullptr, nullptr), profile.ownedWeightByUnitR, "rigid");
 
 		// the probe thins volumes by the particle size multiplier cubed and surfaces by its square,
 		// so scaling the fluid by the multiplier restores the real fluid to boundary and rigid ratio
 		const uint64_t probeFluidScale =
 			static_cast<uint64_t>(INITIAL_DOMAIN_DECOMP_PROFILE_PARTICLE_SIZE_MULTIPLIER);
-		for (uint64_t& binCount : profile.ownedFluidByUnit) { binCount *= probeFluidScale; }
+		for (uint64_t& binWeight : profile.ownedWeightByUnitF) { binWeight *= probeFluidScale; }
 	}
 	catch (const std::exception& ex)
 	{
@@ -1119,16 +1126,15 @@ void DistSimulationMgr::ApplyInitialDomainDecompProfile(DomainDecompRepartitionP
 {
 	try
 	{
-		mpiContext_.AllReduceSumUint64s(profile.ownedFluidByUnit);
-		mpiContext_.AllReduceSumUint64s(profile.ownedBoundaryByUnit);
-		mpiContext_.AllReduceSumUint64s(profile.ownedRigidByUnit);
+		mpiContext_.AllReduceSumUint64s(profile.ownedWeightByUnitF);
+		mpiContext_.AllReduceSumUint64s(profile.ownedWeightByUnitB);
+		mpiContext_.AllReduceSumUint64s(profile.ownedWeightByUnitR);
 
 		// repartition validates rank loads, despite the initial profile supplying
 		// the spatial weights used to place the domain walls
 		const std::vector<double> initialLoadByRank(
 			static_cast<uint64_t>(mpiContext_.Size()), 1.0);
-		domainDecomp_->Repartition(profile, initialLoadByRank,
-			ParticleTypeWeightsOf(simParams_.loadBalanceWeightModel, simParams_.backendType));
+		domainDecomp_->Repartition(profile, initialLoadByRank);
 
 		if (!domainDecomp_->IsValidForRankCount(mpiContext_.Size()))
 		{
@@ -2304,6 +2310,23 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 	const uint64_t backendStepNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_RankBackendStep);
 	const uint64_t haloFieldExchangeNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_HaloFieldExchange);
 	const uint64_t redistributionNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_ParticleRedistribution);
+
+	// the neighbor counts of the last neighbor search
+	OwnedNeighborCountSums ownedNbrCounts{};
+	try
+	{
+		distParticleBackend_->SumOwnedNeighborCounts(
+			loadBalanceMgr_.Weights(), particleStateF_.N_owned, particleStateR_.N_owned, ownedNbrCounts);
+	}
+	catch (const std::exception& ex)
+	{
+		mpiContext_.Abort(
+			"Failed to sum owned neighbor counts: " + std::string(ex.what()));
+	}
+	catch (...)
+	{
+		mpiContext_.Abort("Failed to sum owned neighbor counts: unknown error.");
+	}
 	const RankLoadSample localSample
 	{
 		.step = simStep_,
@@ -2313,6 +2336,7 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 		.N_haloF = particleStateF_.N_halo,
 		.N_haloB = particleStateB_.N_halo,
 		.N_haloR = particleStateR_.N_halo,
+		.ownedNbrCounts = ownedNbrCounts,
 		.computeTimeNs = backendStepNs > haloFieldExchangeNs ? backendStepNs - haloFieldExchangeNs : 0,
 		.redistributionTimeNs = redistributionNs
 	};

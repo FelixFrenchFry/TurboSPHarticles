@@ -34,8 +34,7 @@ namespace Dist
 		void FillProfileBinning(DomainDecompProfileBinning& binning) const override;
 		void Repartition(
 			const DomainDecompRepartitionProfile& profile,
-			std::span<const double> loadByRank,
-			const ParticleTypeWeights& weights) override;
+			std::span<const double> loadByRank) override;
 		void FillLookupData(DomainDecompLookupData& data) const override;
 
 		const SfcHilbertCells* SfcHilbertCellLookup() const override { return &sfcLayout_.Cells(); }

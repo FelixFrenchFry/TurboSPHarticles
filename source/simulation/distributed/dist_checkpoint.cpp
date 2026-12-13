@@ -47,6 +47,7 @@ void Dist::BuildCheckpointRepartitionProfile(
 	const IDomainDecomp& domainDecomp,
 	const int rank,
 	const int N_ranks,
+	const ParticleTypeWeights& weights,
 	DomainDecompRepartitionProfile& profile)
 {
 	DomainDecompProfileBinning binning{};
@@ -55,6 +56,11 @@ void Dist::BuildCheckpointRepartitionProfile(
 	// initialize the strategy's profile dimensions even when this rank has no particles
 	ResetRepartitionProfile(binning, profile);
 
+	// saved states carry no neighbor counts, only the base weights apply
+	const ParticleWeightView weightsF = ParticleWeightsFluid(weights, nullptr, nullptr, nullptr);
+	const ParticleWeightView weightsB = ParticleWeightsBoundary(weights);
+	const ParticleWeightView weightsR = ParticleWeightsRigid(weights, nullptr, nullptr, nullptr);
+
 	const auto AccumulatePositions = [&](
 		const Base::ParticleType particleType,
 		const Export::SimStatePositionView& positions)
@@ -62,15 +68,15 @@ void Dist::BuildCheckpointRepartitionProfile(
 		const DomainDecompParticlePositionView particles{ .x = positions.x, .y = positions.y, .z = positions.z };
 		if (particleType == Base::ParticleType::Fluid)
 		{
-			AccumulateRepartitionProfile(particles, binning, profile.ownedFluidByUnit, "fluid");
+			AccumulateRepartitionProfile(particles, weightsF, binning, profile.ownedWeightByUnitF, "fluid");
 		}
 		else if (particleType == Base::ParticleType::Boundary)
 		{
-			AccumulateRepartitionProfile(particles, binning, profile.ownedBoundaryByUnit, "boundary");
+			AccumulateRepartitionProfile(particles, weightsB, binning, profile.ownedWeightByUnitB, "boundary");
 		}
 		else
 		{
-			AccumulateRepartitionProfile(particles, binning, profile.ownedRigidByUnit, "rigid");
+			AccumulateRepartitionProfile(particles, weightsR, binning, profile.ownedWeightByUnitR, "rigid");
 		}
 	};
 	serializationMgr.VisitSimStatePositions(path, rank, N_ranks, AccumulatePositions);
@@ -432,7 +438,8 @@ bool DistSimulationMgr::LoadCheckpoint(
 
 		// profile saved positions before allocating any owned particle state
 		BuildCheckpointRepartitionProfile(serializationMgr_, statePath.string(), *domainDecomp_,
-			mpiContext_.Rank(), mpiContext_.Size(), profile);
+			mpiContext_.Rank(), mpiContext_.Size(),
+			ParticleTypeWeightsOf(simParams_.loadBalanceWeightModel, simParams_.backendType), profile);
 	}
 	catch (const std::exception& ex)
 	{

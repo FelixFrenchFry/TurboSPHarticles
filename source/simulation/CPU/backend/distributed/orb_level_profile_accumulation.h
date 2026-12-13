@@ -42,18 +42,18 @@ namespace Dist
 		return nodeIdx;
 	}
 
-	// adds the positions of one particle type to the node histograms of an ORB level query, in parallel
+	// adds the weights of the particles of one particle type to the node histograms of an ORB level query, in parallel
 	// (each worker keeps histograms only for the nodes it meets, merged into the level bins at the end)
 	inline void AccumulateOrbLevelProfile(
 		const OrbLevelProfileQuery& query,
 		const std::span<const float> x,
 		const std::span<const float> y,
 		const std::span<const float> z,
-		const uint64_t weight,
+		const ParticleWeightView& weights,
 		std::vector<uint64_t>& weightBySlotAxisBin,
 		const char* particleTypeName)
 	{
-		if (weight == 0 || x.empty()) { return; }
+		if (weights.IsZero() || x.empty()) { return; }
 
 		// set by the binning loop at the root level, reported once it completes
 		const bool isRootLevel = query.level == 0;
@@ -118,6 +118,7 @@ namespace Dist
 				}
 
 				const float coordinates[3] = { x[i], y[i], z[i] };
+				const uint64_t particleWeight = weights.WeightOf(i);
 				for (uint32_t axis = 0; axis < 3; axis++)
 				{
 					const uint32_t slotAxis = 3u * static_cast<uint32_t>(slot) + axis;
@@ -126,7 +127,7 @@ namespace Dist
 						query.binMin_BySlotAxis[slotAxis],
 						query.binWidthInv_BySlotAxis[slotAxis],
 						query.N_binsPerAxis);
-					cachedBins[axis * query.N_binsPerAxis + bin] += weight;
+					cachedBins[axis * query.N_binsPerAxis + bin] += particleWeight;
 				}
 			}
 		});

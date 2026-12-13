@@ -27,6 +27,7 @@ namespace Dist
 		const IDomainDecomp& domainDecomp,
 		int rank,
 		int N_ranks,
+		const ParticleTypeWeights& weights,
 		DomainDecompRepartitionProfile& profile);
 
 	// writes owned fluid, boundary, and rigid particles collectively, with one copy of body state

@@ -196,4 +196,34 @@ namespace Dist
 		return SfcCellCoordinate(position, axisMin, cellLengthInv, N_cells) >> cellBlockBits;
 	}
 
+	// weights of the particles of one type, a base weight plus one weight per neighbor of each type
+	// (a nullptr count array adds nothing)
+	struct ParticleWeightView
+	{
+		uint64_t weight = 0;
+		uint64_t weightPerNbrF = 0;
+		uint64_t weightPerNbrB = 0;
+		uint64_t weightPerNbrR = 0;
+		const uint16_t* nbrCountF = nullptr;
+		const uint16_t* nbrCountB = nullptr;
+		const uint16_t* nbrCountR = nullptr;
+
+		TSP_HOST_DEVICE uint64_t WeightOf(const uint64_t i) const
+		{
+			uint64_t particleWeight = weight;
+			if (nbrCountF) { particleWeight += weightPerNbrF * nbrCountF[i]; }
+			if (nbrCountB) { particleWeight += weightPerNbrB * nbrCountB[i]; }
+			if (nbrCountR) { particleWeight += weightPerNbrR * nbrCountR[i]; }
+			return particleWeight;
+		}
+
+		TSP_HOST_DEVICE bool IsZero() const
+		{
+			return weight == 0 &&
+				(!nbrCountF || weightPerNbrF == 0) &&
+				(!nbrCountB || weightPerNbrB == 0) &&
+				(!nbrCountR || weightPerNbrR == 0);
+		}
+	};
+
 } // namespace Dist

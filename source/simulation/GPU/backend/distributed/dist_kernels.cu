@@ -15,6 +15,7 @@
 #include <thrust/scan.h>
 #include <thrust/sequence.h>
 #include <thrust/sort.h>
+#include <thrust/transform_reduce.h>
 #include <thrust/tuple.h>
 
 // internal
@@ -594,6 +595,7 @@ namespace GPU
 	void K_AccumulateRepartitionProfile(
 		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
 		const uint32_t N,
+		const Dist::ParticleWeightView weights,
 		const float minX, const float minY, const float minZ,
 		const float extentX, const float extentY, const float extentZ,
 		const uint32_t binCountX, const uint32_t binCountY, const uint32_t binCountZ,
@@ -617,14 +619,15 @@ namespace GPU
 		const uint32_t binZ = isCellGrid
 			? Dist::ProfileCellBinAtPosition(zPos[i], minZ, cellLengthInv, N_cellsZ, cellBlockBits)
 			: Dist::ProfileBinAtPosition(zPos[i], minZ, extentZ, binCountZ);
+		const unsigned long long particleWeight = static_cast<unsigned long long>(weights.WeightOf(i));
 		if (isPerAxisHistogram)
 		{
-			atomicAdd(&profileByUnit[binX], 1ull);
-			atomicAdd(&profileByUnit[static_cast<uint64_t>(binCountX) + binY], 1ull);
-			atomicAdd(&profileByUnit[static_cast<uint64_t>(binCountX) + binCountY + binZ], 1ull);
+			atomicAdd(&profileByUnit[binX], particleWeight);
+			atomicAdd(&profileByUnit[static_cast<uint64_t>(binCountX) + binY], particleWeight);
+			atomicAdd(&profileByUnit[static_cast<uint64_t>(binCountX) + binCountY + binZ], particleWeight);
 			return;
 		}
-		atomicAdd(&profileByUnit[(static_cast<uint64_t>(binX) * binCountY + binY) * binCountZ + binZ], 1ull);
+		atomicAdd(&profileByUnit[(static_cast<uint64_t>(binX) * binCountY + binY) * binCountZ + binZ], particleWeight);
 	}
 
 	__global__
@@ -638,7 +641,7 @@ namespace GPU
 		const float* __restrict__ binMin_BySlotAxis,
 		const float* __restrict__ binWidthInv_BySlotAxis,
 		const uint32_t N_binsPerAxis,
-		const unsigned long long weight,
+		const Dist::ParticleWeightView weights,
 		// destinations
 		unsigned long long* __restrict__ weightBySlotAxisBin)
 	{
@@ -652,12 +655,13 @@ namespace GPU
 		const int32_t slot = slot_ByNode[nodeIdx];
 		if (slot < 0) { return; }
 
+		const unsigned long long particleWeight = static_cast<unsigned long long>(weights.WeightOf(i));
 		for (uint32_t axis = 0; axis < 3; axis++)
 		{
 			const uint32_t slotAxis = 3u * static_cast<uint32_t>(slot) + axis;
 			const uint32_t bin = Dist::OrbLevelBinAtCoordinate(
 				coordinates[axis], binMin_BySlotAxis[slotAxis], binWidthInv_BySlotAxis[slotAxis], N_binsPerAxis);
-			atomicAdd(&weightBySlotAxisBin[static_cast<uint64_t>(slotAxis) * N_binsPerAxis + bin], weight);
+			atomicAdd(&weightBySlotAxisBin[static_cast<uint64_t>(slotAxis) * N_binsPerAxis + bin], particleWeight);
 		}
 	}
 
@@ -1108,6 +1112,11 @@ namespace GPU
 		__host__ __device__ bool operator()(const int ownerRank) const { return ownerRank < 0; }
 	};
 
+	struct ToUInt64
+	{
+		__host__ __device__ uint64_t operator()(const uint16_t count) const { return static_cast<uint64_t>(count); }
+	};
+
 	struct HasNonFinitePosition
 	{
 		const float* xPos;
@@ -1431,6 +1440,7 @@ namespace GPU
 	void Launch_AccumulateRepartitionProfile(
 		const float* xPos, const float* yPos, const float* zPos,
 		const uint32_t N,
+		const Dist::ParticleWeightView& weights,
 		const Dist::DomainDecompProfileBinning& binning,
 		cudaStream_t stream,
 		// destinations
@@ -1443,7 +1453,7 @@ namespace GPU
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 		K_AccumulateRepartitionProfile<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			xPos, yPos, zPos, N,
+			xPos, yPos, zPos, N, weights,
 			globalMin.x, globalMin.y, globalMin.z,
 			extents.x, extents.y, extents.z,
 			binning.binCountByAxis[0], binning.binCountByAxis[1], binning.binCountByAxis[2],
@@ -1467,12 +1477,12 @@ namespace GPU
 		const float* binMin_BySlotAxis,
 		const float* binWidthInv_BySlotAxis,
 		const uint32_t N_binsPerAxis,
-		const uint64_t weight,
+		const Dist::ParticleWeightView& weights,
 		cudaStream_t stream,
 		// destinations
 		uint64_t* weightBySlotAxisBin)
 	{
-		if (N == 0 || weight == 0) { return; }
+		if (N == 0 || weights.IsZero()) { return; }
 
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
@@ -1480,10 +1490,24 @@ namespace GPU
 			xPos, yPos, zPos, N,
 			nodes, depth_ByNode, level, slot_ByNode,
 			binMin_BySlotAxis, binWidthInv_BySlotAxis, N_binsPerAxis,
-			static_cast<unsigned long long>(weight),
+			weights,
 			reinterpret_cast<unsigned long long*>(weightBySlotAxisBin));
 
 		GPU::CheckLastKernel("K_AccumulateOrbLevelProfile()");
+	}
+
+	uint64_t Launch_SumNeighborCounts(
+		const uint16_t* nbrCounts,
+		const uint32_t N,
+		cudaStream_t stream)
+	{
+		if (N == 0) { return 0; }
+
+		const thrust::device_ptr<const uint16_t> beginNbrCounts = thrust::device_pointer_cast(nbrCounts);
+		return thrust::transform_reduce(
+			thrust::cuda::par.on(stream),
+			beginNbrCounts, beginNbrCounts + N,
+			ToUInt64{}, uint64_t{ 0 }, thrust::plus<uint64_t>());
 	}
 
 	void Launch_CollectOwnedParticleRoutes(

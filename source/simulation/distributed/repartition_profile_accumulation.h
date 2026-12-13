@@ -20,9 +20,10 @@
 
 namespace Dist
 {
-	// adds the particles of one particle type to its profile bins in parallel
+	// adds the weights of the particles of one particle type to its profile bins in parallel
 	inline void AccumulateRepartitionProfile(
 		const DomainDecompParticlePositionView& particles,
+		const ParticleWeightView& weights,
 		const DomainDecompProfileBinning& binning,
 		std::vector<uint64_t>& profileByUnit,
 		const char* particleTypeName)
@@ -70,17 +71,18 @@ namespace Dist
 				const uint32_t binZ = binning.isCellGrid
 					? ProfileCellBinAtPosition(zCoordinate, globalMin.z, cellLengthInv, N_cells[2], cellBlockBits)
 					: ProfileBinAtPosition(zCoordinate, globalMin.z, extents.z, binCounts[2]);
+				const uint64_t particleWeight = weights.WeightOf(localIdx);
 				if (binning.isPerAxisHistogram)
 				{
-					std::atomic_ref<uint64_t>{ profileByUnit[binX] }.fetch_add(1, std::memory_order_relaxed);
+					std::atomic_ref<uint64_t>{ profileByUnit[binX] }.fetch_add(particleWeight, std::memory_order_relaxed);
 					std::atomic_ref<uint64_t>{ profileByUnit[static_cast<uint64_t>(binCounts[0]) + binY] }
-						.fetch_add(1, std::memory_order_relaxed);
+						.fetch_add(particleWeight, std::memory_order_relaxed);
 					std::atomic_ref<uint64_t>{ profileByUnit[static_cast<uint64_t>(binCounts[0]) + binCounts[1] + binZ] }
-						.fetch_add(1, std::memory_order_relaxed);
+						.fetch_add(particleWeight, std::memory_order_relaxed);
 					continue;
 				}
 				std::atomic_ref<uint64_t>{ profileByUnit[(static_cast<uint64_t>(binX) * binCounts[1] + binY) * binCounts[2] + binZ] }
-					.fetch_add(1, std::memory_order_relaxed);
+					.fetch_add(particleWeight, std::memory_order_relaxed);
 			}
 		});
 

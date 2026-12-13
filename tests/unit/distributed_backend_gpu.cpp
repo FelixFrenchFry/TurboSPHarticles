@@ -106,8 +106,7 @@ namespace
 		}
 		bool IsValidForRankCount(const int N_ranks) const override { return N_ranks == 2; }
 		void FillProfileBinning(Dist::DomainDecompProfileBinning&) const override {}
-		void Repartition(const Dist::DomainDecompRepartitionProfile&, std::span<const double>,
-			const Dist::ParticleTypeWeights&) override {}
+		void Repartition(const Dist::DomainDecompRepartitionProfile&, std::span<const double>) override {}
 		void FillLookupData(Dist::DomainDecompLookupData& data) const override
 		{
 			data = {};

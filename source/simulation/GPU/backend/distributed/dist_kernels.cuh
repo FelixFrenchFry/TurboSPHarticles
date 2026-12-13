@@ -77,18 +77,19 @@ namespace GPU
 		uint32_t N,
 		cudaStream_t stream);
 
-	// adds the particles to their bins of the repartition profile, matching Dist::AccumulateRepartitionProfile
-	// (positions must be finite)
+	// adds the particle weights to their bins of the repartition profile, matching Dist::AccumulateRepartitionProfile
+	// (positions must be finite, neighbor counts on the device)
 	void Launch_AccumulateRepartitionProfile(
 		const float* xPos, const float* yPos, const float* zPos,
 		uint32_t N,
+		const Dist::ParticleWeightView& weights,
 		const Dist::DomainDecompProfileBinning& binning,
 		cudaStream_t stream,
 		// destinations
 		uint64_t* profileByUnit);
 
-	// adds the particles to the node histograms of one ORB level query, matching Dist::AccumulateOrbLevelProfile
-	// (the query arrays on the device, indexed like Dist::OrbLevelProfileQuery)
+	// adds the particle weights to the node histograms of one ORB level query, matching Dist::AccumulateOrbLevelProfile
+	// (the query arrays plus neighbor counts on the device, indexed like Dist::OrbLevelProfileQuery)
 	void Launch_AccumulateOrbLevelProfile(
 		const float* xPos, const float* yPos, const float* zPos,
 		uint32_t N,
@@ -99,10 +100,17 @@ namespace GPU
 		const float* binMin_BySlotAxis,
 		const float* binWidthInv_BySlotAxis,
 		uint32_t N_binsPerAxis,
-		uint64_t weight,
+		const Dist::ParticleWeightView& weights,
 		cudaStream_t stream,
 		// destinations
 		uint64_t* weightBySlotAxisBin);
+
+	// sums the neighbor counts of the first N source particles of one neighbor list
+	// (syncs the stream)
+	uint64_t Launch_SumNeighborCounts(
+		const uint16_t* nbrCounts,
+		uint32_t N,
+		cudaStream_t stream);
 
 	// lists the owned particles leaving this rank with their new owner, and the outer owned particles, both ascending
 	void Launch_CollectOwnedParticleRoutes(

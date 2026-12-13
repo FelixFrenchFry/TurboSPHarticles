@@ -44,6 +44,8 @@ namespace Dist
 	struct DomainDecompProfileBinning;
 	struct DomainDecompRepartitionProfile;
 	struct OrbLevelProfileQuery;
+	struct ParticleTypeWeights;
+	struct OwnedNeighborCountSums;
 
 } // namespace Dist
 
@@ -222,19 +224,27 @@ namespace Sim
 		virtual PayloadSegmentBytes GetRigidRedistributionSendSegment(uint32_t segmentIdx) = 0;
 		virtual PayloadSegmentBytes GetRigidRedistributionRecvSegment(uint32_t segmentIdx) = 0;
 
-		// counts the owned particles of every particle type per bin of the load balancing repartition profile
+		// sums the owned particle weights of every particle type per bin of the load balancing repartition profile
 		// (rigid particles by their world positions, failures throw)
 		virtual void BuildOwnedRepartitionProfile(
 			const Dist::DomainDecompProfileBinning& binning,
+			const Dist::ParticleTypeWeights& weights,
 			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
 			Dist::DomainDecompRepartitionProfile& profile) = 0;
 
-		// adds the owned particles of every particle type to the node histograms of one ORB level query
+		// adds the owned particle weights of every particle type to the node histograms of one ORB level query
 		// (rigid particles by their world positions, failures throw)
 		virtual void AccumulateOrbLevelProfile(
 			const Dist::OrbLevelProfileQuery& query,
 			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
 			std::vector<uint64_t>& weightBySlotAxisBin) = 0;
+
+		// sums the neighbor counts of the owned particles of the last neighbor search, per neighbor list
+		// (lists without a neighbor weight are left at 0)
+		virtual void SumOwnedNeighborCounts(
+			const Dist::ParticleTypeWeights& weights,
+			uint32_t N_ownedF, uint32_t N_ownedR,
+			Dist::OwnedNeighborCountSums& sums) = 0;
 
 		// compacts retained particles in place through the compaction moves of the latest routing, appends migration + halo particles
 		// (appended fluid particles carry only id, positions, velocities, and pressure, boundary particles stay put without mutationB)

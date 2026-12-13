@@ -245,6 +245,14 @@ namespace Sim
 		uint32_t CountRB(uint32_t i) const;
 		uint32_t CountRR(uint32_t i) const;
 
+		// per-particle neighbor counts of the last count-query, indexed by source particle
+		const SELLNeighborCount* CountsFF() const noexcept;
+		const SELLNeighborCount* CountsFB() const noexcept;
+		const SELLNeighborCount* CountsFR() const noexcept;
+		const SELLNeighborCount* CountsRF() const noexcept;
+		const SELLNeighborCount* CountsRB() const noexcept;
+		const SELLNeighborCount* CountsRR() const noexcept;
+
 		// stats
 		Mem::ParticleClassMemUsage GetMemUsage() const;
 

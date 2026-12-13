@@ -543,6 +543,7 @@ PayloadSegmentBytes SimBackend_GPU::GetRigidRedistributionRecvSegment(
 
 void SimBackend_GPU::BuildOwnedRepartitionProfile(
 	const Dist::DomainDecompProfileBinning& binning,
+	const Dist::ParticleTypeWeights& weights,
 	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
 	Dist::DomainDecompRepartitionProfile& profile)
 {
@@ -551,23 +552,27 @@ void SimBackend_GPU::BuildOwnedRepartitionProfile(
 		throw std::runtime_error("Owned particle counts exceed the backend particle counts.");
 	}
 
-	// bin the owned particles of every particle type, the rigid ones by their world positions
+	// bin the owned particle weights of every particle type, the rigid ones by their world positions
 	Dist::ValidateProfileBinning(binning);
 	Dist::ResetRepartitionProfile(binning, profile);
 	AccumulateRepartitionProfileOnDevice(
 		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), N_ownedF,
-		binning, profile.ownedFluidByUnit, "fluid");
+		Dist::ParticleWeightsFluid(weights, d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data()),
+		binning, profile.ownedWeightByUnitF, "fluid");
 	AccumulateRepartitionProfileOnDevice(
 		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(), N_ownedB,
-		binning, profile.ownedBoundaryByUnit, "boundary");
+		Dist::ParticleWeightsBoundary(weights),
+		binning, profile.ownedWeightByUnitB, "boundary");
 	AccumulateRepartitionProfileOnDevice(
 		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(), N_ownedR,
-		binning, profile.ownedRigidByUnit, "rigid");
+		Dist::ParticleWeightsRigid(weights, d_nbrCountRF_.Data(), d_nbrCountRB_.Data(), d_nbrCountRR_.Data()),
+		binning, profile.ownedWeightByUnitR, "rigid");
 }
 
 void SimBackend_GPU::AccumulateRepartitionProfileOnDevice(
 	const float* xPos, const float* yPos, const float* zPos,
 	const uint32_t N_owned,
+	const Dist::ParticleWeightView& weights,
 	const Dist::DomainDecompProfileBinning& binning,
 	std::vector<uint64_t>& profileByUnit,
 	const char* particleTypeName)
@@ -579,12 +584,12 @@ void SimBackend_GPU::AccumulateRepartitionProfileOnDevice(
 			particleTypeName + " particle position.");
 	}
 
-	// count on the device, then download the bins
+	// weigh on the device, then download the bins
 	const uint64_t N_bins = binning.BinCount();
 	d_repartitionProfileScratch_.Resize(N_bins);
 	GPU::MemsetZero(d_repartitionProfileScratch_.Data(), N_bins, stream_);
 	GPU::Launch_AccumulateRepartitionProfile(
-		xPos, yPos, zPos, N_owned, binning, stream_, d_repartitionProfileScratch_.Data());
+		xPos, yPos, zPos, N_owned, weights, binning, stream_, d_repartitionProfileScratch_.Data());
 	GPU::Copy_DeviceToHost(profileByUnit.data(), d_repartitionProfileScratch_.Data(), N_bins, stream_);
 	GPU::StreamSync(stream_);
 }
@@ -641,23 +646,46 @@ void SimBackend_GPU::AccumulateOrbLevelProfile(
 		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), N_ownedF,
 		d_orbLevelNodes_.Data(), d_orbLevelDepth_ByNode_.Data(), query.level, d_orbLevelSlot_ByNode_.Data(),
 		d_orbLevelBinMin_BySlotAxis_.Data(), d_orbLevelBinWidthInv_BySlotAxis_.Data(), query.N_binsPerAxis,
-		query.weightF, stream_, d_repartitionProfileScratch_.Data());
+		Dist::ParticleWeightsFluid(query.weights, d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data()),
+		stream_, d_repartitionProfileScratch_.Data());
 	GPU::Launch_AccumulateOrbLevelProfile(
 		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(), N_ownedB,
 		d_orbLevelNodes_.Data(), d_orbLevelDepth_ByNode_.Data(), query.level, d_orbLevelSlot_ByNode_.Data(),
 		d_orbLevelBinMin_BySlotAxis_.Data(), d_orbLevelBinWidthInv_BySlotAxis_.Data(), query.N_binsPerAxis,
-		query.weightB, stream_, d_repartitionProfileScratch_.Data());
+		Dist::ParticleWeightsBoundary(query.weights),
+		stream_, d_repartitionProfileScratch_.Data());
 	GPU::Launch_AccumulateOrbLevelProfile(
 		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(), N_ownedR,
 		d_orbLevelNodes_.Data(), d_orbLevelDepth_ByNode_.Data(), query.level, d_orbLevelSlot_ByNode_.Data(),
 		d_orbLevelBinMin_BySlotAxis_.Data(), d_orbLevelBinWidthInv_BySlotAxis_.Data(), query.N_binsPerAxis,
-		query.weightR, stream_, d_repartitionProfileScratch_.Data());
+		Dist::ParticleWeightsRigid(query.weights, d_nbrCountRF_.Data(), d_nbrCountRB_.Data(), d_nbrCountRR_.Data()),
+		stream_, d_repartitionProfileScratch_.Data());
 
 	// add the device bins to the level bins
 	h_orbLevelWeightBySlotAxisBin_.resize(N_bins);
 	GPU::Copy_DeviceToHost(h_orbLevelWeightBySlotAxisBin_.data(), d_repartitionProfileScratch_.Data(), N_bins, stream_);
 	GPU::StreamSync(stream_);
 	for (uint64_t bin = 0; bin != N_bins; bin++) { weightBySlotAxisBin[bin] += h_orbLevelWeightBySlotAxisBin_[bin]; }
+}
+
+void SimBackend_GPU::SumOwnedNeighborCounts(
+	const Dist::ParticleTypeWeights& weights,
+	const uint32_t N_ownedF, const uint32_t N_ownedR,
+	Dist::OwnedNeighborCountSums& sums)
+{
+	if (N_ownedF > N_F_ || N_ownedR > N_R_)
+	{
+		throw std::runtime_error("Owned particle counts exceed the backend particle counts.");
+	}
+
+	// only the lists with a neighbor weight are summed
+	sums = {};
+	if (weights.weightFF != 0) { sums.N_nbrsFF = GPU::Launch_SumNeighborCounts(d_nbrCountFF_.Data(), N_ownedF, stream_); }
+	if (weights.weightFB != 0) { sums.N_nbrsFB = GPU::Launch_SumNeighborCounts(d_nbrCountFB_.Data(), N_ownedF, stream_); }
+	if (weights.weightFR != 0) { sums.N_nbrsFR = GPU::Launch_SumNeighborCounts(d_nbrCountFR_.Data(), N_ownedF, stream_); }
+	if (weights.weightRF != 0) { sums.N_nbrsRF = GPU::Launch_SumNeighborCounts(d_nbrCountRF_.Data(), N_ownedR, stream_); }
+	if (weights.weightRB != 0) { sums.N_nbrsRB = GPU::Launch_SumNeighborCounts(d_nbrCountRB_.Data(), N_ownedR, stream_); }
+	if (weights.weightRR != 0) { sums.N_nbrsRR = GPU::Launch_SumNeighborCounts(d_nbrCountRR_.Data(), N_ownedR, stream_); }
 }
 
 void SimBackend_GPU::ApplyParticleRedistribution(

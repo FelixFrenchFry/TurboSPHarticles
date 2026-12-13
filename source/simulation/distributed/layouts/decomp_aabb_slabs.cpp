@@ -95,8 +95,7 @@ void Decomp_AABB_Slabs::FillProfileBinning(DomainDecompProfileBinning& binning) 
 
 void Decomp_AABB_Slabs::Repartition(
 	const DomainDecompRepartitionProfile& profile,
-	const std::span<const double> loadByRank,
-	const ParticleTypeWeights& weights)
+	const std::span<const double> loadByRank)
 {
 	// validate rank loads against the current slab layout
 	const int N_ranks = static_cast<int>(loadByRank.size());
@@ -119,9 +118,9 @@ void Decomp_AABB_Slabs::Repartition(
 
 	const uint32_t N_axisBins = ProfileBinCount();
 	const uint64_t N_profileBins = 3ull * N_axisBins;
-	if (profile.ownedFluidByUnit.size() != N_profileBins ||
-		profile.ownedBoundaryByUnit.size() != N_profileBins ||
-		profile.ownedRigidByUnit.size() != N_profileBins)
+	if (profile.ownedWeightByUnitF.size() != N_profileBins ||
+		profile.ownedWeightByUnitB.size() != N_profileBins ||
+		profile.ownedWeightByUnitR.size() != N_profileBins)
 	{
 		throw std::runtime_error(
 			"Cannot repartition Decomp_AABB_Slabs with an invalid particle weight profile.");
@@ -132,7 +131,7 @@ void Decomp_AABB_Slabs::Repartition(
 
 	// fluid, boundary, and rigid particles weighted by the load balance weight model
 	// (one histogram per axis, every particle is counted once on each axis)
-	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile, weights);
+	const std::vector<uint64_t> weightByBin = WeightedProfileBins(profile);
 	std::array<std::vector<uint64_t>, 3> axisWeightByBin{};
 	for (int axis = 0; axis < 3; axis++)
 	{

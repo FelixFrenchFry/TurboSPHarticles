@@ -37,6 +37,9 @@ namespace Dist
 		uint32_t N_haloB = 0;
 		uint32_t N_haloR = 0;
 
+		// neighbor counts of the owned particles, from the last neighbor search
+		OwnedNeighborCountSums ownedNbrCounts{};
+
 		// backend step time minus the halo field exchange, previous step
 		uint64_t computeTimeNs = 0;
 
@@ -188,6 +191,9 @@ namespace Dist
 			std::string* failMsg = nullptr);
 
 		bool Enabled() const { return rebalanceTrigger_ != nullptr; }
+
+		// particle weights of the configured weight model
+		const ParticleTypeWeights& Weights() const { return weights_; }
 
 		Mem::MemUsage GetScratchMemoryUsage() const;
 

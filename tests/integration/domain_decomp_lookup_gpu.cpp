@@ -204,13 +204,15 @@ namespace
 		Dist::DomainDecompRepartitionProfile profile;
 		Dist::ResetRepartitionProfile(binning, profile);
 		Dist::AccumulateRepartitionProfile(
-			{ .x = xPos, .y = yPos, .z = zPos }, binning, profile.ownedFluidByUnit, "fluid");
+			{ .x = xPos, .y = yPos, .z = zPos },
+			Dist::ParticleWeightsFluid(Dist::MEMORY_PARTICLE_WEIGHTS_CPU, nullptr, nullptr, nullptr),
+			binning, profile.ownedWeightByUnitF, "fluid");
 
 		const std::vector<double> loadByRank(static_cast<uint64_t>(N_ranks), 1.0);
-		decomp.Repartition(profile, loadByRank, Dist::MEMORY_PARTICLE_WEIGHTS_CPU);
+		decomp.Repartition(profile, loadByRank);
 	}
 
-	// device profile bins match the host binning, also next to the bin edges and outside the global domain
+	// device profile bins match the host binning with neighbor weights, also next to the bin edges and outside the global domain
 	void ExpectDeviceProfileMatchesHost(const Dist::IDomainDecomp& decomp)
 	{
 		Dist::DomainDecompProfileBinning binning;
@@ -256,31 +258,49 @@ namespace
 			zPos[i] = positions[i].z;
 		}
 
+		std::vector<uint16_t> nbrCountF(N), nbrCountR(N);
+		for (uint32_t i = 0; i < N; i++)
+		{
+			nbrCountF[i] = static_cast<uint16_t>(i % 61);
+			nbrCountR[i] = static_cast<uint16_t>(i % 7);
+		}
+		const Dist::ParticleWeightView hostWeights{
+			.weight = 150, .weightPerNbrF = 3, .weightPerNbrR = 11,
+			.nbrCountF = nbrCountF.data(), .nbrCountR = nbrCountR.data() };
+
 		Dist::DomainDecompRepartitionProfile hostProfile;
 		Dist::ResetRepartitionProfile(binning, hostProfile);
 		Dist::AccumulateRepartitionProfile(
-			{ .x = xPos, .y = yPos, .z = zPos }, binning, hostProfile.ownedFluidByUnit, "fluid");
+			{ .x = xPos, .y = yPos, .z = zPos }, hostWeights, binning, hostProfile.ownedWeightByUnitF, "fluid");
 
 		const cudaStream_t stream = nullptr;
 		const uint64_t N_bins = binning.BinCount();
 		Sim::DeviceBuffer<float> d_xPos, d_yPos, d_zPos;
+		Sim::DeviceBuffer<uint16_t> d_nbrCountF, d_nbrCountR;
 		Sim::DeviceBuffer<uint64_t> d_profile;
 		d_xPos.Resize(N);
 		d_yPos.Resize(N);
 		d_zPos.Resize(N);
+		d_nbrCountF.Resize(N);
+		d_nbrCountR.Resize(N);
 		d_profile.Resize(N_bins);
 		GPU::Copy_HostToDevice(d_xPos.Data(), xPos.data(), N, stream);
 		GPU::Copy_HostToDevice(d_yPos.Data(), yPos.data(), N, stream);
 		GPU::Copy_HostToDevice(d_zPos.Data(), zPos.data(), N, stream);
+		GPU::Copy_HostToDevice(d_nbrCountF.Data(), nbrCountF.data(), N, stream);
+		GPU::Copy_HostToDevice(d_nbrCountR.Data(), nbrCountR.data(), N, stream);
 		GPU::MemsetZero(d_profile.Data(), N_bins, stream);
+		Dist::ParticleWeightView deviceWeights = hostWeights;
+		deviceWeights.nbrCountF = d_nbrCountF.Data();
+		deviceWeights.nbrCountR = d_nbrCountR.Data();
 		GPU::Launch_AccumulateRepartitionProfile(
-			d_xPos.Data(), d_yPos.Data(), d_zPos.Data(), N, binning, stream, d_profile.Data());
+			d_xPos.Data(), d_yPos.Data(), d_zPos.Data(), N, deviceWeights, binning, stream, d_profile.Data());
 
 		std::vector<uint64_t> deviceProfile(N_bins);
 		GPU::Copy_DeviceToHost(deviceProfile.data(), d_profile.Data(), N_bins, stream);
 		GPU::StreamSync(stream);
 
-		EXPECT_EQ(deviceProfile, hostProfile.ownedFluidByUnit);
+		EXPECT_EQ(deviceProfile, hostProfile.ownedWeightByUnitF);
 	}
 
 	struct DomainDecompLookupCase
@@ -324,14 +344,13 @@ namespace
 		ExpectDeviceProfileMatchesHost(*decomp);
 	}
 
-	// device level histograms match the host ones on every level of a repartition, also at cut planes or bin edges
+	// device level histograms match the host ones with neighbor weights on every level of a repartition, also at cut planes or bin edges
 	TEST(OrbLevelProfileGpuTests, DeviceLevelHistogramsMatchHost)
 	{
 		int N_devices = 0;
 		if (cudaGetDeviceCount(&N_devices) != cudaSuccess || N_devices == 0) { GTEST_SKIP() << "No CUDA device available"; }
 
 		constexpr int N_ranks = 7;
-		constexpr uint64_t weight = 100;
 		auto decomp = Dist::MakeDomainDecomp(Base::DomainDecompMethod::AABB_Orb);
 		decomp->Build({ .globalBounds = globalBounds, .haloRadius = haloRadius, .N_ranks = N_ranks });
 
@@ -388,12 +407,23 @@ namespace
 				}
 			}
 
-			std::vector<uint64_t> hostBins(weightBySlotAxisBin.size(), 0);
-			Dist::AccumulateOrbLevelProfile(query, x, y, z, weight, hostBins, "fluid");
-
 			const uint32_t N = static_cast<uint32_t>(x.size());
+			std::vector<uint16_t> nbrCountF(N), nbrCountB(N);
+			for (uint32_t i = 0; i < N; i++)
+			{
+				nbrCountF[i] = static_cast<uint16_t>(i % 53);
+				nbrCountB[i] = static_cast<uint16_t>(i % 5);
+			}
+			const Dist::ParticleWeightView hostWeights{
+				.weight = 100, .weightPerNbrF = 2, .weightPerNbrB = 7,
+				.nbrCountF = nbrCountF.data(), .nbrCountB = nbrCountB.data() };
+
+			std::vector<uint64_t> hostBins(weightBySlotAxisBin.size(), 0);
+			Dist::AccumulateOrbLevelProfile(query, x, y, z, hostWeights, hostBins, "fluid");
+
 			const uint64_t N_bins = hostBins.size();
 			Sim::DeviceBuffer<float> d_xPos, d_yPos, d_zPos, d_binMin, d_binWidthInv;
+			Sim::DeviceBuffer<uint16_t> d_nbrCountF, d_nbrCountB;
 			Sim::DeviceBuffer<Dist::DomainDecompLookupOrbNode> d_nodes;
 			Sim::DeviceBuffer<uint8_t> d_depth;
 			Sim::DeviceBuffer<int32_t> d_slot;
@@ -407,6 +437,10 @@ namespace
 			d_depth.Resize(query.depth_ByNode.size());
 			d_slot.Resize(query.slot_ByNode.size());
 			d_bins.Resize(N_bins);
+			d_nbrCountF.Resize(N);
+			d_nbrCountB.Resize(N);
+			GPU::Copy_HostToDevice(d_nbrCountF.Data(), nbrCountF.data(), N, stream);
+			GPU::Copy_HostToDevice(d_nbrCountB.Data(), nbrCountB.data(), N, stream);
 			GPU::Copy_HostToDevice(d_xPos.Data(), x.data(), N, stream);
 			GPU::Copy_HostToDevice(d_yPos.Data(), y.data(), N, stream);
 			GPU::Copy_HostToDevice(d_zPos.Data(), z.data(), N, stream);
@@ -417,11 +451,14 @@ namespace
 			GPU::Copy_HostToDevice(d_depth.Data(), query.depth_ByNode.data(), query.depth_ByNode.size(), stream);
 			GPU::Copy_HostToDevice(d_slot.Data(), query.slot_ByNode.data(), query.slot_ByNode.size(), stream);
 			GPU::MemsetZero(d_bins.Data(), N_bins, stream);
+			Dist::ParticleWeightView deviceWeights = hostWeights;
+			deviceWeights.nbrCountF = d_nbrCountF.Data();
+			deviceWeights.nbrCountB = d_nbrCountB.Data();
 			GPU::Launch_AccumulateOrbLevelProfile(
 				d_xPos.Data(), d_yPos.Data(), d_zPos.Data(), N,
 				d_nodes.Data(), d_depth.Data(), query.level, d_slot.Data(),
 				d_binMin.Data(), d_binWidthInv.Data(), query.N_binsPerAxis,
-				weight, stream, d_bins.Data());
+				deviceWeights, stream, d_bins.Data());
 
 			std::vector<uint64_t> deviceBins(N_bins);
 			GPU::Copy_DeviceToHost(deviceBins.data(), d_bins.Data(), N_bins, stream);
@@ -481,11 +518,13 @@ namespace
 		Dist::DomainDecompRepartitionProfile profile;
 		Dist::ResetRepartitionProfile(binning, profile);
 		Dist::AccumulateRepartitionProfile(
-			{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, binning, profile.ownedFluidByUnit, "fluid");
+			{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, Dist::ParticleWeightsFluid(weights, nullptr, nullptr, nullptr),
+			binning, profile.ownedWeightByUnitF, "fluid");
 		Dist::AccumulateRepartitionProfile(
-			{ .x = boundary.x, .y = boundary.y, .z = boundary.z }, binning, profile.ownedBoundaryByUnit, "boundary");
+			{ .x = boundary.x, .y = boundary.y, .z = boundary.z }, Dist::ParticleWeightsBoundary(weights),
+			binning, profile.ownedWeightByUnitB, "boundary");
 		const std::vector<double> loadByRank(4, 1.0);
-		decomp.Repartition(profile, loadByRank, weights);
+		decomp.Repartition(profile, loadByRank);
 
 		Dist::DomainDecompLookupData data;
 		decomp.FillLookupData(data);
@@ -547,8 +586,10 @@ namespace
 		Dist::DomainDecompRepartitionProfile profile;
 		Dist::ResetRepartitionProfile(binning, profile);
 		Dist::AccumulateRepartitionProfile(
-			{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, binning, profile.ownedFluidByUnit, "fluid");
-		decomp->Repartition(profile, std::vector<double>(N_ranks, 1.0), Dist::MEMORY_PARTICLE_WEIGHTS_CPU);
+			{ .x = fluid.x, .y = fluid.y, .z = fluid.z },
+			Dist::ParticleWeightsFluid(Dist::MEMORY_PARTICLE_WEIGHTS_CPU, nullptr, nullptr, nullptr),
+			binning, profile.ownedWeightByUnitF, "fluid");
+		decomp->Repartition(profile, std::vector<double>(N_ranks, 1.0));
 		ASSERT_TRUE(decomp->IsValidForRankCount(N_ranks));
 
 		const Dist::SfcHilbertCells* const cells = decomp->SfcHilbertCellLookup();
@@ -605,8 +646,10 @@ namespace
 		Dist::DomainDecompRepartitionProfile profile;
 		Dist::ResetRepartitionProfile(binning, profile);
 		Dist::AccumulateRepartitionProfile(
-			{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, binning, profile.ownedFluidByUnit, "fluid");
-		decomp->Repartition(profile, std::vector<double>(2, 1.0), Dist::MEMORY_PARTICLE_WEIGHTS_CPU);
+			{ .x = fluid.x, .y = fluid.y, .z = fluid.z },
+			Dist::ParticleWeightsFluid(Dist::MEMORY_PARTICLE_WEIGHTS_CPU, nullptr, nullptr, nullptr),
+			binning, profile.ownedWeightByUnitF, "fluid");
+		decomp->Repartition(profile, std::vector<double>(2, 1.0));
 
 		uint32_t N_ownedByFirstRank = 0;
 		for (uint64_t i = 0; i < fluid.x.size(); i++)
@@ -635,12 +678,13 @@ namespace
 			const std::vector<float> x{ grid.origin.x + static_cast<float>(face) * grid.cellLength };
 			Dist::DomainDecompRepartitionProfile profile;
 			Dist::ResetRepartitionProfile(binning, profile);
-			Dist::AccumulateRepartitionProfile({ .x = x, .y = y, .z = z }, binning, profile.ownedFluidByUnit, "fluid");
+			Dist::AccumulateRepartitionProfile(
+				{ .x = x, .y = y, .z = z }, Dist::ParticleWeightView{ .weight = 1 }, binning, profile.ownedWeightByUnitF, "fluid");
 
 			const uint64_t binX = Dist::SfcCellCoordinate(
 				x[0], grid.origin.x, grid.cellLengthInv, grid.N_cells_ByAxis[0]) >> binning.cellBlockBits;
 			const uint64_t binIdx = (binX * binning.binCountByAxis[1] + binY) * binning.binCountByAxis[2] + binZ;
-			EXPECT_EQ(profile.ownedFluidByUnit[binIdx], 1u) << "face " << face;
+			EXPECT_EQ(profile.ownedWeightByUnitF[binIdx], 1u) << "face " << face;
 		}
 	}
 
@@ -754,11 +798,14 @@ namespace
 			Dist::DomainDecompRepartitionProfile profile;
 			Dist::ResetRepartitionProfile(binning, profile);
 			Dist::AccumulateRepartitionProfile(
-				{ .x = fluid.x, .y = fluid.y, .z = fluid.z }, binning, profile.ownedFluidByUnit, "fluid");
+				{ .x = fluid.x, .y = fluid.y, .z = fluid.z },
+				Dist::ParticleWeightsFluid(Dist::MEMORY_PARTICLE_WEIGHTS_CPU, nullptr, nullptr, nullptr),
+				binning, profile.ownedWeightByUnitF, "fluid");
 			Dist::AccumulateRepartitionProfile(
-				{ .x = boundary.x, .y = boundary.y, .z = boundary.z }, binning, profile.ownedBoundaryByUnit, "boundary");
-			decomp.Repartition(
-				profile, std::vector<double>(static_cast<uint64_t>(N_ranks), 1.0), Dist::MEMORY_PARTICLE_WEIGHTS_CPU);
+				{ .x = boundary.x, .y = boundary.y, .z = boundary.z },
+				Dist::ParticleWeightsBoundary(Dist::MEMORY_PARTICLE_WEIGHTS_CPU),
+				binning, profile.ownedWeightByUnitB, "boundary");
+			decomp.Repartition(profile, std::vector<double>(static_cast<uint64_t>(N_ranks), 1.0));
 		}
 		else
 		{
@@ -766,9 +813,13 @@ namespace
 				[&](const Dist::OrbLevelProfileQuery& query, std::vector<uint64_t>& weightBySlotAxisBin)
 			{
 				Dist::AccumulateOrbLevelProfile(
-					query, fluid.x, fluid.y, fluid.z, Dist::MEMORY_PARTICLE_WEIGHTS_CPU.weightF, weightBySlotAxisBin, "fluid");
+					query, fluid.x, fluid.y, fluid.z,
+					Dist::ParticleWeightsFluid(Dist::MEMORY_PARTICLE_WEIGHTS_CPU, nullptr, nullptr, nullptr),
+					weightBySlotAxisBin, "fluid");
 				Dist::AccumulateOrbLevelProfile(
-					query, boundary.x, boundary.y, boundary.z, Dist::MEMORY_PARTICLE_WEIGHTS_CPU.weightB, weightBySlotAxisBin, "boundary");
+					query, boundary.x, boundary.y, boundary.z,
+					Dist::ParticleWeightsBoundary(Dist::MEMORY_PARTICLE_WEIGHTS_CPU),
+					weightBySlotAxisBin, "boundary");
 			});
 			EXPECT_TRUE(repartitioned);
 		}

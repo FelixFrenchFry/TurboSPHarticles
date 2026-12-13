@@ -13,6 +13,7 @@
 #include <glm/vec3.hpp>
 #include <tbb/global_control.h>
 #include <tbb/parallel_for.h>
+#include <tbb/parallel_reduce.h>
 #include <tbb/task_group.h>
 
 // internal
@@ -96,6 +97,20 @@ namespace
 				"CPU particle reserve"),
 			static_cast<uint64_t>(Sim::MaxLocalParticleCount));
 		values.reserve(capacityTarget);
+	}
+
+	// sums the neighbor counts of the first N source particles of one neighbor list
+	uint64_t SumNeighborCounts_Parallel(const SELLNeighborCount* counts, const uint32_t N)
+	{
+		return tbb::parallel_reduce(
+			tbb::blocked_range<uint32_t>(0, N),
+			uint64_t{ 0 },
+			[&](const tbb::blocked_range<uint32_t>& range, uint64_t sum)
+			{
+				for (uint32_t i = range.begin(); i != range.end(); i++) { sum += counts[i]; }
+				return sum;
+			},
+			[](const uint64_t lhs, const uint64_t rhs) { return lhs + rhs; });
 	}
 
 } // namespace anonymous
@@ -490,6 +505,7 @@ PayloadSegmentBytes SimBackend_CPU::GetRigidRedistributionRecvSegment(
 
 void SimBackend_CPU::BuildOwnedRepartitionProfile(
 	const Dist::DomainDecompProfileBinning& binning,
+	const Dist::ParticleTypeWeights& weights,
 	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
 	Dist::DomainDecompRepartitionProfile& profile)
 {
@@ -498,7 +514,7 @@ void SimBackend_CPU::BuildOwnedRepartitionProfile(
 		throw std::runtime_error("Owned particle counts exceed the backend particle counts.");
 	}
 
-	// bin the owned particles of every particle type, the rigid ones by their world positions
+	// bin the owned particle weights of every particle type, the rigid ones by their world positions
 	Dist::ResetRepartitionProfile(binning, profile);
 	Dist::AccumulateRepartitionProfile(
 		{
@@ -506,21 +522,26 @@ void SimBackend_CPU::BuildOwnedRepartitionProfile(
 			.y = std::span<const float>(yPosF_.data(), N_ownedF),
 			.z = std::span<const float>(zPosF_.data(), N_ownedF)
 		},
-		binning, profile.ownedFluidByUnit, "fluid");
+		Dist::ParticleWeightsFluid(weights,
+			neighborList_->CountsFF(), neighborList_->CountsFB(), neighborList_->CountsFR()),
+		binning, profile.ownedWeightByUnitF, "fluid");
 	Dist::AccumulateRepartitionProfile(
 		{
 			.x = std::span<const float>(xPosB_.data(), N_ownedB),
 			.y = std::span<const float>(yPosB_.data(), N_ownedB),
 			.z = std::span<const float>(zPosB_.data(), N_ownedB)
 		},
-		binning, profile.ownedBoundaryByUnit, "boundary");
+		Dist::ParticleWeightsBoundary(weights),
+		binning, profile.ownedWeightByUnitB, "boundary");
 	Dist::AccumulateRepartitionProfile(
 		{
 			.x = std::span<const float>(xPosR_.data(), N_ownedR),
 			.y = std::span<const float>(yPosR_.data(), N_ownedR),
 			.z = std::span<const float>(zPosR_.data(), N_ownedR)
 		},
-		binning, profile.ownedRigidByUnit, "rigid");
+		Dist::ParticleWeightsRigid(weights,
+			neighborList_->CountsRF(), neighborList_->CountsRB(), neighborList_->CountsRR()),
+		binning, profile.ownedWeightByUnitR, "rigid");
 }
 
 void SimBackend_CPU::AccumulateOrbLevelProfile(
@@ -543,19 +564,43 @@ void SimBackend_CPU::AccumulateOrbLevelProfile(
 		std::span<const float>(xPosF_.data(), N_ownedF),
 		std::span<const float>(yPosF_.data(), N_ownedF),
 		std::span<const float>(zPosF_.data(), N_ownedF),
-		query.weightF, weightBySlotAxisBin, "fluid");
+		Dist::ParticleWeightsFluid(query.weights,
+			neighborList_->CountsFF(), neighborList_->CountsFB(), neighborList_->CountsFR()),
+		weightBySlotAxisBin, "fluid");
 	Dist::AccumulateOrbLevelProfile(
 		query,
 		std::span<const float>(xPosB_.data(), N_ownedB),
 		std::span<const float>(yPosB_.data(), N_ownedB),
 		std::span<const float>(zPosB_.data(), N_ownedB),
-		query.weightB, weightBySlotAxisBin, "boundary");
+		Dist::ParticleWeightsBoundary(query.weights), weightBySlotAxisBin, "boundary");
 	Dist::AccumulateOrbLevelProfile(
 		query,
 		std::span<const float>(xPosR_.data(), N_ownedR),
 		std::span<const float>(yPosR_.data(), N_ownedR),
 		std::span<const float>(zPosR_.data(), N_ownedR),
-		query.weightR, weightBySlotAxisBin, "rigid");
+		Dist::ParticleWeightsRigid(query.weights,
+			neighborList_->CountsRF(), neighborList_->CountsRB(), neighborList_->CountsRR()),
+		weightBySlotAxisBin, "rigid");
+}
+
+void SimBackend_CPU::SumOwnedNeighborCounts(
+	const Dist::ParticleTypeWeights& weights,
+	const uint32_t N_ownedF, const uint32_t N_ownedR,
+	Dist::OwnedNeighborCountSums& sums)
+{
+	if (N_ownedF > N_F_ || N_ownedR > N_R_)
+	{
+		throw std::runtime_error("Owned particle counts exceed the backend particle counts.");
+	}
+
+	// only the lists with a neighbor weight are summed
+	sums = {};
+	if (weights.weightFF != 0) { sums.N_nbrsFF = SumNeighborCounts_Parallel(neighborList_->CountsFF(), N_ownedF); }
+	if (weights.weightFB != 0) { sums.N_nbrsFB = SumNeighborCounts_Parallel(neighborList_->CountsFB(), N_ownedF); }
+	if (weights.weightFR != 0) { sums.N_nbrsFR = SumNeighborCounts_Parallel(neighborList_->CountsFR(), N_ownedF); }
+	if (weights.weightRF != 0) { sums.N_nbrsRF = SumNeighborCounts_Parallel(neighborList_->CountsRF(), N_ownedR); }
+	if (weights.weightRB != 0) { sums.N_nbrsRB = SumNeighborCounts_Parallel(neighborList_->CountsRB(), N_ownedR); }
+	if (weights.weightRR != 0) { sums.N_nbrsRR = SumNeighborCounts_Parallel(neighborList_->CountsRR(), N_ownedR); }
 }
 
 void SimBackend_CPU::ApplyParticleRedistribution(

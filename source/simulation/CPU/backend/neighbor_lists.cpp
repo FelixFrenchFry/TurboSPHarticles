@@ -458,6 +458,36 @@ uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountRR(
 	return nbrCountRR_[i];
 }
 
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsFF() const noexcept
+{
+	return nbrCountFF_.data();
+}
+
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsFB() const noexcept
+{
+	return nbrCountFB_.data();
+}
+
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsFR() const noexcept
+{
+	return nbrCountFR_.data();
+}
+
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsRF() const noexcept
+{
+	return nbrCountRF_.data();
+}
+
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsRB() const noexcept
+{
+	return nbrCountRB_.data();
+}
+
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsRR() const noexcept
+{
+	return nbrCountRR_.data();
+}
+
 Mem::ParticleClassMemUsage
 NeighborLists_ChunkedSELL_AdaptCompress_CPU::GetMemUsage() const
 {

@@ -281,10 +281,8 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	try
 	{
 		// owned particles weighted like the repartition profile bins
-		localLoad =
-			static_cast<double>(weights_.weightF) * localSample.N_ownedF +
-			static_cast<double>(weights_.weightB) * localSample.N_ownedB +
-			static_cast<double>(weights_.weightR) * localSample.N_ownedR;
+		localLoad = OwnedParticleWeight(
+			weights_, localSample.N_ownedF, localSample.N_ownedB, localSample.N_ownedR, localSample.ownedNbrCounts);
 		if (!std::isfinite(localLoad) || localLoad < 0.0)
 		{
 			throw std::runtime_error("Load balance weight model produced an invalid rank load.");
@@ -405,9 +403,7 @@ bool LoadBalanceMgr::Rebalance(
 			[&](const OrbLevelProfileQuery& query, std::vector<uint64_t>& weightBySlotAxisBin)
 		{
 			OrbLevelProfileQuery weightedQuery = query;
-			weightedQuery.weightF = weights_.weightF;
-			weightedQuery.weightB = weights_.weightB;
-			weightedQuery.weightR = weights_.weightR;
+			weightedQuery.weights = weights_;
 
 			bool levelOk = true;
 			try
@@ -448,7 +444,7 @@ bool LoadBalanceMgr::Rebalance(
 	{
 		DomainDecompProfileBinning binning{};
 		domainDecomp.FillProfileBinning(binning);
-		distParticleBackend.BuildOwnedRepartitionProfile(binning, N_ownedF, N_ownedB, N_ownedR, profile);
+		distParticleBackend.BuildOwnedRepartitionProfile(binning, weights_, N_ownedF, N_ownedB, N_ownedR, profile);
 	}
 	catch (const std::exception& ex)
 	{
@@ -459,11 +455,11 @@ bool LoadBalanceMgr::Rebalance(
 
 	try
 	{
-		mpiContext.AllReduceSumUint64s(profile.ownedFluidByUnit);
-		mpiContext.AllReduceSumUint64s(profile.ownedBoundaryByUnit);
-		mpiContext.AllReduceSumUint64s(profile.ownedRigidByUnit);
+		mpiContext.AllReduceSumUint64s(profile.ownedWeightByUnitF);
+		mpiContext.AllReduceSumUint64s(profile.ownedWeightByUnitB);
+		mpiContext.AllReduceSumUint64s(profile.ownedWeightByUnitR);
 
-		domainDecomp.Repartition(profile, loadByRank, weights_);
+		domainDecomp.Repartition(profile, loadByRank);
 		if (!domainDecomp.IsValidForRankCount(mpiContext.Size()))
 		{
 			throw std::runtime_error("Load balancing produced an invalid domain decomposition.");
@@ -484,9 +480,9 @@ Mem::MemUsage LoadBalanceMgr::GetScratchMemoryUsage() const
 	Mem::MemUsage usage{};
 
 	Mem::Add(usage, Mem::MemUsageOf_Vector(loadByRank_));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(repartitionProfile_.ownedFluidByUnit));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(repartitionProfile_.ownedBoundaryByUnit));
-	Mem::Add(usage, Mem::MemUsageOf_Vector(repartitionProfile_.ownedRigidByUnit));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(repartitionProfile_.ownedWeightByUnitF));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(repartitionProfile_.ownedWeightByUnitB));
+	Mem::Add(usage, Mem::MemUsageOf_Vector(repartitionProfile_.ownedWeightByUnitR));
 
 	return usage;
 }

@@ -254,12 +254,17 @@ namespace Sim
 
 		void BuildOwnedRepartitionProfile(
 			const Dist::DomainDecompProfileBinning& binning,
+			const Dist::ParticleTypeWeights& weights,
 			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
 			Dist::DomainDecompRepartitionProfile& profile) override;
 		void AccumulateOrbLevelProfile(
 			const Dist::OrbLevelProfileQuery& query,
 			uint32_t N_ownedF, uint32_t N_ownedB, uint32_t N_ownedR,
 			std::vector<uint64_t>& weightBySlotAxisBin) override;
+		void SumOwnedNeighborCounts(
+			const Dist::ParticleTypeWeights& weights,
+			uint32_t N_ownedF, uint32_t N_ownedR,
+			Dist::OwnedNeighborCountSums& sums) override;
 
 		void ApplyParticleRedistribution(
 			const FluidRedistributionMutation& mutationF,
@@ -690,6 +695,7 @@ namespace Sim
 		void AccumulateRepartitionProfileOnDevice(
 			const float* xPos, const float* yPos, const float* zPos,
 			uint32_t N_owned,
+			const Dist::ParticleWeightView& weights,
 			const Dist::DomainDecompProfileBinning& binning,
 			std::vector<uint64_t>& profileByUnit,
 			const char* particleTypeName);
