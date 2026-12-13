@@ -1437,9 +1437,6 @@ void SimBackend_GPU::ComputeStatisticsPartial(
 
 void SimBackend_GPU::PredictRigidParticleVelocities()
 {
-	d_xVelPredR_.Resize(N_R_);
-	d_yVelPredR_.Resize(N_R_);
-	d_zVelPredR_.Resize(N_R_);
 	UpdateRigidParticles(true);
 }
 

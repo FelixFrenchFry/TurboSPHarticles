@@ -1155,20 +1155,18 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_idR_, sortScratch.d_altKeys, be_.stream_);
 		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_bodyIdR_, sortScratch.d_altValues, be_.stream_);
 
-		// reuse sortAltKeys (uint64_t[>= N_R]) as float[N_R] gather scratch after idR finishes
-		float* const d_floatScratchR = ScratchPtr<float>(
-			be_.d_nsSharedScratch_, scratchLayout.sortAltKeys);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_xPosR_, d_floatScratchR, be_.stream_);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_yPosR_, d_floatScratchR, be_.stream_);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_zPosR_, d_floatScratchR, be_.stream_);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_xPosRelR_, d_floatScratchR, be_.stream_);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_yPosRelR_, d_floatScratchR, be_.stream_);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_zPosRelR_, d_floatScratchR, be_.stream_);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_xVelR_, d_floatScratchR, be_.stream_);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_yVelR_, d_floatScratchR, be_.stream_);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_zVelR_, d_floatScratchR, be_.stream_);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_volR_, d_floatScratchR, be_.stream_);
-		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_psiR_, d_floatScratchR, be_.stream_);
+		// WARN: the velPred buffers are stale here and used as work buffers
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_xPosR_, be_.d_xVelPredR_, be_.stream_);
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_yPosR_, be_.d_yVelPredR_, be_.stream_);
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_zPosR_, be_.d_zVelPredR_, be_.stream_);
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_xPosRelR_, be_.d_xVelPredR_, be_.stream_);
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_yPosRelR_, be_.d_yVelPredR_, be_.stream_);
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_zPosRelR_, be_.d_zVelPredR_, be_.stream_);
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_xVelR_, be_.d_xVelPredR_, be_.stream_);
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_yVelR_, be_.d_yVelPredR_, be_.stream_);
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_zVelR_, be_.d_zVelPredR_, be_.stream_);
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_volR_, be_.d_xVelPredR_, be_.stream_);
+		ApplyPermutation_DeviceBuffer(d_permR, N_R, be_.d_psiR_, be_.d_xVelPredR_, be_.stream_);
 
 		// the rigid body index lists name the old local indices, rebuilt in the shared build scratch
 		if (be_.N_RB_ > 0)

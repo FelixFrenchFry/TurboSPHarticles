@@ -218,6 +218,9 @@ void SimBackend_CPU::PullFromUniversalSimState(
 	xVelR_.resize(N_R_);
 	yVelR_.resize(N_R_);
 	zVelR_.resize(N_R_);
+	xVelPredR_.resize(N_R_);
+	yVelPredR_.resize(N_R_);
+	zVelPredR_.resize(N_R_);
 	xForceR_.assign(N_R_, 0.0f);
 	yForceR_.assign(N_R_, 0.0f);
 	zForceR_.assign(N_R_, 0.0f);
@@ -1253,9 +1256,6 @@ void SimBackend_CPU::ExecuteNeighborSearch(const SimParams& params, const bool b
 
 void SimBackend_CPU::PredictRigidParticleVelocities()
 {
-	xVelPredR_.resize(N_R_);
-	yVelPredR_.resize(N_R_);
-	zVelPredR_.resize(N_R_);
 	UpdateRigidParticles(true);
 }
 

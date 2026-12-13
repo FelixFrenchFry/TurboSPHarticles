@@ -655,6 +655,9 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 	ReserveParticleFieldWithExtra(xVelR_, N_finalR, particleFieldExtraAllocCapacityPct_);
 	ReserveParticleFieldWithExtra(yVelR_, N_finalR, particleFieldExtraAllocCapacityPct_);
 	ReserveParticleFieldWithExtra(zVelR_, N_finalR, particleFieldExtraAllocCapacityPct_);
+	ReserveParticleFieldWithExtra(xVelPredR_, N_finalR, particleFieldExtraAllocCapacityPct_);
+	ReserveParticleFieldWithExtra(yVelPredR_, N_finalR, particleFieldExtraAllocCapacityPct_);
+	ReserveParticleFieldWithExtra(zVelPredR_, N_finalR, particleFieldExtraAllocCapacityPct_);
 	ReserveParticleFieldWithExtra(xForceR_, N_finalR, particleFieldExtraAllocCapacityPct_);
 	ReserveParticleFieldWithExtra(yForceR_, N_finalR, particleFieldExtraAllocCapacityPct_);
 	ReserveParticleFieldWithExtra(zForceR_, N_finalR, particleFieldExtraAllocCapacityPct_);
@@ -796,6 +799,9 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 	xVelR_.resize(N_R_);
 	yVelR_.resize(N_R_);
 	zVelR_.resize(N_R_);
+	xVelPredR_.resize(N_R_);
+	yVelPredR_.resize(N_R_);
+	zVelPredR_.resize(N_R_);
 	xForceR_.resize(N_R_);
 	yForceR_.resize(N_R_);
 	zForceR_.resize(N_R_);

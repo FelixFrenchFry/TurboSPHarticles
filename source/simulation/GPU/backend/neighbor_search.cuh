@@ -23,6 +23,7 @@ namespace Sim
 
 		void Init();
 
+		// requires fluid, boundary, rigid particles in cell order from a preceding DataReOrder()
 		void Construct(const SimParams& params);
 
 		void Query_Count(const SimParams& params);

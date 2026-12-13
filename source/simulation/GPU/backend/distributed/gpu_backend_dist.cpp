@@ -753,6 +753,9 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	ReserveParticleFieldWithExtra(d_xVelR_, N_finalR, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_yVelR_, N_finalR, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_zVelR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_xVelPredR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_yVelPredR_, N_finalR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_zVelPredR_, N_finalR, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_xForceR_, N_finalR, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_yForceR_, N_finalR, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_zForceR_, N_finalR, 0, extraPct, stream_);

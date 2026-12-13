@@ -2103,21 +2103,22 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 		if (reOrderOwned || reOrderHalo)
 		{
 			// the solver step rewrites the other rigid particle fields before reading them
-			// (IDs reuse the sort's cell ID scratch, body IDs its order scratch, the other fields one local work buffer)
+			// (IDs reuse the sort's cell ID scratch, body IDs its order scratch)
 			ApplyPermutation(particleOrderR_, be_.idR_, compactCellBuildScratch_.cellIds, true);
 			ApplyPermutation(particleOrderR_, be_.bodyIdR_, compactCellBuildScratch_.particleOrder, true);
-			std::vector<float> workBufferR;
-			ApplyPermutation(particleOrderR_, be_.xPosR_, workBufferR, true);
-			ApplyPermutation(particleOrderR_, be_.yPosR_, workBufferR, true);
-			ApplyPermutation(particleOrderR_, be_.zPosR_, workBufferR, true);
-			ApplyPermutation(particleOrderR_, be_.xPosRelR_, workBufferR, true);
-			ApplyPermutation(particleOrderR_, be_.yPosRelR_, workBufferR, true);
-			ApplyPermutation(particleOrderR_, be_.zPosRelR_, workBufferR, true);
-			ApplyPermutation(particleOrderR_, be_.xVelR_, workBufferR, true);
-			ApplyPermutation(particleOrderR_, be_.yVelR_, workBufferR, true);
-			ApplyPermutation(particleOrderR_, be_.zVelR_, workBufferR, true);
-			ApplyPermutation(particleOrderR_, be_.volR_, workBufferR, true);
-			ApplyPermutation(particleOrderR_, be_.psiR_, workBufferR, true);
+
+			// WARN: the velPred buffers are stale here and used as work buffers
+			ApplyPermutation_Vec3(particleOrderR_,
+				be_.xPosR_, be_.yPosR_, be_.zPosR_,
+				be_.xVelPredR_, be_.yVelPredR_, be_.zVelPredR_);
+			ApplyPermutation_Vec3(particleOrderR_,
+				be_.xPosRelR_, be_.yPosRelR_, be_.zPosRelR_,
+				be_.xVelPredR_, be_.yVelPredR_, be_.zVelPredR_);
+			ApplyPermutation_Vec3(particleOrderR_,
+				be_.xVelR_, be_.yVelR_, be_.zVelR_,
+				be_.xVelPredR_, be_.yVelPredR_, be_.zVelPredR_);
+			ApplyPermutation(particleOrderR_, be_.volR_, be_.xVelPredR_);
+			ApplyPermutation(particleOrderR_, be_.psiR_, be_.xVelPredR_);
 
 			// the rigid body index lists name the old local indices
 			be_.particleOffsetsR_ByBody_.clear();

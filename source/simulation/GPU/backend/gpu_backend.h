@@ -807,6 +807,7 @@ namespace Sim
 				d_xPosR_.Size() != N_newR || d_yPosR_.Size() != N_newR || d_zPosR_.Size() != N_newR ||
 				d_xPosRelR_.Size() != N_newR || d_yPosRelR_.Size() != N_newR || d_zPosRelR_.Size() != N_newR ||
 				d_xVelR_.Size() != N_newR || d_yVelR_.Size() != N_newR || d_zVelR_.Size() != N_newR ||
+				d_xVelPredR_.Size() != N_newR || d_yVelPredR_.Size() != N_newR || d_zVelPredR_.Size() != N_newR ||
 				d_xForceR_.Size() != N_newR || d_yForceR_.Size() != N_newR || d_zForceR_.Size() != N_newR ||
 				d_volR_.Size() != N_newR || d_psiR_.Size() != N_newR ||
 				d_nbrCountRF_.Size() != N_newR || d_nbrCountRB_.Size() != N_newR ||
@@ -822,6 +823,7 @@ namespace Sim
 			d_xPosR_.Resize(N_R_); d_yPosR_.Resize(N_R_); d_zPosR_.Resize(N_R_);
 			d_xPosRelR_.Resize(N_R_); d_yPosRelR_.Resize(N_R_); d_zPosRelR_.Resize(N_R_);
 			d_xVelR_.Resize(N_R_); d_yVelR_.Resize(N_R_); d_zVelR_.Resize(N_R_);
+			d_xVelPredR_.Resize(N_R_); d_yVelPredR_.Resize(N_R_); d_zVelPredR_.Resize(N_R_);
 			d_xForceR_.Resize(N_R_); d_yForceR_.Resize(N_R_); d_zForceR_.Resize(N_R_);
 			d_volR_.Resize(N_R_); d_psiR_.Resize(N_R_);
 			d_nbrCountRF_.Resize(N_R_); d_nbrCountRB_.Resize(N_R_); d_nbrCountRR_.Resize(N_R_);
