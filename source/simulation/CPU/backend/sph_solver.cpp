@@ -170,7 +170,7 @@ void SimBackend_CPU::Step_IISPH(const SimParams& params)
 			xVelR, yVelR, zVelR,
 			volR,
 			neighborList,
-			sizeInvF, sizeSquF, kernelRadiusSqu,
+			sizeInvF, sizeSquF,
 			cubicSplineAlpha, massF, params.viscosityB, N_R_,
 			xForceR, yForceR, zForceR);
 
@@ -286,7 +286,7 @@ void SimBackend_CPU::Step_IISPH(const SimParams& params)
 			pressureF,
 			psiR,
 			neighborList,
-			sizeInvF, kernelRadiusSqu, cubicSplineAlpha, params.restDensity,
+			sizeInvF, cubicSplineAlpha, params.restDensity,
 			massF, params.pressGamma, N_R_,
 			xForceR, yForceR, zForceR);
 
@@ -484,7 +484,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 			xVelR, yVelR, zVelR,
 			volR,
 			neighborList,
-			sizeInvF, sizeSquF, kernelRadiusSqu,
+			sizeInvF, sizeSquF,
 			cubicSplineAlpha, massF, params.viscosityB, N_ownedR_,
 			xForceR, yForceR, zForceR);
 		benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_ForceAccumulation);
@@ -678,7 +678,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 			pressureF,
 			psiR,
 			neighborList,
-			sizeInvF, kernelRadiusSqu, cubicSplineAlpha, params.restDensity,
+			sizeInvF, cubicSplineAlpha, params.restDensity,
 			massF, params.pressGamma, N_ownedR_,
 			xForceR, yForceR, zForceR);
 
@@ -1183,7 +1183,7 @@ void CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
 	const float* RESTRICT volR,
 	const NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
 	const float particleSizeInvF, const float particleSizeSquF,
-	const float kernelRadiusSqu, const float cubicSplineAlpha,
+	const float cubicSplineAlpha,
 	const float massF, const float viscosityB,
 	const uint32_t N_R,
 	// destinations
@@ -1191,50 +1191,79 @@ void CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
 	float* RESTRICT yForceR,
 	float* RESTRICT zForceR)
 {
-	const float particleSizeSquEps = 0.01f * particleSizeSquF;
-	const float viscosityFacB = 10.0f * viscosityB;
+	const CPU::KernelConstants_CubicSpline_SIMD kernelConstants =
+		CPU::BuildKernelConstants_CubicSpline_SIMD(particleSizeInvF, cubicSplineAlpha);
+	const CPU::Float32xSIMD particleSizeSquEps = CPU::SetFloat32xSIMD(0.01f * particleSizeSquF);
+	const CPU::Float32xSIMD forceFacB = CPU::SetFloat32xSIMD(-massF * (10.0f * viscosityB));
 
 	// accumulate one force per rigid particle without atomics
 	tbb::parallel_for(
-		tbb::blocked_range<uint32_t>(0, N_R),
+		tbb::blocked_range<uint32_t>(0, neighborList.ChunkNumTotalRigid()),
 		[&](const tbb::blocked_range<uint32_t>& r)
 		{
-			for (uint32_t i = r.begin(); i != r.end(); i++)
+			for (uint32_t chunk = r.begin(); chunk != r.end(); chunk++)
 			{
-				float xForce = 0.0f;
-				float yForce = 0.0f;
-				float zForce = 0.0f;
+				const ChunkedSELLNeighborSpan_Read nbrRF = neighborList.RFChunk(chunk);
+				const uint32_t begin = nbrRF.begin;
+				const uint32_t end = std::min(nbrRF.end, N_R);
+				if (begin >= end) { continue; }
+
+				// one SELL chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
+				const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosR, begin, end);
+				const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosR, begin, end);
+				const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosR, begin, end);
+				const CPU::Float32xSIMD vxi = CPU::LoadFloat32xSIMDPartial(xVelR, begin, end);
+				const CPU::Float32xSIMD vyi = CPU::LoadFloat32xSIMDPartial(yVelR, begin, end);
+				const CPU::Float32xSIMD vzi = CPU::LoadFloat32xSIMDPartial(zVelR, begin, end);
+				const CPU::Float32xSIMD volRi = CPU::LoadFloat32xSIMDPartial(volR, begin, end);
+
+				CPU::Float32xSIMD xForce = CPU::ZeroFloat32xSIMD();
+				CPU::Float32xSIMD yForce = CPU::ZeroFloat32xSIMD();
+				CPU::Float32xSIMD zForce = CPU::ZeroFloat32xSIMD();
 
 				// RF viscosity reaction force
-				const NeighborSpan nbrRF = neighborList.RF(i);
-				for (uint32_t k = 0; k < nbrRF.N; k++)
 				{
-					const uint32_t j = nbrRF.data[k];
+					const CPU::UInt32xSIMD countRF = CPU::LoadUInt16AsUInt32xSIMD(nbrRF.counts + begin);
 
-					const float dx = xPosF[j] - xPosR[i];
-					const float dy = yPosF[j] - yPosR[i];
-					const float dz = zPosF[j] - zPosR[i];
-					const float dvx = xVelF[j] - xVelR[i];
-					const float dvy = yVelF[j] - yVelR[i];
-					const float dvz = zVelF[j] - zVelR[i];
+					for (uint32_t k = 0; k < nbrRF.pitch; k++)
+					{
+						// one SELL column stores neighbor k for all SIMD lanes
+						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countRF);
+						const CPU::UInt32xSIMD idxJ = nbrRF.LoadNeighborIdx32xSIMD(k);
 
-					float xkg, ykg, zkg;
-					KernelGradient_CubicSpline_Scalar(
-						dx, dy, dz, particleSizeInvF, kernelRadiusSqu,
-						cubicSplineAlpha, xkg, ykg, zkg);
+						const CPU::Float32xSIMD dx = CPU::GatherFloat32xSIMD(xPosF, idxJ) - xi;
+						const CPU::Float32xSIMD dy = CPU::GatherFloat32xSIMD(yPosF, idxJ) - yi;
+						const CPU::Float32xSIMD dz = CPU::GatherFloat32xSIMD(zPosF, idxJ) - zi;
+						const CPU::Float32xSIMD dvx = CPU::GatherFloat32xSIMD(xVelF, idxJ) - vxi;
+						const CPU::Float32xSIMD dvy = CPU::GatherFloat32xSIMD(yVelF, idxJ) - vyi;
+						const CPU::Float32xSIMD dvz = CPU::GatherFloat32xSIMD(zVelF, idxJ) - vzi;
 
-					const float dot = std::fmaf(dvx, dx, std::fmaf(dvy, dy, dvz * dz));
-					const float distSqu = std::fmaf(dx, dx, std::fmaf(dy, dy, dz * dz));
-					const float accCoeff = (volR[i] * dot) / (distSqu + particleSizeSquEps);
-					const float forceCoeff = -massF * viscosityFacB * accCoeff;
+						CPU::Float32xSIMD xkg;
+						CPU::Float32xSIMD ykg;
+						CPU::Float32xSIMD zkg;
+						CPU::KernelGradient_CubicSpline_SIMD(
+							dx, dy, dz, kernelConstants, xkg, ykg, zkg);
 
-					xForce = std::fmaf(forceCoeff, xkg, xForce);
-					yForce = std::fmaf(forceCoeff, ykg, yForce);
-					zForce = std::fmaf(forceCoeff, zkg, zForce);
+						const CPU::Float32xSIMD dot = xsimd::fma(dvx, dx,
+							xsimd::fma(dvy, dy, dvz * dz));
+						const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
+							xsimd::fma(dy, dy, dz * dz));
+						const CPU::Float32xSIMD accCoeff =
+							(volRi * dot) / (distSqu + particleSizeSquEps);
+						const CPU::Float32xSIMD forceCoeffMasked =
+							CPU::ZeroMaskedFloat32xSIMD(forceFacB * accCoeff, mask);
+
+						// padded lanes gathered valid indices but contribute zero
+						xForce = xsimd::fma(forceCoeffMasked, xkg, xForce);
+						yForce = xsimd::fma(forceCoeffMasked, ykg, yForce);
+						zForce = xsimd::fma(forceCoeffMasked, zkg, zForce);
+					}
 				}
-				xForceR[i] = xForce;
-				yForceR[i] = yForce;
-				zForceR[i] = zForce;
+
+				// final chunk may contain fewer than CPU::N_SIMD_WIDTH active particles
+				CPU::StoreFloat32xSIMDPartial(xForceR, begin, end, xForce);
+				CPU::StoreFloat32xSIMDPartial(yForceR, begin, end, yForce);
+				CPU::StoreFloat32xSIMDPartial(zForceR, begin, end, zForce);
 			}
 		},
 		tbb::auto_partitioner{}
@@ -1743,7 +1772,7 @@ void CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
 	const float* RESTRICT pressureF,
 	const float* RESTRICT psiR,
 	const NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
-	const float particleSizeInvF, const float kernelRadiusSqu,
+	const float particleSizeInvF,
 	const float cubicSplineAlpha, const float restDensity,
 	const float massF, const float pressGamma,
 	const uint32_t N_R,
@@ -1754,42 +1783,69 @@ void CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
 {
 	const float densiInvSqu = 1.0f / (restDensity * restDensity);
 	const float accCoeffB_outer = 2.0f * pressGamma * densiInvSqu;
+	const CPU::KernelConstants_CubicSpline_SIMD kernelConstants =
+		CPU::BuildKernelConstants_CubicSpline_SIMD(particleSizeInvF, cubicSplineAlpha);
+	const CPU::Float32xSIMD forceFacB = CPU::SetFloat32xSIMD(massF * accCoeffB_outer);
 
 	// accumulate the opposite pressure force from the RF neighbor relation
 	tbb::parallel_for(
-		tbb::blocked_range<uint32_t>(0, N_R),
+		tbb::blocked_range<uint32_t>(0, neighborList.ChunkNumTotalRigid()),
 		[&](const tbb::blocked_range<uint32_t>& r)
 		{
-			for (uint32_t i = r.begin(); i != r.end(); i++)
+			for (uint32_t chunk = r.begin(); chunk != r.end(); chunk++)
 			{
-				float xForce = 0.0f;
-				float yForce = 0.0f;
-				float zForce = 0.0f;
+				const ChunkedSELLNeighborSpan_Read nbrRF = neighborList.RFChunk(chunk);
+				const uint32_t begin = nbrRF.begin;
+				const uint32_t end = std::min(nbrRF.end, N_R);
+				if (begin >= end) { continue; }
+
+				// one SELL chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
+				const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosR, begin, end);
+				const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosR, begin, end);
+				const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosR, begin, end);
+				const CPU::Float32xSIMD forceFacBi = forceFacB * CPU::LoadFloat32xSIMDPartial(psiR, begin, end);
+
+				CPU::Float32xSIMD xForce = CPU::ZeroFloat32xSIMD();
+				CPU::Float32xSIMD yForce = CPU::ZeroFloat32xSIMD();
+				CPU::Float32xSIMD zForce = CPU::ZeroFloat32xSIMD();
 
 				// RF pressure reaction force
-				const NeighborSpan nbrRF = neighborList.RF(i);
-				for (uint32_t k = 0; k < nbrRF.N; k++)
 				{
-					const uint32_t j = nbrRF.data[k];
+					const CPU::UInt32xSIMD countRF = CPU::LoadUInt16AsUInt32xSIMD(nbrRF.counts + begin);
 
-					const float dx = xPosF[j] - xPosR[i];
-					const float dy = yPosF[j] - yPosR[i];
-					const float dz = zPosF[j] - zPosR[i];
+					for (uint32_t k = 0; k < nbrRF.pitch; k++)
+					{
+						// one SELL column stores neighbor k for all SIMD lanes
+						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countRF);
+						const CPU::UInt32xSIMD idxJ = nbrRF.LoadNeighborIdx32xSIMD(k);
 
-					float xkg, ykg, zkg;
-					KernelGradient_CubicSpline_Scalar(
-						dx, dy, dz, particleSizeInvF, kernelRadiusSqu,
-						cubicSplineAlpha, xkg, ykg, zkg);
+						const CPU::Float32xSIMD dx = CPU::GatherFloat32xSIMD(xPosF, idxJ) - xi;
+						const CPU::Float32xSIMD dy = CPU::GatherFloat32xSIMD(yPosF, idxJ) - yi;
+						const CPU::Float32xSIMD dz = CPU::GatherFloat32xSIMD(zPosF, idxJ) - zi;
 
-					const float forceCoeff = massF * accCoeffB_outer * psiR[i] * pressureF[j];
+						CPU::Float32xSIMD xkg;
+						CPU::Float32xSIMD ykg;
+						CPU::Float32xSIMD zkg;
+						CPU::KernelGradient_CubicSpline_SIMD(
+							dx, dy, dz, kernelConstants, xkg, ykg, zkg);
 
-					xForce = std::fmaf(forceCoeff, xkg, xForce);
-					yForce = std::fmaf(forceCoeff, ykg, yForce);
-					zForce = std::fmaf(forceCoeff, zkg, zForce);
+						const CPU::Float32xSIMD forceCoeffMasked = CPU::ZeroMaskedFloat32xSIMD(
+							forceFacBi * CPU::GatherFloat32xSIMD(pressureF, idxJ), mask);
+
+						// padded lanes gathered valid indices but contribute zero
+						xForce = xsimd::fma(forceCoeffMasked, xkg, xForce);
+						yForce = xsimd::fma(forceCoeffMasked, ykg, yForce);
+						zForce = xsimd::fma(forceCoeffMasked, zkg, zForce);
+					}
 				}
-				xForceR[i] += xForce;
-				yForceR[i] += yForce;
-				zForceR[i] += zForce;
+
+				// final chunk may contain fewer than CPU::N_SIMD_WIDTH active particles
+				CPU::StoreFloat32xSIMDPartial(
+					xForceR, begin, end, CPU::LoadFloat32xSIMDPartial(xForceR, begin, end) + xForce);
+				CPU::StoreFloat32xSIMDPartial(
+					yForceR, begin, end, CPU::LoadFloat32xSIMDPartial(yForceR, begin, end) + yForce);
+				CPU::StoreFloat32xSIMDPartial(
+					zForceR, begin, end, CPU::LoadFloat32xSIMDPartial(zForceR, begin, end) + zForce);
 			}
 		},
 		tbb::auto_partitioner{}

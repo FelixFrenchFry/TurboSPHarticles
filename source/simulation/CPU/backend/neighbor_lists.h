@@ -24,9 +24,6 @@
 static constexpr uint32_t N_PER_SCRATCH_INLINE_FF = 64;
 static constexpr uint32_t N_PER_SCRATCH_INLINE_FB = 48;
 static constexpr uint32_t N_PER_SCRATCH_INLINE_FR = 48;
-static constexpr uint32_t N_PER_SCRATCH_INLINE_RF = 48;
-static constexpr uint32_t N_PER_SCRATCH_INLINE_RB = 48;
-static constexpr uint32_t N_PER_SCRATCH_INLINE_RR = 48;
 
 namespace Sim
 {
@@ -240,9 +237,6 @@ namespace Sim
 		NeighborSpan FF(uint32_t i) const;
 		NeighborSpan FB(uint32_t i) const;
 		NeighborSpan FR(uint32_t i) const;
-		NeighborSpan RF(uint32_t i) const;
-		NeighborSpan RB(uint32_t i) const;
-		NeighborSpan RR(uint32_t i) const;
 
 		uint32_t CountFF(uint32_t i) const;
 		uint32_t CountFB(uint32_t i) const;
@@ -358,12 +352,6 @@ namespace Sim
 			uint32_t, N_PER_SCRATCH_INLINE_FB>> nbrScratchFB_;
 		mutable tbb::enumerable_thread_specific<boost::container::small_vector<
 			uint32_t, N_PER_SCRATCH_INLINE_FR>> nbrScratchFR_;
-		mutable tbb::enumerable_thread_specific<boost::container::small_vector<
-			uint32_t, N_PER_SCRATCH_INLINE_RF>> nbrScratchRF_;
-		mutable tbb::enumerable_thread_specific<boost::container::small_vector<
-			uint32_t, N_PER_SCRATCH_INLINE_RB>> nbrScratchRB_;
-		mutable tbb::enumerable_thread_specific<boost::container::small_vector<
-			uint32_t, N_PER_SCRATCH_INLINE_RR>> nbrScratchRR_;
 
 		// per-thread write blocks of the count-query, taken from the front of the dict pages
 		struct DictWriteBlock

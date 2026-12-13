@@ -182,7 +182,7 @@ namespace CPU
 		const float* RESTRICT volR,
 		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
 		float particleSizeInvF, float particleSizeSquF,
-		float kernelRadiusSqu, float cubicSplineAlpha,
+		float cubicSplineAlpha,
 		float massF, float viscosityB,
 		uint32_t N_R,
 		// destinations
@@ -200,7 +200,7 @@ namespace CPU
 		const float* RESTRICT pressureF,
 		const float* RESTRICT psiR,
 		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
-		float particleSizeInvF, float kernelRadiusSqu,
+		float particleSizeInvF,
 		float cubicSplineAlpha, float restDensity,
 		float massF, float pressGamma,
 		uint32_t N_R,

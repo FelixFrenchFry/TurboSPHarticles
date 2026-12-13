@@ -100,8 +100,8 @@ namespace Dist
 		.weightF = 72 + 24 + 6 + 8 + 35 + 5, // = 150
 		// fields, search
 		.weightB = 28 + 12, // = 40
-		// fields, search, CSR metadata, body index, reserved list entries
-		.weightR = 80 + 12 + 30 + 4 + 4 * (36 + 4 + 36) // = 430
+		// fields, search, counts, chunk headers, body index, RF + RB + RR lists
+		.weightR = 80 + 12 + 6 + 6 + 4 + 4 * 22 // = 196
 	};
 	inline constexpr ParticleTypeWeights MEMORY_PARTICLE_WEIGHTS_GPU
 	{
@@ -109,8 +109,8 @@ namespace Dist
 		.weightF = 72 + 6 + 2 + 4 + 20 + 5 + 73 + 8, // = 190
 		// fields, cells
 		.weightB = 28 + 2, // = 30
-		// fields, CSR metadata, sorted index, body index, list entries
-		.weightR = 68 + 30 + 4 + 4 + 4 * 22 // = 194
+		// fields, counts, chunk metadata, sorted index, body index, search arena, RF + RB + RR lists
+		.weightR = 68 + 6 + 2 + 4 + 4 + 27 + 4 * 22 // = 199
 	};
 
 	// estimated relative compute cost per particle

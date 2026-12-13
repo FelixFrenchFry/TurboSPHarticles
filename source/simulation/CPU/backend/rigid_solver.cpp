@@ -37,8 +37,10 @@ namespace
 		}
 
 		// RR contact neighbors
-		const Sim::NeighborSpan nbrRR = neighborList.RR(i);
-		for (uint32_t k = 0; k < nbrRR.N; k++) { function(nbrRR.data[k], false); }
+		const Sim::ChunkedSELLNeighborSpan_Read nbrRR = neighborList.RRChunk(i / CPU::N_SIMD_WIDTH);
+		const uint32_t lane = i % CPU::N_SIMD_WIDTH;
+		const uint32_t countRR = neighborList.CountRR(i);
+		for (uint32_t k = 0; k < countRR; k++) { function(nbrRR.ReadNeighborIdx(lane, k), false); }
 
 		// RB contact neighbors
 		if (!contactNeighbors.offsetsRB.empty())
@@ -105,10 +107,12 @@ bool CPU::BuildRigidBoundaryNeighbors(
 	bool hasRigidContact = false;
 	for (uint32_t i = 0; i < N_R; i++)
 	{
-		const Sim::NeighborSpan nbrRB = neighborList.RB(i);
+		const Sim::ChunkedSELLNeighborSpan_Read nbrRB = neighborList.RBChunk(i / CPU::N_SIMD_WIDTH);
+		const uint32_t lane = i % CPU::N_SIMD_WIDTH;
+		const uint32_t countRB = neighborList.CountRB(i);
 		if (offsetsRB.empty())
 		{
-			if (nbrRB.N == 0)
+			if (countRB == 0)
 			{
 				hasRigidContact = hasRigidContact || neighborList.CountRR(i) > 0;
 				continue;
@@ -116,9 +120,9 @@ bool CPU::BuildRigidBoundaryNeighbors(
 			offsetsRB.resize(static_cast<uint64_t>(N_R) + 1ull, 0);
 			offsetsBR.push_back(0);
 		}
-		for (uint32_t k = 0; k < nbrRB.N; k++)
+		for (uint32_t k = 0; k < countRB; k++)
 		{
-			const uint32_t localIdxB = nbrRB.data[k];
+			const uint32_t localIdxB = nbrRB.ReadNeighborIdx(lane, k);
 			const auto [it, inserted] = contactIdx_FromLocalIdxB.try_emplace(
 				localIdxB, static_cast<uint32_t>(localIdxsB.size()));
 			if (inserted)
