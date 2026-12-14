@@ -150,37 +150,37 @@ namespace Dist
 		.weightRR = 72 // 7.2 B
 	};
 
-	// estimated relative compute cost per particle
+	// estimated relative compute cost per particle plus per neighbor list entry, an FF neighbor costs 1
 	// NOTE: weights must be adjusted when the per-particle operations of the backends change
 	inline constexpr ParticleTypeWeights COMPUTE_PARTICLE_WEIGHTS_CPU
 	{
-		.weightF = 100,
-		.weightFF = 0,
-		.weightFB = 0,
-		.weightFR = 0,
-		.weightB = 5,
+		.weightF = 20,
+		.weightFF = 1,
+		.weightFB = 6,
+		.weightFR = 6,
+		.weightB = 6,
 		.weightBF = 0,
 		.weightBB = 0,
 		.weightBR = 0,
-		.weightR = 150,
-		.weightRF = 0,
-		.weightRB = 0,
-		.weightRR = 0
+		.weightR = 40,
+		.weightRF = 3,
+		.weightRB = 3,
+		.weightRR = 3
 	};
 	inline constexpr ParticleTypeWeights COMPUTE_PARTICLE_WEIGHTS_GPU
 	{
-		.weightF = 100,
-		.weightFF = 0,
-		.weightFB = 0,
-		.weightFR = 0,
+		.weightF = 30,
+		.weightFF = 1,
+		.weightFB = 3,
+		.weightFR = 3,
 		.weightB = 5,
 		.weightBF = 0,
 		.weightBB = 0,
 		.weightBR = 0,
-		.weightR = 150,
-		.weightRF = 0,
-		.weightRB = 0,
-		.weightRR = 0
+		.weightR = 125,
+		.weightRF = 2,
+		.weightRB = 1,
+		.weightRR = 3
 	};
 	static_assert(HasNoNeighborWeightsBoundary(MEMORY_PARTICLE_WEIGHTS_CPU) && HasNoNeighborWeightsBoundary(MEMORY_PARTICLE_WEIGHTS_GPU) &&
 		HasNoNeighborWeightsBoundary(COMPUTE_PARTICLE_WEIGHTS_CPU) && HasNoNeighborWeightsBoundary(COMPUTE_PARTICLE_WEIGHTS_GPU),
