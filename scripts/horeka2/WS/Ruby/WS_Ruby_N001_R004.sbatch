@@ -9,14 +9,14 @@
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=01:00:00
+#SBATCH --time=02:00:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
 
-# weak scaling: one baseline block per rank, placed side by side along w
+# weak scaling, each 3 m tile holds 4M F with ~500k B, each rank adds one floating cube of ~35k R
 profile="horeka2/WS"
-blockEdges=(200 400 600)
+tilesPerRank=(4 16 64)
 reps=2
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
@@ -51,7 +51,7 @@ echo "partition            = $SLURM_JOB_PARTITION"
 echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
 echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerGpu cores per rank)"
 echo "config profile       = $profile"
-echo "block edges          = ${blockEdges[*]} (one block per rank, $reps repetitions)"
+echo "tiles per rank       = ${tilesPerRank[*]} (3 m tiles of 4M fluid particles, $reps repetitions)"
 echo "halo modes           = ${haloModes[*]}"
 echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
 echo "working directory    = $(pwd)"
@@ -83,41 +83,33 @@ uptime
 ulimit -l -s -n
 echo ""
 
-# run (rank layouts outermost, repetitions interleaved over the block sizes, halo modes innermost)
+# run (rank layouts outermost, repetitions interleaved over the tile counts, halo modes innermost)
 rcAll=0
 for ranksPerNode in "${ranksPerNodeList[@]}"; do
 	N_ranks=$(( SLURM_NNODES * ranksPerNode ))
 	cpusPerRank=$coresPerGpu
-	N_blocks=$N_ranks
 
 	for rep in $(seq 1 "$reps"); do
-		for n in "${blockEdges[@]}"; do
-			edge=$(awk -v n="$n" 'BEGIN { printf "%.2f", n * 0.01 }')
-			tank=$(awk -v n="$n" 'BEGIN { printf "%.2f", 2 * n * 0.01 }')
-			width=$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", b * n * 0.01 }')
-			origin="[0.0,0.0,$(awk -v n="$n" -v b="$N_blocks" 'BEGIN { printf "%.2f", -0.5 * b * n * 0.01 }')]"
+		for tiles in "${tilesPerRank[@]}"; do
+			# generated tile profile per job, rank count, tiles per rank
+			tileProfile=$(printf "%s/tiles/J%s_R%04d_T%02d" "$profile" "$SLURM_JOB_ID" "$N_ranks" "$tiles")
+			if [ ! -f "configs/$tileProfile/params.json" ]; then
+				python3 scripts/horeka2/make_tile_basin.py --ranks "$N_ranks" --tiles-per-rank "$tiles" --profile "$tileProfile" || { rcAll=1; continue; }
+			fi
 
 			for halo in "${haloModes[@]}"; do
-				exportDir=$(printf "WS_Ruby_N%03d_R%03d_B%d_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$n" "$halo" "$rep")
+				exportDir=$(printf "WS_Ruby_N%03d_R%03d_T%02d_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$tiles" "$halo" "$rep")
 
-				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $edge x $edge x $width m, tank $tank x $tank x $width m ] ---"
+				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, $tiles tiles per rank ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
 					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 \
 					./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
-					-p "$profile" \
+					-p "$tileProfile" \
 					--sim backendType=GPU \
 					--sim maxThreadsSim="$cpusPerRank" \
 					--sim distHaloMode="$halo" \
 					--sim exportDir="$exportDir" \
-					--scene BreakingDam.fluid.origin="$origin" \
-					--scene BreakingDam.fluid.uLen="$edge" \
-					--scene BreakingDam.fluid.vLen="$edge" \
-					--scene BreakingDam.fluid.wLen="$width" \
-					--scene BreakingDam.container.origin="$origin" \
-					--scene BreakingDam.container.uLen="$tank" \
-					--scene BreakingDam.container.vLen="$tank" \
-					--scene BreakingDam.container.wLen="$width" \
 					"$@"
 				rc=$?
 				echo "run exit code        = $rc"
