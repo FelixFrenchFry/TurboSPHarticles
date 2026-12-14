@@ -4,9 +4,7 @@
 // external
 #include <cmath>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
-#include <fstream>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/mat3x3.hpp>
 #include <glm/vec3.hpp>
@@ -102,7 +100,8 @@ namespace Scene
 		ScenarioMgr& scenarioMgr,
 		const RigidMeshEntryConfig& cfg,
 		Sync::UniversalSimState& dst,
-		const Sim::SimParams& params)
+		const Sim::SimParams& params,
+		ObjMeshCache& meshCache)
 	{
 		const glm::mat3 scenarioOrientation =
 			scenarioMgr.MakeOrientation_FromEulerAngles(
@@ -118,13 +117,12 @@ namespace Scene
 		RigidBodyPhysicalProperties properties;
 		MeshSurfaceSamples sampling;
 
-		// keep mesh storage scoped to sampling
+		// keep the working copy of the mesh scoped to sampling
 		{
 			const std::filesystem::path modelDirectory =
 				std::filesystem::path(TSP_CONFIG_DIR).parent_path() /
 				"assets" / "models" / "rigid_meshes";
-			const ObjMeshLoader loader(modelDirectory);
-			TriangleSurfaceMesh mesh = loader.Load(cfg.modelFile);
+			TriangleSurfaceMesh mesh = meshCache.Load(modelDirectory, cfg.modelFile);
 
 			// scale the model before computing mass and inertia
 			ScaleToTargetExtent(mesh, cfg.modelTargetExtent);
@@ -245,25 +243,13 @@ namespace Scene
 		return cfg;
 	}
 
-	// try to resolve a rigid model nickname to a file path, optional source-to-canonical orientation,
-	// and optional mass properties
-	inline bool TryResolveRigidMeshModel(
-		const std::filesystem::path& modelsFile,
+	// try to resolve a rigid model nickname from a parsed catalog to a file path, optional
+	// source-to-canonical orientation, and optional mass properties
+	inline bool TryResolveRigidMeshModelFromCatalog(
+		const nlohmann::json& root,
 		RigidMeshEntryConfig& cfg,
 		const std::string& scenarioName)
 	{
-		std::ifstream in(modelsFile);
-		if (!in) { return false; }
-
-		nlohmann::json root;
-		try
-		{
-			in >> root;
-		}
-		catch (const std::exception&)
-		{
-			return false;
-		}
 		if (!root.contains("models") || !root["models"].is_object())
 		{
 			return false;
@@ -370,6 +356,17 @@ namespace Scene
 		return true;
 	}
 
+	// try to resolve a rigid model nickname after reading the catalog file
+	inline bool TryResolveRigidMeshModel(
+		const std::filesystem::path& modelsFile,
+		RigidMeshEntryConfig& cfg,
+		const std::string& scenarioName)
+	{
+		nlohmann::json root;
+		if (!TryReadJsonFile(modelsFile, root)) { return false; }
+		return TryResolveRigidMeshModelFromCatalog(root, cfg, scenarioName);
+	}
+
 	// reads independently placed mesh entries from a non-empty body array
 	inline std::vector<RigidMeshEntryConfig> LoadRigidMeshEntriesFromJson(
 		const nlohmann::json& j, const std::string& scenarioName)
@@ -392,9 +389,13 @@ namespace Scene
 		const std::filesystem::path modelCatalogPath =
 			std::filesystem::path(TSP_CONFIG_DIR).parent_path() /
 			"assets" / "models" / "rigid_models.json";
+
+		// one catalog read serves every entry, an unreadable catalog resolves none of them
+		nlohmann::json modelCatalog;
+		TryReadJsonFile(modelCatalogPath, modelCatalog);
 		for (RigidMeshEntryConfig& rigidMesh : rigidBodies)
 		{
-			if (TryResolveRigidMeshModel(modelCatalogPath, rigidMesh, scenarioName)) { continue; }
+			if (TryResolveRigidMeshModelFromCatalog(modelCatalog, rigidMesh, scenarioName)) { continue; }
 
 			throw std::runtime_error(
 				scenarioName + " rigid model '" + rigidMesh.modelName +

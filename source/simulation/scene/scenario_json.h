@@ -3,17 +3,40 @@
 
 // external
 #include <cmath>
+#include <exception>
+#include <filesystem>
+#include <fstream>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 
 
 namespace Scene
 {
+	// reads a whole JSON file, false for a missing or malformed file leaves out unchanged
+	inline bool TryReadJsonFile(const std::filesystem::path& path, nlohmann::json& out)
+	{
+		std::ifstream in(path);
+		if (!in) { return false; }
+
+		nlohmann::json parsed;
+		try
+		{
+			in >> parsed;
+		}
+		catch (const std::exception&)
+		{
+			return false;
+		}
+		out = std::move(parsed);
+		return true;
+	}
+
 	inline const nlohmann::json& ReadScenarioField(
 		const nlohmann::json& j, const char* field, const std::string& context)
 	{

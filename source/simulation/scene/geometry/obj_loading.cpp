@@ -158,4 +158,15 @@ namespace Scene
 		return mesh;
 	}
 
+	const TriangleSurfaceMesh& ObjMeshCache::Load(const std::filesystem::path& modelDirectory, const std::string& modelFile)
+	{
+		const std::string key = (modelDirectory / modelFile).string();
+		if (key != key_)
+		{
+			mesh_ = ObjMeshLoader(modelDirectory).Load(modelFile);
+			key_ = key;
+		}
+		return mesh_;
+	}
+
 } // namespace Scene

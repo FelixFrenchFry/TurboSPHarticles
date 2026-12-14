@@ -5,9 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
-#include <fstream>
 #include <glm/common.hpp>
 #include <glm/mat3x3.hpp>
 #include <glm/matrix.hpp>
@@ -108,7 +106,8 @@ namespace Scene
 		const BoundaryMeshEntryConfig& cfg,
 		const OBB& container,
 		Sync::UniversalSimState& dst,
-		const Sim::SimParams& params)
+		const Sim::SimParams& params,
+		ObjMeshCache& meshCache)
 	{
 		const glm::mat3 scenarioOrientation =
 			scenarioMgr.MakeOrientation_FromEulerAngles(
@@ -121,13 +120,12 @@ namespace Scene
 		MeshSurfaceSamples sampling;
 		glm::vec3 boundaryMeshCenterOfPosition;
 
-		// keep mesh storage scoped to sampling
+		// keep the working copy of the mesh scoped to sampling
 		{
 			const std::filesystem::path modelDirectory =
 				std::filesystem::path(TSP_CONFIG_DIR).parent_path() /
 				"assets" / "models" / "boundary_meshes";
-			const ObjMeshLoader loader(modelDirectory);
-			TriangleSurfaceMesh mesh = loader.Load(cfg.modelFile);
+			TriangleSurfaceMesh mesh = meshCache.Load(modelDirectory, cfg.modelFile);
 
 			// scale the model before centering it
 			const glm::vec3 boundsCenter = ScaleToTargetExtent(mesh, cfg.modelTargetExtent);
@@ -184,25 +182,13 @@ namespace Scene
 		return cfg;
 	}
 
-	// try to resolve a boundary model nickname to a file path, container alignment,
+	// try to resolve a boundary model nickname from a parsed catalog to a file path, container alignment,
 	// and optional source-to-canonical orientation
-	inline bool TryResolveBoundaryMeshModel(
-		const std::filesystem::path& modelsFile,
+	inline bool TryResolveBoundaryMeshModelFromCatalog(
+		const nlohmann::json& root,
 		BoundaryMeshEntryConfig& cfg,
 		const std::string& scenarioName)
 	{
-		std::ifstream in(modelsFile);
-		if (!in) { return false; }
-
-		nlohmann::json root;
-		try
-		{
-			in >> root;
-		}
-		catch (const std::exception&)
-		{
-			return false;
-		}
 		if (!root.contains("models") || !root["models"].is_object())
 		{
 			return false;
@@ -289,6 +275,17 @@ namespace Scene
 		return true;
 	}
 
+	// try to resolve a boundary model nickname after reading the catalog file
+	inline bool TryResolveBoundaryMeshModel(
+		const std::filesystem::path& modelsFile,
+		BoundaryMeshEntryConfig& cfg,
+		const std::string& scenarioName)
+	{
+		nlohmann::json root;
+		if (!TryReadJsonFile(modelsFile, root)) { return false; }
+		return TryResolveBoundaryMeshModelFromCatalog(root, cfg, scenarioName);
+	}
+
 	// reads independently placed mesh entries from a non-empty body array
 	inline std::vector<BoundaryMeshEntryConfig> LoadBoundaryMeshEntriesFromJson(
 		const nlohmann::json& j, const std::string& scenarioName)
@@ -311,9 +308,13 @@ namespace Scene
 		const std::filesystem::path modelCatalogPath =
 			std::filesystem::path(TSP_CONFIG_DIR).parent_path() /
 			"assets" / "models" / "boundary_models.json";
+
+		// one catalog read serves every entry, an unreadable catalog resolves none of them
+		nlohmann::json modelCatalog;
+		TryReadJsonFile(modelCatalogPath, modelCatalog);
 		for (BoundaryMeshEntryConfig& boundaryMesh : boundaryBodies)
 		{
-			if (TryResolveBoundaryMeshModel(modelCatalogPath, boundaryMesh, scenarioName)) { continue; }
+			if (TryResolveBoundaryMeshModelFromCatalog(modelCatalog, boundaryMesh, scenarioName)) { continue; }
 
 			throw std::runtime_error(
 				scenarioName + " boundary model '" + boundaryMesh.modelName +

@@ -26,4 +26,17 @@ namespace Scene
 		std::filesystem::path modelDirectory_;
 	};
 
+	// last loaded mesh of one scenario build, consecutive entries of one model file parse it once
+	class ObjMeshCache
+	{
+	public:
+
+		const TriangleSurfaceMesh& Load(const std::filesystem::path& modelDirectory, const std::string& modelFile);
+
+	private:
+
+		std::string key_;
+		TriangleSurfaceMesh mesh_;
+	};
+
 } // namespace Scene

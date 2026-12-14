@@ -55,14 +55,15 @@ namespace Scene
 				scenarioMgr_.BuildFluidBlock_OBB(fluid, dst, params);
 			}
 
+			ObjMeshCache meshCache;
 			for (const BoundaryMeshEntryConfig& boundaryMesh : cfg_.boundaryBodies)
 			{
-				BuildBoundaryMesh(scenarioMgr_, boundaryMesh, cfg_.container, dst, params);
+				BuildBoundaryMesh(scenarioMgr_, boundaryMesh, cfg_.container, dst, params, meshCache);
 			}
 
 			for (const RigidMeshEntryConfig& rigidMesh : cfg_.rigidBodies)
 			{
-				BuildRigidMesh(scenarioMgr_, rigidMesh, dst, params);
+				BuildRigidMesh(scenarioMgr_, rigidMesh, dst, params, meshCache);
 			}
 		}
 

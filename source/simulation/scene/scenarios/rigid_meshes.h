@@ -48,9 +48,10 @@ namespace Scene
 
 			scenarioMgr_.BuildFluidBlock_OBB(cfg_.fluid, dst, params);
 
+			ObjMeshCache meshCache;
 			for (const RigidMeshEntryConfig& rigidMesh : cfg_.rigidBodies)
 			{
-				BuildRigidMesh(scenarioMgr_, rigidMesh, dst, params);
+				BuildRigidMesh(scenarioMgr_, rigidMesh, dst, params, meshCache);
 			}
 		}
 

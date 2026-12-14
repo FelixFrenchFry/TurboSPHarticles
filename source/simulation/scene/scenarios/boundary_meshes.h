@@ -48,9 +48,10 @@ namespace Scene
 
 			scenarioMgr_.BuildFluidBlock_OBB(cfg_.fluid, dst, params);
 
+			ObjMeshCache meshCache;
 			for (const BoundaryMeshEntryConfig& boundaryMesh : cfg_.boundaryBodies)
 			{
-				BuildBoundaryMesh(scenarioMgr_, boundaryMesh, cfg_.container, dst, params);
+				BuildBoundaryMesh(scenarioMgr_, boundaryMesh, cfg_.container, dst, params, meshCache);
 			}
 		}
 
