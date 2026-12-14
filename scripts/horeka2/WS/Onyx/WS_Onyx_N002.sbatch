@@ -22,7 +22,10 @@ reps=2
 halo=0
 
 # loadBalanceWeightModel: MemoryHeur (estimated memory per particle type), ComputeHeur (estimated compute cost per particle type)
-weightModels=(MemoryHeur ComputeHeur)
+weightModels=(ComputeHeur)
+
+# loadBalanceTrigger: Periodic (every loadBalanceIntervalSteps), Imbalance (relative imbalance above loadBalanceThreshold)
+triggers=(Periodic Imbalance)
 
 # rank layouts: each run as its own job step on the same nodes (cores per node split evenly)
 ranksPerNodeList=(8)
@@ -54,6 +57,7 @@ echo "config profile       = $profile"
 echo "tiles per rank       = ${tilesPerRank[*]} (3 m tiles of 4M fluid particles, $reps repetitions)"
 echo "halo mode            = $halo"
 echo "weight models        = ${weightModels[*]}"
+echo "triggers             = ${triggers[*]}"
 echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
 echo "working directory    = $(pwd)"
 echo ""
@@ -82,7 +86,7 @@ uptime
 ulimit -l -s -n
 echo ""
 
-# run (rank layouts outermost, repetitions interleaved over the tile counts, weight models innermost)
+# run (rank layouts outermost, repetitions interleaved over the tile counts, weight models inside triggers innermost)
 rcAll=0
 for ranksPerNode in "${ranksPerNodeList[@]}"; do
 	N_ranks=$(( SLURM_NNODES * ranksPerNode ))
@@ -96,24 +100,27 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 				python3 scripts/horeka2/make_tile_basin.py --ranks "$N_ranks" --tiles-per-rank "$tiles" --profile "$tileProfile" || { rcAll=1; continue; }
 			fi
 
-			for weightModel in "${weightModels[@]}"; do
-				exportDir=$(printf "WS_Onyx_N%03d_R%03d_T%02d_H%d_%s_rep%d" "$SLURM_NNODES" "$N_ranks" "$tiles" "$halo" "$weightModel" "$rep")
+			for trigger in "${triggers[@]}"; do
+				for weightModel in "${weightModels[@]}"; do
+					exportDir=$(printf "WS_Onyx_N%03d_R%03d_T%02d_H%d_%s_%s_rep%d" "$SLURM_NNODES" "$N_ranks" "$tiles" "$halo" "$trigger" "$weightModel" "$rep")
 
-				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, weight model $weightModel, $tiles tiles per rank ] ---"
-				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
-				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
-					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 \
-					./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
-					-p "$tileProfile" \
-					--sim maxThreadsSim="$cpusPerRank" \
-					--sim distHaloMode="$halo" \
-					--sim loadBalanceWeightModel="$weightModel" \
-					--sim exportDir="$exportDir" \
-					"$@"
-				rc=$?
-				echo "run exit code        = $rc"
-				echo ""
-				if [ "$rc" -ne 0 ]; then rcAll=$rc; fi
+					echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, trigger $trigger, weight model $weightModel, $tiles tiles per rank ] ---"
+					echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
+					srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
+						--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 \
+						./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
+						-p "$tileProfile" \
+						--sim maxThreadsSim="$cpusPerRank" \
+						--sim distHaloMode="$halo" \
+						--sim loadBalanceTrigger="$trigger" \
+						--sim loadBalanceWeightModel="$weightModel" \
+						--sim exportDir="$exportDir" \
+						"$@"
+					rc=$?
+					echo "run exit code        = $rc"
+					echo ""
+					if [ "$rc" -ne 0 ]; then rcAll=$rc; fi
+				done
 			done
 		done
 	done
