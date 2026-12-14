@@ -637,6 +637,9 @@ namespace Sim
 		// scratch for pressure solver error sums, ceil(N_F / 256) entries -> one result
 		DeviceBuffer<PressureSolveErrorSums> d_pressureSolveErrorSumsPartials_;
 		DeviceBuffer<PressureSolveErrorSums> d_pressureSolveErrorSums_;
+		// pinned host copy of the error sums, read back while the next pressure acceleration runs
+		PressureSolveErrorSums* h_pressureSolveErrorSums_ = nullptr;
+		cudaEvent_t errorSumsReadback_ = nullptr;
 
 		// re-usable host staging buffers for export snapshot packing
 		// (reduces per-export allocations and allocator overhead)

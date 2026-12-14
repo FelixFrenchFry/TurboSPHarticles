@@ -68,6 +68,8 @@ SimBackend_GPU::SimBackend_GPU(
 	GPU::Check(cudaStreamCreate(&stream_), "cudaStreamCreate()");
 	GPU::Check(cudaEventCreate(&solverSyncInnerBegin_), "cudaEventCreate()");
 	GPU::Check(cudaEventCreate(&solverSyncInnerEnd_), "cudaEventCreate()");
+	GPU::Check(cudaEventCreateWithFlags(&errorSumsReadback_, cudaEventDisableTiming), "cudaEventCreateWithFlags()");
+	GPU::Check(cudaMallocHost(&h_pressureSolveErrorSums_, 2 * sizeof(PressureSolveErrorSums)), "cudaMallocHost()");
 	for (cudaEvent_t& ev : stageBenchEvents_)
 	{
 		GPU::Check(cudaEventCreate(&ev), "cudaEventCreate()");
@@ -98,6 +100,8 @@ SimBackend_GPU::~SimBackend_GPU()
 	}
 	if (solverSyncInnerBegin_) { GPU::Check(cudaEventDestroy(solverSyncInnerBegin_), "cudaEventDestroy()"); }
 	if (solverSyncInnerEnd_) { GPU::Check(cudaEventDestroy(solverSyncInnerEnd_), "cudaEventDestroy()"); }
+	if (errorSumsReadback_) { GPU::Check(cudaEventDestroy(errorSumsReadback_), "cudaEventDestroy()"); }
+	if (h_pressureSolveErrorSums_) { GPU::Check(cudaFreeHost(h_pressureSolveErrorSums_), "cudaFreeHost()"); }
 	if (stream_)
 	{
 		GPU::Check(cudaStreamDestroy(stream_), "cudaStreamDestroy()");
@@ -2195,6 +2199,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 		const bool isFixedIters = (params.solverTerminationCond == Base::SolverTerminationCond::FixedIters);
 		bool deferredReadFinalError = false;
+		// outer pressure acceleration launched ahead of the host error check, for the next iteration or the finalize
+		bool outerPressAccQueued = false;
 
 		while (N_globalF > 0) // Jacobi iteration loop
 		{
@@ -2234,7 +2240,11 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			}
 			else
 			{
-				computePressureAcceleration(outerChunkIdxs, N_outerChunks, N_workF, nullptr);
+				if (!outerPressAccQueued)
+				{
+					computePressureAcceleration(outerChunkIdxs, N_outerChunks, N_workF, nullptr);
+				}
+				outerPressAccQueued = false;
 
 				if (distributedStep)
 				{
@@ -2308,19 +2318,24 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 					break;
 				}
 
-				GPU::Copy_DeviceToHost(&errorSums, d_pressureSolveErrorSums_.Data(), 1, stream_);
-				PressureSolveErrorSums innerErrorSums{};
-				if (distributedStep)
+				GPU::Copy_DeviceToHost(
+					h_pressureSolveErrorSums_, d_pressureSolveErrorSums_.Data(), distributedStep ? 2 : 1, stream_);
+				GPU::Check(cudaEventRecord(errorSumsReadback_, stream_), "cudaEventRecord()");
+
+				// the next iteration or the finalize starts with the outer pressure acceleration
+				if (!computeFirstHaloLayerPressAcc)
 				{
-					GPU::Copy_DeviceToHost(&innerErrorSums, d_pressureSolveErrorSums_.Data() + 1, 1, stream_);
+					computePressureAcceleration(outerChunkIdxs, N_outerChunks, N_workF, nullptr);
+					outerPressAccQueued = true;
 				}
-				GPU::StreamSync(stream_);
+				GPU::Check(cudaEventSynchronize(errorSumsReadback_), "cudaEventSynchronize()");
+				errorSums = h_pressureSolveErrorSums_[0];
 
 				if (distributedStep)
 				{
-					errorSums.raw += innerErrorSums.raw;
-					errorSums.pos += innerErrorSums.pos;
-					errorSums.abs += innerErrorSums.abs;
+					errorSums.raw += h_pressureSolveErrorSums_[1].raw;
+					errorSums.pos += h_pressureSolveErrorSums_[1].pos;
+					errorSums.abs += h_pressureSolveErrorSums_[1].abs;
 
 					// make every rank use the same global convergence criterion
 					benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
@@ -2351,21 +2366,27 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 		// --- [ finalize pressure acceleration for integration ] ---------------------------------------
 
 		BeginStageBench(Bench::BenchOp::Pressure_Acceleration);
-		GPU::Launch_PressureAcceleration(
-			d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
-			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
-			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
-			d_pressureF_.Data(),
-			d_psiB_.Data(), d_psiR_.Data(),
-			d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
-			d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
-			d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
-			d_nbrChunkBaseIdx2FF_.Data(),
-			d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
-			d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
-			d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
-			N_workF, N_B_, N_R_, nullptr, 0, nullptr, stream_,
-			d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data());
+		// a queued outer pressure acceleration leaves only the inner chunks, which serial steps do not split off
+		if (!outerPressAccQueued || distributedStep)
+		{
+			GPU::Launch_PressureAcceleration(
+				d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
+				d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+				d_pressureF_.Data(),
+				d_psiB_.Data(), d_psiR_.Data(),
+				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+				d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
+				d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
+				d_nbrChunkBaseIdx2FF_.Data(),
+				d_nbrChunkFormatFF_.Data(), d_nbrChunkFormatFB_.Data(), d_nbrChunkFormatFR_.Data(),
+				d_nbrListDelta16FF_.Data(), d_nbrListDelta16FB_.Data(), d_nbrListDelta16FR_.Data(),
+				d_nbrListAbs32FF_.Data(), d_nbrListAbs32FB_.Data(), d_nbrListAbs32FR_.Data(),
+				N_workF, N_B_, N_R_,
+				outerPressAccQueued ? innerChunkIdxs : nullptr, outerPressAccQueued ? N_innerChunks : 0u,
+				nullptr, stream_,
+				d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data());
+		}
 		EndStageBench(Bench::BenchOp::Pressure_Acceleration);
 
 		if (N_RB_ > 0)
