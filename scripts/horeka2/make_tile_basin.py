@@ -176,14 +176,15 @@ def write_scenarios(path, scenario):
 def write_params(path):
     params = json.loads((CONFIG_DIR / BASE_PROFILE / "params.json").read_text(encoding="utf-8"))
     params["scenarioType"] = "BoundaryRigidMeshes"
-    path.write_text(json.dumps(params, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with path.open("w", encoding="utf-8", newline="\n") as out:
+        out.write(json.dumps(params, indent=2) + "\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ranks", type=int, required=True, help="rank count, a power of two")
     parser.add_argument("--tiles-per-rank", type=int, required=True, help="a square number, e.g. 1, 4, 16")
-    parser.add_argument("--profile", required=True, help="profile directory below configs/, letters and digits only, e.g. horeka2/WS/tiles/R0008T04")
+    parser.add_argument("--profile", required=True, help="profile directory below configs/, letters, digits and '_' only, e.g. horeka2/WS/tiles/R0008_T04")
     args = parser.parse_args()
 
     side = math.isqrt(args.tiles_per_rank)
