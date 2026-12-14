@@ -108,6 +108,16 @@
         "enclosedVolume": 2.139924,
         "watertight": true
       }
+    },
+    "TileWall": {
+      "file": "tile_wall.obj",
+      "metadata": {
+        "vertexCount": 8,
+        "triangleCount": 12,
+        "sourceExtent": [0.79, 0.6, 1.99],
+        "enclosedVolume": 0.9432600000000001,
+        "watertight": true
+      }
     }
   }
 }

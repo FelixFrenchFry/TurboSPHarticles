@@ -27,8 +27,8 @@ namespace Scene
 		// outer boundary container
 		OBB container;
 
-		// fluid block placed inside
-		OBB fluid;
+		// fluid blocks placed inside
+		std::vector<OBB> fluid;
 
 		// static single-layer sampled mesh boundaries
 		std::vector<BoundaryMeshEntryConfig> boundaryBodies;
@@ -50,7 +50,10 @@ namespace Scene
 		{
 			scenarioMgr_.BuildBoundaryContainer_OBB(cfg_.container, dst, params);
 
-			scenarioMgr_.BuildFluidBlock_OBB(cfg_.fluid, dst, params);
+			for (const OBB& fluid : cfg_.fluid)
+			{
+				scenarioMgr_.BuildFluidBlock_OBB(fluid, dst, params);
+			}
 
 			for (const BoundaryMeshEntryConfig& boundaryMesh : cfg_.boundaryBodies)
 			{
@@ -82,16 +85,32 @@ namespace Scene
 
 		cfg.container = ScenarioMgr::ParseOBBFromJson(
 			ReadScenarioObject(j, "container", "BoundaryRigidMeshes"), scenarioMgr, "BoundaryRigidMeshes.container");
-		cfg.fluid = ScenarioMgr::ParseOBBFromJson(
-			ReadScenarioObject(j, "fluid", "BoundaryRigidMeshes"), scenarioMgr, "BoundaryRigidMeshes.fluid");
+		// fluid holds one block object or a non-empty array of block objects
+		if (ReadScenarioField(j, "fluid", "BoundaryRigidMeshes").is_array())
+		{
+			const auto& fluidBlocks = ReadScenarioNonEmptyArray(j, "fluid", "BoundaryRigidMeshes");
+			for (size_t i = 0; i < fluidBlocks.size(); i++)
+			{
+				cfg.fluid.push_back(ScenarioMgr::ParseOBBFromJson(
+					fluidBlocks[i], scenarioMgr, "BoundaryRigidMeshes.fluid[" + std::to_string(i) + "]"));
+			}
+		}
+		else
+		{
+			cfg.fluid.push_back(ScenarioMgr::ParseOBBFromJson(
+				ReadScenarioObject(j, "fluid", "BoundaryRigidMeshes"), scenarioMgr, "BoundaryRigidMeshes.fluid"));
+		}
 
 		cfg.boundaryBodies = LoadBoundaryMeshEntriesFromJson(j, "BoundaryRigidMeshes");
 		cfg.rigidBodies = LoadRigidMeshEntriesFromJson(j, "BoundaryRigidMeshes");
 
 		// sanitize fluid lengths
-		cfg.fluid.uLen = std::min(std::max(0.0f, cfg.fluid.uLen), cfg.container.uLen);
-		cfg.fluid.vLen = std::min(std::max(0.0f, cfg.fluid.vLen), cfg.container.vLen);
-		cfg.fluid.wLen = std::min(std::max(0.0f, cfg.fluid.wLen), cfg.container.wLen);
+		for (OBB& fluid : cfg.fluid)
+		{
+			fluid.uLen = std::min(std::max(0.0f, fluid.uLen), cfg.container.uLen);
+			fluid.vLen = std::min(std::max(0.0f, fluid.vLen), cfg.container.vLen);
+			fluid.wLen = std::min(std::max(0.0f, fluid.wLen), cfg.container.wLen);
+		}
 
 		return cfg;
 	}

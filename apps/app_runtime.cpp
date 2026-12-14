@@ -98,11 +98,11 @@ namespace
 		if (p == "default") { return true; }
 		if (p.empty()) { return false; }
 
-		// letters and digits in segments separated by single '/', which keeps the path under /configs
+		// letters, digits, underscores in segments separated by single '/', which keeps the path under /configs
 		if (p.front() == '/' || p.back() == '/' || p.find("//") != std::string::npos) { return false; }
 		return std::all_of(p.begin(), p.end(), [](const char c)
 		{
-			return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/';
+			return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '/';
 		});
 	}
 
@@ -134,7 +134,7 @@ App::ParseResult App::ParseMainOptions(
 	MainOptions options{};
 
 	application.add_option("-p,--profile", options.profile,
-		"Name of configuration profile under /configs with 'A-Z', 'a-z', '0-9' and '/' between subdirectories, "
+		"Name of configuration profile under /configs with 'A-Z', 'a-z', '0-9', '_' and '/' between subdirectories, "
 		"matching an existing profile directory (e.g. 'A123', 'test' or 'horeka2/WSL001') or 'default'");
 	application.add_option("--sim", options.simOverrides,
 		"Override a simulation parameter using key=value (e.g. maxSteps=20000), "
@@ -165,8 +165,8 @@ App::ParseResult App::ParseMainOptions(
 	{
 		if (logErrors)
 		{
-			SPDLOG_ERROR("Invalid --profile arg '{}'. Use letters 'A-Z', 'a-z' and digits "
-				"'0-9' with '/' between subdirectories matching a profile directory, or leave empty for 'default'.",
+			SPDLOG_ERROR("Invalid --profile arg '{}'. Use letters 'A-Z', 'a-z', digits '0-9' and '_' "
+				"with '/' between subdirectories matching a profile directory, or leave empty for 'default'.",
 				options.profile);
 		}
 
