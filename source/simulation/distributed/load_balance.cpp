@@ -30,6 +30,9 @@ namespace
 
 	// evaluation after a rebalance that sees the redistribution into the new layout (the benchmarks are one step old)
 	constexpr uint32_t REBALANCE_FOLLOW_UP_EVALUATION = 2;
+
+	// share of a memory pool's capacity its ranks may fill
+	constexpr double MEMORY_BUDGET_SHARE = 0.9;
 }
 
 PeriodicTrigger::PeriodicTrigger(const uint32_t intervalSteps)
@@ -239,6 +242,9 @@ bool LoadBalanceMgr::Configure(
 	rebalanceTrigger_.reset();
 	weights_ = ParticleTypeWeightsOf(params.loadBalanceWeightModel, params.backendType);
 	cutFeedback_ = params.loadBalanceCutFeedback && params.domainDecompMethod == Base::DomainDecompMethod::AABB_Orb;
+	memoryLimit_ = params.loadBalanceMemoryLimit && params.domainDecompMethod == Base::DomainDecompMethod::AABB_Orb;
+	memoryCapacityBytes_ = memoryLimit_ ? Mem::QueryMemoryCapacityBytes() : 0;
+	latestLocalLoad_ = 0.0;
 	computeTimeSinceRebalanceNs_ = 0.0;
 	computeTimeSquaresSinceRebalance_ = 0.0;
 	N_computeTimeSamples_ = 0;
@@ -301,6 +307,7 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 		{
 			throw std::runtime_error("Load balance weight model produced an invalid rank load.");
 		}
+		latestLocalLoad_ = localLoad;
 	}
 	catch (const std::exception& ex)
 	{
@@ -435,6 +442,29 @@ bool LoadBalanceMgr::Rebalance(
 		N_computeTimeSamples_ = 0;
 	}
 
+	// ORB keeps every cut between whole memory pools within their budgets, a pool per compute node whose ranks
+	// are numbered contiguously, else a pool per rank with its share of the node
+	std::vector<RankMemorySample> memory_ByRank;
+	if (memoryLimit_)
+	{
+		const std::vector<int>& nodeId_ByRank = mpiContext.NodeId_ByRank();
+		const bool nodePools = mpiContext.LocalSize() == mpiContext.Size() || !NodeBeginRanksOf(nodeId_ByRank).empty();
+		const double poolBudgetBytes = MEMORY_BUDGET_SHARE * static_cast<double>(memoryCapacityBytes_) /
+			(nodePools ? 1.0 : static_cast<double>(mpiContext.LocalSize()));
+		mpiContext.AllGatherDouble(static_cast<double>(Mem::QueryProcessResidentBytes()), memoryBytes_ByRank_);
+		mpiContext.AllGatherDouble(latestLocalLoad_, latestLoad_ByRank_);
+		mpiContext.AllGatherDouble(poolBudgetBytes, poolBudgetBytes_ByRank_);
+		memory_ByRank.resize(memoryBytes_ByRank_.size());
+		for (int rank = 0; rank != mpiContext.Size(); rank++)
+		{
+			memory_ByRank[rank] = {
+				.memoryBytes = memoryBytes_ByRank_[rank],
+				.load = latestLoad_ByRank_[rank],
+				.poolId = nodePools ? nodeId_ByRank[rank] : rank,
+				.poolBudgetBytes = poolBudgetBytes_ByRank_[rank] };
+		}
+	}
+
 	// strategies with levels place every cut on histograms over its own node, summed across ranks level by level
 	bool repartitionedByLevels = false;
 	try
@@ -461,7 +491,7 @@ bool LoadBalanceMgr::Rebalance(
 				throw std::runtime_error("Load balancing level profile failed on a rank.");
 			}
 			mpiContext.AllReduceSumUint64s(weightBySlotAxisBin);
-		}, computeTimeNs_ByRank, computeTimeErrorNs_ByRank);
+		}, computeTimeNs_ByRank, computeTimeErrorNs_ByRank, memory_ByRank);
 		if (repartitionedByLevels)
 		{
 			if (!domainDecomp.IsValidForRankCount(mpiContext.Size()))

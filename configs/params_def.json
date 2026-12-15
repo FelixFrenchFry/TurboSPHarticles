@@ -40,6 +40,7 @@
   "loadBalanceForceSteps": 50,
   "loadBalanceIntervalSteps": 10,
   "loadBalanceCutFeedback": true,
+  "loadBalanceMemoryLimit": false,
   "loadBalanceThreshold": 0.05,
 
   "surfaceSamplingMinDistanceRatioB": 0.5,

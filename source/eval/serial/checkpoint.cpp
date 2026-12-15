@@ -49,7 +49,7 @@ namespace Export
 			for (const char* key : { "domainDecompMethod", "distHaloMode", "distHaloRadius",
 				"loadBalanceTrigger", "loadBalanceWeightModel",
 				"loadBalanceCooldownSteps", "loadBalanceForceSteps", "loadBalanceIntervalSteps",
-				"loadBalanceCutFeedback", "loadBalanceThreshold" })
+				"loadBalanceCutFeedback", "loadBalanceMemoryLimit", "loadBalanceThreshold" })
 			{
 				params.erase(key);
 			}

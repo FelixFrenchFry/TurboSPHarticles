@@ -36,7 +36,8 @@ namespace Dist
 		bool RepartitionByLevels(
 			const LevelProfileFn& levelProfile,
 			std::span<const double> computeTimeNs_ByRank,
-			std::span<const double> computeTimeErrorNs_ByRank) override;
+			std::span<const double> computeTimeErrorNs_ByRank,
+			std::span<const RankMemorySample> memory_ByRank) override;
 		void FillLookupData(DomainDecompLookupData& data) const override;
 
 	private:

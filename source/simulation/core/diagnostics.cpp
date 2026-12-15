@@ -281,6 +281,8 @@ namespace Sim
 			"loadBalanceIntervalSteps", params.loadBalanceIntervalSteps);
 		printf("%-*s = %s\n", N_CLI_SIM_PARAM_LABEL_CHARS,
 			"loadBalanceCutFeedback", params.loadBalanceCutFeedback ? "true" : "false");
+		printf("%-*s = %s\n", N_CLI_SIM_PARAM_LABEL_CHARS,
+			"loadBalanceMemoryLimit", params.loadBalanceMemoryLimit ? "true" : "false");
 		printf("%-*s = %.6f\n", N_CLI_SIM_PARAM_LABEL_CHARS,
 			"loadBalanceThreshold", params.loadBalanceThreshold);
 		printf("%-*s = [ %.3f / %.3f / %.3f ]\n", N_CLI_SIM_PARAM_LABEL_CHARS,

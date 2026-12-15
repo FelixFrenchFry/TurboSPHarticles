@@ -58,7 +58,7 @@ namespace
 		{
 			Dist::AccumulateOrbLevelProfile(
 				query, lattice.x, lattice.y, lattice.z, Dist::ParticleWeightView{ .weight = 1 }, weightBySlotAxisBin, "fluid");
-		}, times, errors);
+		}, times, errors, {});
 		ASSERT_TRUE(repartitioned);
 	}
 

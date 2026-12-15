@@ -10,6 +10,8 @@
 	#include <psapi.h>
 #elif defined(__linux__)
 	#include <cstdio>
+	#include <fstream>
+	#include <string>
 	#include <sys/resource.h>
 	#include <unistd.h>
 #endif
@@ -249,6 +251,73 @@ void Mem::ResetTrackedDeviceAllocationPeak() noexcept
 	N_peakDeviceAllocBytes.store(
 		N_deviceAllocBytes.load(std::memory_order_relaxed),
 		std::memory_order_relaxed);
+}
+
+uint64_t Mem::QueryProcessResidentBytes() noexcept
+{
+	return QueryProcessMemoryUsage().N_residentBytes;
+}
+
+uint64_t Mem::QueryMemoryCapacityBytes() noexcept
+{
+#if defined(_WIN32)
+	MEMORYSTATUSEX status{};
+	status.dwLength = sizeof(status);
+	if (!GlobalMemoryStatusEx(&status)) { return 0ull; }
+	return static_cast<uint64_t>(status.ullTotalPhys);
+#elif defined(__linux__)
+	const long N_pages = sysconf(_SC_PHYS_PAGES);
+	const long N_pageBytes = sysconf(_SC_PAGESIZE);
+	uint64_t N_capacityBytes = N_pages > 0 && N_pageBytes > 0
+		? static_cast<uint64_t>(N_pages) * static_cast<uint64_t>(N_pageBytes) : 0ull;
+
+	// cgroup limits from this process's group up to the root, the unified hierarchy (v2) or the memory controller (v1)
+	try
+	{
+		std::ifstream groups("/proc/self/cgroup");
+		std::string line;
+		while (std::getline(groups, line))
+		{
+			const uint64_t first = line.find(':');
+			const uint64_t second = first == std::string::npos ? std::string::npos : line.find(':', first + 1);
+			if (second == std::string::npos) { continue; }
+			const std::string controllers = line.substr(first + 1, second - first - 1);
+			std::string path = line.substr(second + 1);
+
+			std::string root, file;
+			if (controllers.empty())
+			{
+				root = "/sys/fs/cgroup";
+				file = "memory.max";
+			}
+			else if (("," + controllers + ",").find(",memory,") != std::string::npos)
+			{
+				root = "/sys/fs/cgroup/memory";
+				file = "memory.limit_in_bytes";
+			}
+			else { continue; }
+
+			while (true)
+			{
+				std::ifstream limitFile(root + (path == "/" ? std::string{} : path) + "/" + file);
+				uint64_t N_limitBytes = 0;
+				if (limitFile >> N_limitBytes && N_limitBytes > 0 && (N_capacityBytes == 0 || N_limitBytes < N_capacityBytes))
+				{
+					N_capacityBytes = N_limitBytes;
+				}
+				if (path.empty() || path == "/") { break; }
+				const uint64_t slash = path.find_last_of('/');
+				path = slash == 0 || slash == std::string::npos ? "/" : path.substr(0, slash);
+			}
+		}
+	}
+	catch (...)
+	{
+	}
+	return N_capacityBytes;
+#else
+	return 0ull;
+#endif
 }
 
 MemoryTracker::MemoryTracker(const Sim::SimParams& simParams)

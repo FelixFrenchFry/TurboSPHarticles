@@ -29,6 +29,15 @@ namespace Dist
 		std::vector<int> computeNodeBeginRanks{}; // first rank of every compute node after the first, empty for one node
 	};
 
+	// a rank's resident memory, its load in the current weights, plus the memory pool it draws from
+	struct RankMemorySample
+	{
+		double memoryBytes = 0.0;
+		double load = 0.0;
+		int poolId = 0;               // the ranks of a pool are numbered contiguously
+		double poolBudgetBytes = 0.0; // memory the whole pool may use (0 if unknown)
+	};
+
 	// first rank of every compute node after the first, from the node of every rank
 	// (empty if the ranks of some node are not numbered contiguously)
 	inline std::vector<int> NodeBeginRanksOf(const std::span<const int> nodeId_ByRank)
@@ -104,15 +113,17 @@ namespace Dist
 
 		// re-derives the rank subdomains by recursive bisection one tree level at a time, placing each cut
 		// on histograms over its own node (false for strategies without levels, which take the profile instead)
-		// (compute times per rank, if given, first move each cut's weight share toward its slower side)
+		// (optional compute times move each cut's share toward its slower side, optional memory samples then hold it in budget)
 		virtual bool RepartitionByLevels(
 			const LevelProfileFn& levelProfile,
 			std::span<const double> computeTimeNs_ByRank,
-			std::span<const double> computeTimeErrorNs_ByRank)
+			std::span<const double> computeTimeErrorNs_ByRank,
+			std::span<const RankMemorySample> memory_ByRank)
 		{
 			(void)levelProfile;
 			(void)computeTimeNs_ByRank;
 			(void)computeTimeErrorNs_ByRank;
+			(void)memory_ByRank;
 			return false;
 		}
 

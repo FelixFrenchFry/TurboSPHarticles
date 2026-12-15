@@ -314,6 +314,12 @@ namespace Mem
 	DeviceMemUsage GetTrackedDeviceAllocations() noexcept;
 	void ResetTrackedDeviceAllocationPeak() noexcept;
 
+	// resident memory of this process as the OS reports it (0 if unknown)
+	uint64_t QueryProcessResidentBytes() noexcept;
+
+	// memory this process may use, the physical memory lowered by the cgroup limits above the process (0 if unknown)
+	uint64_t QueryMemoryCapacityBytes() noexcept;
+
 	// helpers for computing memory usage of common data structures
 	template<class T, class Alloc>
 	inline MemUsage MemUsageOf_Vector(const std::vector<T, Alloc>& src)

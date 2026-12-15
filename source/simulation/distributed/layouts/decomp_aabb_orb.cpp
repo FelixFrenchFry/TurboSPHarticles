@@ -222,6 +222,24 @@ namespace
 		return true;
 	}
 
+	// bisection steps of the lowest passing share
+	constexpr int SHARE_BISECTION_STEPS = 50;
+
+	// lowest share in [0, 1] whose test passes, for a test that passes from some share on
+	template <typename Test>
+	double LowestPassingShare(const Test& passes)
+	{
+		if (passes(0.0)) { return 0.0; }
+		double failing = 0.0, passing = 1.0;
+		for (int i = 0; i != SHARE_BISECTION_STEPS; i++)
+		{
+			const double mid = 0.5 * (failing + passing);
+			if (passes(mid)) { passing = mid; }
+			else { failing = mid; }
+		}
+		return passing;
+	}
+
 } // namespace anonymous
 
 void Decomp_AABB_Orb::Build(const DomainDecompInput& input)
@@ -423,7 +441,8 @@ void Decomp_AABB_Orb::Repartition(
 bool Decomp_AABB_Orb::RepartitionByLevels(
 	const LevelProfileFn& levelProfile,
 	const std::span<const double> computeTimeNs_ByRank,
-	const std::span<const double> computeTimeErrorNs_ByRank)
+	const std::span<const double> computeTimeErrorNs_ByRank,
+	const std::span<const RankMemorySample> memory_ByRank)
 {
 	if (orbLayout_.RankCount() == 0)
 	{
@@ -522,6 +541,95 @@ bool Decomp_AABB_Orb::RepartitionByLevels(
 		}
 	}
 
+	// each cut between whole memory pools keeps the predicted memory of both sides within their budgets
+	// (weight moving across a cut carries the memory per weight of the side it leaves)
+	std::vector<double> splitShareScale_ByNode = lowerShareScale_ByNode;
+	if (memory_ByRank.size() == static_cast<uint64_t>(orbLayout_.RankCount()))
+	{
+		const int N_ranks = orbLayout_.RankCount();
+		const auto IsPoolEdge = [&](const int rank)
+		{
+			return rank == 0 || rank == N_ranks || memory_ByRank[rank - 1].poolId != memory_ByRank[rank].poolId;
+		};
+		const auto SumSide = [&](const int rankBegin, const int rankEnd, double& load, double& memory, double& budget)
+		{
+			for (int rank = rankBegin; rank != rankEnd; rank++)
+			{
+				load += memory_ByRank[rank].load;
+				memory += memory_ByRank[rank].memoryBytes;
+				if (IsPoolEdge(rank)) { budget += memory_ByRank[rank].poolBudgetBytes; }
+			}
+		};
+
+		// scales from the cuts above a subtree on its current load sum, likewise on its memory sum
+		std::vector<double> loadScale_ByNode(N_nodes, 1.0);
+		std::vector<double> memoryScale_ByNode(N_nodes, 1.0);
+		for (uint64_t nodeIdx = 0; nodeIdx != N_nodes; nodeIdx++)
+		{
+			const AABBOrbNode& node = nodes[nodeIdx];
+			if (node.lowerNode < 0) { continue; }
+
+			// children of a skipped cut keep the scales of their parent
+			loadScale_ByNode[node.lowerNode] = loadScale_ByNode[nodeIdx];
+			loadScale_ByNode[node.upperNode] = loadScale_ByNode[nodeIdx];
+			memoryScale_ByNode[node.lowerNode] = memoryScale_ByNode[nodeIdx];
+			memoryScale_ByNode[node.upperNode] = memoryScale_ByNode[nodeIdx];
+
+			const int rankMid = nodes[node.lowerNode].rankEnd;
+			if (!IsPoolEdge(node.rankBegin) || !IsPoolEdge(rankMid) || !IsPoolEdge(node.rankEnd)) { continue; }
+
+			double lowerLoad = 0.0, lowerMemory = 0.0, lowerBudget = 0.0;
+			double upperLoad = 0.0, upperMemory = 0.0, upperBudget = 0.0;
+			SumSide(node.rankBegin, rankMid, lowerLoad, lowerMemory, lowerBudget);
+			SumSide(rankMid, node.rankEnd, upperLoad, upperMemory, upperBudget);
+			lowerLoad *= loadScale_ByNode[nodeIdx];
+			upperLoad *= loadScale_ByNode[nodeIdx];
+			lowerMemory *= memoryScale_ByNode[nodeIdx];
+			upperMemory *= memoryScale_ByNode[nodeIdx];
+			if (!(lowerLoad > 0.0) || !(upperLoad > 0.0) || !(lowerMemory > 0.0) || !(upperMemory > 0.0) ||
+				!(lowerBudget > 0.0) || !(upperBudget > 0.0))
+			{
+				continue;
+			}
+
+			// predicted memory of each side for a weight share of the lower side, from the current share
+			const double currentShare = lowerLoad / (lowerLoad + upperLoad);
+			const auto LowerMemory = [&](const double share)
+			{
+				return share <= currentShare
+					? lowerMemory * share / currentShare
+					: lowerMemory + upperMemory * (share - currentShare) / (1.0 - currentShare);
+			};
+			const auto UpperMemory = [&](const double share)
+			{
+				return share >= currentShare
+					? upperMemory * (1.0 - share) / (1.0 - currentShare)
+					: upperMemory + lowerMemory * (currentShare - share) / currentShare;
+			};
+
+			// shares where both sides fit, else the one that fills both budgets equally
+			const double minShare = LowestPassingShare([&](const double share) { return UpperMemory(share) <= upperBudget; });
+			const double maxShare = 1.0 - LowestPassingShare(
+				[&](const double share) { return LowerMemory(1.0 - share) <= lowerBudget; });
+			const double rankShare = static_cast<double>(rankMid - node.rankBegin) / (node.rankEnd - node.rankBegin);
+			const double targetShare = rankShare * splitShareScale_ByNode[nodeIdx];
+			const double fittingShare = minShare <= maxShare
+				? std::clamp(targetShare, minShare, maxShare)
+				: LowestPassingShare(
+					[&](const double share) { return LowerMemory(share) / lowerBudget >= UpperMemory(share) / upperBudget; });
+			if (fittingShare != targetShare) { splitShareScale_ByNode[nodeIdx] = fittingShare / rankShare; }
+
+			// both children get the scales that this cut predicts for them
+			loadScale_ByNode[node.lowerNode] *= fittingShare / currentShare;
+			loadScale_ByNode[node.upperNode] *= (1.0 - fittingShare) / (1.0 - currentShare);
+			memoryScale_ByNode[node.lowerNode] *= LowerMemory(fittingShare) / lowerMemory;
+			memoryScale_ByNode[node.upperNode] *= UpperMemory(fittingShare) / upperMemory;
+		}
+
+		// a cut held back by memory keeps that share as its correction
+		if (computeTimeNs_ByRank.size() == static_cast<uint64_t>(N_ranks)) { lowerShareScale_ByNode = splitShareScale_ByNode; }
+	}
+
 	std::vector<int32_t> slot_ByNode(N_nodes, -1);
 	std::vector<uint64_t> activeNodes;
 	std::vector<float> binMin_BySlotAxis;
@@ -613,7 +721,7 @@ bool Decomp_AABB_Orb::RepartitionByLevels(
 				minSectionExtent,
 				orbLayout_.HaloRadius(),
 				SPLIT_AXIS_SWITCH_RATIO,
-				lowerShareScale_ByNode[nodeIdx],
+				splitShareScale_ByNode[nodeIdx],
 				split.axis,
 				split.position))
 			{

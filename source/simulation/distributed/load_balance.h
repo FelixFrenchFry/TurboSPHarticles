@@ -211,6 +211,14 @@ namespace Dist
 		std::vector<double> meanComputeTimeNs_ByRank_;
 		std::vector<double> meanComputeTimeErrorNs_ByRank_;
 
+		// memory limit state, the memory this rank's node may use, this rank's latest load plus every rank's sample
+		bool memoryLimit_ = false;
+		uint64_t memoryCapacityBytes_ = 0;
+		double latestLocalLoad_ = 0.0;
+		std::vector<double> memoryBytes_ByRank_;
+		std::vector<double> latestLoad_ByRank_;
+		std::vector<double> poolBudgetBytes_ByRank_;
+
 		// wall time of the latest rebalance on this rank
 		uint64_t lastRebalanceNs_ = 0;
 

@@ -41,6 +41,8 @@ if(ENABLE_MPI AND MPIEXEC_EXECUTABLE)
         "integration/domain_decomp_lookup_gpu.cpp"
         "integration/fluid_halo_exchange.cpp"
         "integration/orb_cut_feedback.cpp"
+        "integration/orb_node_alignment.cpp"
+        "integration/orb_memory_limit.cpp"
     )
     target_link_libraries(TSP_MPI_Tests PRIVATE TSP_D GTest::gtest)
 
