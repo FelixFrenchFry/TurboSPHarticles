@@ -1403,6 +1403,39 @@ void SimBackend_CPU::SynchronizeFluidParticleFlagsToHalos(
 	}
 }
 
+void SimBackend_CPU::BuildLoadProbeSegments()
+{
+	const Sim::SELLNeighborCount* countsFF = neighborList_->CountsFF();
+	const Sim::SELLNeighborCount* countsFB = neighborList_->CountsFB();
+	const Sim::SELLNeighborCount* countsFR = neighborList_->CountsFR();
+
+	// adds the lanes plus neighbor counts of each segment's chunks to its sample
+	const auto sumSegments = [&](const Dist::LoadProbeList list, const std::vector<uint32_t>& chunkIdxs)
+	{
+		const uint32_t N_chunks = static_cast<uint32_t>(chunkIdxs.size());
+		for (uint32_t seg = 0; seg != Dist::LOAD_PROBE_SEGMENTS_PER_LIST; seg++)
+		{
+			Dist::LoadProbeSegmentSample& sample = loadProbe_.Segment(list, seg);
+			const uint32_t segEnd = Dist::LoadProbeRecorder::SegmentBegin(N_chunks, seg + 1);
+			for (uint32_t pos = Dist::LoadProbeRecorder::SegmentBegin(N_chunks, seg); pos != segEnd; pos++)
+			{
+				const uint32_t begin = chunkIdxs[pos] * CPU::N_SIMD_WIDTH;
+				const uint32_t end = std::min(begin + CPU::N_SIMD_WIDTH, N_ownedF_);
+				for (uint32_t i = begin; i < end; i++)
+				{
+					sample.N_nbrsFF += countsFF[i];
+					sample.N_nbrsFB += countsFB[i];
+					sample.N_nbrsFR += countsFR[i];
+				}
+				sample.N_lanes += end > begin ? end - begin : 0;
+			}
+		}
+	};
+	sumSegments(Dist::LoadProbeList::Outer, outerFluidChunkIdxs_);
+	sumSegments(Dist::LoadProbeList::Inner, innerFluidChunkIdxs_);
+	sumSegments(Dist::LoadProbeList::Query, pressureAccChunkIdxs_);
+}
+
 void SimBackend_CPU::BuildDistributedSolverChunkIdxs(
 	const bool computeFirstHaloLayerPressAcc)
 {

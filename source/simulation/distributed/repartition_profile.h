@@ -186,12 +186,12 @@ namespace Dist
 		HasNoNeighborWeightsBoundary(COMPUTE_PARTICLE_WEIGHTS_CPU) && HasNoNeighborWeightsBoundary(COMPUTE_PARTICLE_WEIGHTS_GPU),
 		"B particles own no neighbor lists, their neighbor weights have to stay 0.");
 
-	// default weights of the weight model on the backend
+	// default weights of the weight model on the backend (ComputeFit starts from the compute weights)
 	inline ParticleTypeWeights ParticleTypeWeightsOf(
 		const Base::LoadBalanceWeightModel weightModel,
 		const Base::BackendType backendType)
 	{
-		const bool isCompute = weightModel == Base::LoadBalanceWeightModel::ComputeHeur;
+		const bool isCompute = weightModel != Base::LoadBalanceWeightModel::MemoryHeur;
 		if (backendType == Base::BackendType::GPU)
 		{
 			return isCompute ? COMPUTE_PARTICLE_WEIGHTS_GPU : MEMORY_PARTICLE_WEIGHTS_GPU;

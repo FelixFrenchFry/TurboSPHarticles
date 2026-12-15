@@ -186,7 +186,8 @@ namespace Base
 	enum class LoadBalanceWeightModel : uint8_t
 	{
 		MemoryHeur,         // 0 estimated memory per particle type
-		ComputeHeur         // 1 estimated compute cost per particle type
+		ComputeHeur,        // 1 estimated compute cost per particle type
+		ComputeFit          // 2 compute cost per particle type fitted from timed probe steps
 	};
 	constexpr const char* ToCString(const LoadBalanceWeightModel v) noexcept
 	{
@@ -196,6 +197,8 @@ namespace Base
 			return "MemoryHeur";
 		case LoadBalanceWeightModel::ComputeHeur:
 			return "ComputeHeur";
+		case LoadBalanceWeightModel::ComputeFit:
+			return "ComputeFit";
 		}
 		return "LoadBalanceWeightModel::<unknown>";
 	}

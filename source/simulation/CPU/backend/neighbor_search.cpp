@@ -1291,9 +1291,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 		// the distributed chunk indices are unique and ascending, a full list spans every chunk
 		be_.neighborList_->PrepareFluidCountWrite(N_chunks == N_totalChunks);
 
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, N_chunks),
-			[&](const tbb::blocked_range<uint32_t>& range)
+		const auto countFluidChunks = [&](const tbb::blocked_range<uint32_t>& range)
 			{
 				auto& queryMetaScratch = queryMetaScratch_.local();
 				const float* const RESTRICT xPosNbrF = xPosF;
@@ -1478,16 +1476,18 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 						{ cntLanesFB, minRefFB, maxRefFB },
 						{ cntLanesFR, minRefFR, maxRefFR });
 				}
-			},
-			tbb::auto_partitioner{}
-		);
+			};
+		// probe steps time the fluid source queries segment by segment
+		be_.loadProbe_.RunSegments(Dist::LoadProbeList::Query, N_chunks, &Dist::LoadProbeSegmentSample::queryNs,
+			[&](const uint32_t begin, const uint32_t end)
+		{
+			tbb::parallel_for(tbb::blocked_range<uint32_t>(begin, end), countFluidChunks, tbb::auto_partitioner{});
+		});
 
 		// rigid source queries, one SIMD chunk of rigid particles at a time
 		// (distributed steps leave the halo lanes without neighbors)
 		const uint32_t N_workR = be_.useDistributedStepWork_ ? be_.N_ownedR_ : N_R;
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, be_.neighborList_->ChunkNumTotalRigid()),
-			[&](const tbb::blocked_range<uint32_t>& range)
+		const auto countRigidChunks = [&](const tbb::blocked_range<uint32_t>& range)
 			{
 				auto& queryMetaScratch = queryMetaScratch_.local();
 				auto& rangesF = queryMetaScratch.rangesF;
@@ -1612,9 +1612,11 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 						{ cntLanesRB, minRefRB, maxRefRB },
 						{ cntLanesRR, minRefRR, maxRefRR });
 				}
-			},
-			tbb::auto_partitioner{}
-		);
+			};
+		be_.loadProbe_.RunRigid([&]()
+		{
+			tbb::parallel_for(tbb::blocked_range<uint32_t>(0, be_.neighborList_->ChunkNumTotalRigid()), countRigidChunks, tbb::auto_partitioner{});
+		});
 	}
 }
 
@@ -1646,9 +1648,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 			: N_totalChunks;
 		const CPU::Float32xSIMD kernelRadiusSquV = CPU::SetFloat32xSIMD(kernelRadiusSqu);
 
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, N_chunks),
-			[&](const tbb::blocked_range<uint32_t>& range)
+		const auto fillFluidChunks = [&](const tbb::blocked_range<uint32_t>& range)
 			{
 				auto& queryMetaScratch = queryMetaScratch_.local();
 				auto& rangesF = queryMetaScratch.rangesF;
@@ -1791,15 +1791,17 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 					be_.neighborList_->FinishFBChunkWrite(chunk, writtenFB);
 					be_.neighborList_->FinishFRChunkWrite(chunk, writtenFR);
 				}
-			},
-			tbb::auto_partitioner{}
-		);
+			};
+		// probe steps time the fluid source queries segment by segment
+		be_.loadProbe_.RunSegments(Dist::LoadProbeList::Query, N_chunks, &Dist::LoadProbeSegmentSample::queryNs,
+			[&](const uint32_t begin, const uint32_t end)
+		{
+			tbb::parallel_for(tbb::blocked_range<uint32_t>(begin, end), fillFluidChunks, tbb::auto_partitioner{});
+		});
 
 		// fill rigid source neighbors, one SIMD chunk of rigid particles at a time
 		const uint32_t N_workR = be_.useDistributedStepWork_ ? be_.N_ownedR_ : N_R;
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, be_.neighborList_->ChunkNumTotalRigid()),
-			[&](const tbb::blocked_range<uint32_t>& range)
+		const auto fillRigidChunks = [&](const tbb::blocked_range<uint32_t>& range)
 			{
 				auto& queryMetaScratch = queryMetaScratch_.local();
 				auto& rangesF = queryMetaScratch.rangesF;
@@ -1929,9 +1931,11 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 					be_.neighborList_->FinishRBChunkWrite(chunk, writtenRB);
 					be_.neighborList_->FinishRRChunkWrite(chunk, writtenRR);
 				}
-			},
-			tbb::auto_partitioner{}
-		);
+			};
+		be_.loadProbe_.RunRigid([&]()
+		{
+			tbb::parallel_for(tbb::blocked_range<uint32_t>(0, be_.neighborList_->ChunkNumTotalRigid()), fillRigidChunks, tbb::auto_partitioner{});
+		});
 	}
 }
 

@@ -19,6 +19,7 @@
 #include "source/eval/bench/benchmarks.h"
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/parameters_sim.h"
+#include "source/simulation/distributed/load_probe.h"
 #include "source/simulation/GPU/gpu_utils.h"
 #include "rigid_kernels.cuh"
 #include "statistics_kernels.cuh"
@@ -265,6 +266,8 @@ namespace Sim
 			const Dist::ParticleTypeWeights& weights,
 			uint32_t N_ownedF, uint32_t N_ownedR,
 			Dist::OwnedNeighborCountSums& sums) override;
+		void SetLoadProbeStep(bool probeStep) override { loadProbe_.Request(probeStep); }
+		const Dist::LoadProbeSamples& GetLoadProbeSamples() const override { return loadProbe_.Samples(); }
 
 		void ApplyParticleRedistribution(
 			const FluidRedistributionMutation& mutationF,
@@ -610,6 +613,7 @@ namespace Sim
 		uint32_t N_outerF_ = 0;
 		DeviceBuffer<uint32_t> d_outerFluidChunkIdxs_;
 		DeviceBuffer<uint32_t> d_innerFluidChunkIdxs_;
+		Dist::LoadProbeRecorder loadProbe_{};
 		uint32_t N_outerFluidChunks_ = 0;
 		uint32_t N_innerFluidChunks_ = 0;
 		DeviceBuffer<uint8_t> d_chunkFlagsScratch_;
