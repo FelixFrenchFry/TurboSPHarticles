@@ -9,16 +9,15 @@
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=01:00:00
+#SBATCH --time=03:45:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
 
-# strong scaling: fixed dam break scenes, fluid length x height x length in particles
+# strong scaling, fixed grids of 10 m tiles, each tile holds 125M F with ~5.5M B, one ship of ~1M R
 profile="horeka2/SS"
 sceneNames=(small medium big huge)
-sceneLengths=(1000 2000 4000 8000)
-sceneHeight=500
+sceneTiles=(4 16 64 256)
 reps=1
 
 # scenes above this fluid particle count per GPU (a quarter of the per node count) are skipped
@@ -58,7 +57,7 @@ echo "partition            = $SLURM_JOB_PARTITION"
 echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
 echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerGpu cores per rank)"
 echo "config profile       = $profile"
-echo "scenes               = ${sceneNames[*]} (lengths ${sceneLengths[*]}, height $sceneHeight, $reps repetitions)"
+echo "scenes               = ${sceneNames[*]} (${sceneTiles[*]} tiles of 125M fluid particles, $reps repetitions)"
 echo "halo modes           = ${haloModes[*]}"
 echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
 echo "working directory    = $(pwd)"
@@ -99,43 +98,34 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 	for rep in $(seq 1 "$reps"); do
 		for i in "${!sceneNames[@]}"; do
 			scene=${sceneNames[$i]}
-			n=${sceneLengths[$i]}
-			h=$sceneHeight
+			tiles=${sceneTiles[$i]}
 
-			N_particlesPerRank=$(( n * n * h / N_ranks ))
+			N_particlesPerRank=$(( tiles * 125000000 / N_ranks ))
 			if [ "$N_particlesPerRank" -gt "$maxParticlesPerRank" ]; then
 				echo "--- [ skip $scene: $N_particlesPerRank fluid particles per rank exceed $maxParticlesPerRank ] ---"
 				echo ""
 				continue
 			fi
 
-			length=$(awk -v n="$n" 'BEGIN { printf "%.2f", n * 0.01 }')
-			height=$(awk -v h="$h" 'BEGIN { printf "%.2f", h * 0.01 }')
-			tankLength=$(awk -v n="$n" 'BEGIN { printf "%.2f", 2 * n * 0.01 }')
-			tankHeight=$(awk -v h="$h" 'BEGIN { printf "%.2f", 2 * h * 0.01 }')
-			origin="[$(awk -v n="$n" 'BEGIN { printf "%.2f", -n * 0.01 }'),0.0,$(awk -v n="$n" 'BEGIN { printf "%.2f", -0.5 * n * 0.01 }')]"
+			# generated tile profile per job, tile count
+			tileProfile=$(printf "%s/tiles/J%s_T%03d" "$profile" "$SLURM_JOB_ID" "$tiles")
+			if [ ! -f "configs/$tileProfile/params.json" ]; then
+				python3 scripts/horeka2/make_tile_slope.py --tiles "$tiles" --profile "$tileProfile" || { rcAll=1; continue; }
+			fi
 
 			for halo in "${haloModes[@]}"; do
 				exportDir=$(printf "SS_Jade_N%03d_R%03d_%s_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$rep")
 
-				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, fluid $length x $height x $length m, tank $tankLength x $tankHeight x $length m ] ---"
+				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, $tiles tiles ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
 					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 \
 					./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
-					-p "$profile" \
+					-p "$tileProfile" \
 					--sim backendType=GPU \
 					--sim maxThreadsSim="$cpusPerRank" \
 					--sim distHaloMode="$halo" \
 					--sim exportDir="$exportDir" \
-					--scene BreakingDam.fluid.origin="$origin" \
-					--scene BreakingDam.fluid.uLen="$length" \
-					--scene BreakingDam.fluid.vLen="$height" \
-					--scene BreakingDam.fluid.wLen="$length" \
-					--scene BreakingDam.container.origin="$origin" \
-					--scene BreakingDam.container.uLen="$tankLength" \
-					--scene BreakingDam.container.vLen="$tankHeight" \
-					--scene BreakingDam.container.wLen="$length" \
 					"$@"
 				rc=$?
 				echo "run exit code        = $rc"
