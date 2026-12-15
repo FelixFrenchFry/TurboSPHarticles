@@ -509,8 +509,6 @@ namespace
 			std::vector<uint64_t>&) override {}
 		void SumOwnedNeighborCounts(
 			const Dist::ParticleTypeWeights&, uint32_t, uint32_t, Dist::OwnedNeighborCountSums&) override {}
-		void SetLoadProbeStep(bool) override {}
-		const Dist::LoadProbeSamples& GetLoadProbeSamples() const override { return loadProbeSamples_; }
 		void ApplyParticleRedistribution(
 			const Sim::FluidRedistributionMutation&,
 			const Sim::BoundaryRedistributionMutation*,
@@ -541,7 +539,6 @@ namespace
 	private:
 		Sync::RigidConstView rigidView_;
 		int rank_ = 0;
-		Dist::LoadProbeSamples loadProbeSamples_{};
 	};
 
 	enum class RigidViewFault : uint8_t

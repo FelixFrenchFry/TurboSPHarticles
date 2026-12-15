@@ -271,10 +271,6 @@ namespace Dist
 		bool boundaryRedistributionRequired_ = true;
 		FluidSolverSyncMgr fluidSolverSyncMgr_{};
 		LoadBalanceMgr loadBalanceMgr_{};
-		// a probe step's samples wait one step for its backend step time (the benchmarks are one step old)
-		bool loadProbeStepRequested_ = false;
-		bool loadProbeSamplePending_ = false;
-		LoadProbeRankSample pendingLoadProbeSample_{};
 		int loggedSlabSplitAxis_ = -1;
 
 		// distributed step preparation

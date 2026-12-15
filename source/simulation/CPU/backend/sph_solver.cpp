@@ -381,10 +381,6 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 	NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList = *neighborList_;
 
 	// --- [ neighbor search ] -----------------------------------------------------------------------
-	// probe steps time the source queries plus every solver chunk list segment by segment
-	// (the DoubleHalo pressure acceleration runs over halo chunks too, so its steps do not probe)
-
-	loadProbe_.BeginStep(!computeFirstHaloLayerPressAcc);
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Construction);
 	neighborSearch_->Construct(params);
@@ -402,26 +398,6 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 	neighborSearch_->Query_Fill(params);
 	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
 
-	// --- [ load probe ] ----------------------------------------------------------------------------
-
-	if (loadProbe_.Active()) { BuildLoadProbeSegments(); }
-	const auto computeChunks = [&](
-		const Dist::LoadProbeList list,
-		const std::vector<uint32_t>& chunkIdxs,
-		uint64_t Dist::LoadProbeSegmentSample::* sampleNs,
-		const auto& compute)
-	{
-		const std::span<const uint32_t> allChunkIdxs(chunkIdxs);
-		loadProbe_.RunSegments(list, static_cast<uint32_t>(chunkIdxs.size()), sampleNs, [&](const uint32_t begin, const uint32_t end)
-		{
-			compute(allChunkIdxs.subspan(begin, end - begin));
-		});
-	};
-	constexpr auto outer = Dist::LoadProbeList::Outer;
-	constexpr auto inner = Dist::LoadProbeList::Inner;
-	constexpr auto stepNs = &Dist::LoadProbeSegmentSample::stepNs;
-	constexpr auto solverNs = &Dist::LoadProbeSegmentSample::solverNs;
-
 	// --- [ density computations ] ------------------------------------------------------------------
 	// exported outer values are complete before Begin, inner work cannot require halo results,
 	// and every consumer of received values runs only after End
@@ -438,7 +414,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 			sizeInvF, kernelRadiusSqu, cubicSplineAlpha, massF, N_ownedF_,
 			densityF, chunkIdxs, true);
 	};
-	computeChunks(outer, outerFluidChunkIdxs_, stepNs, computeDensity);
+	computeDensity(outerFluidChunkIdxs_);
 	benchmarksTracker_.StopBench(Bench::BenchOp::Density_Computation);
 	BeginFluidFieldSync(
 		{ std::span<float>(densityF_.data(), N_F_), {}, {} }, 1,
@@ -447,7 +423,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 	benchmarksTracker_.StartBench(Bench::BenchOp::Density_Computation);
 	ComputeInnerFluidChunksWithSyncProgress([&]()
 	{
-		computeChunks(inner, innerFluidChunkIdxs_, stepNs, computeDensity);
+		computeDensity(innerFluidChunkIdxs_);
 	});
 	benchmarksTracker_.StopBench(Bench::BenchOp::Density_Computation);
 	EndFluidFieldSync();
@@ -480,7 +456,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 			params.gravity.x, params.gravity.y, params.gravity.z, N_ownedF_,
 			xVelPredF, yVelPredF, zVelPredF, chunkIdxs, true);
 	};
-	computeChunks(outer, outerFluidChunkIdxs_, stepNs, computeNonPressureAcceleration);
+	computeNonPressureAcceleration(outerFluidChunkIdxs_);
 	benchmarksTracker_.StopBench(Bench::BenchOp::NonPressure_Acceleration);
 	BeginFluidFieldSync(
 		{
@@ -493,7 +469,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 	benchmarksTracker_.StartBench(Bench::BenchOp::NonPressure_Acceleration);
 	ComputeInnerFluidChunksWithSyncProgress([&]()
 	{
-		computeChunks(inner, innerFluidChunkIdxs_, stepNs, computeNonPressureAcceleration);
+		computeNonPressureAcceleration(innerFluidChunkIdxs_);
 	});
 	benchmarksTracker_.StopBench(Bench::BenchOp::NonPressure_Acceleration);
 	EndFluidFieldSync();
@@ -501,19 +477,16 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 	if (N_RB_ > 0)
 	{
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
-		loadProbe_.RunRigid([&]()
-		{
-			CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
-				xPosF, yPosF, zPosF,
-				xPosR, yPosR, zPosR,
-				xVelF, yVelF, zVelF,
-				xVelR, yVelR, zVelR,
-				volR,
-				neighborList,
-				sizeInvF, sizeSquF,
-				cubicSplineAlpha, massF, params.viscosityB, N_ownedR_,
-				xForceR, yForceR, zForceR);
-		});
+		CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
+			xPosF, yPosF, zPosF,
+			xPosR, yPosR, zPosR,
+			xVelF, yVelF, zVelF,
+			xVelR, yVelR, zVelR,
+			volR,
+			neighborList,
+			sizeInvF, sizeSquF,
+			cubicSplineAlpha, massF, params.viscosityB, N_ownedR_,
+			xForceR, yForceR, zForceR);
 		benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_ForceAccumulation);
 	}
 
@@ -537,7 +510,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 			params.jacobiWarmStart, N_ownedF_,
 			sourceTermF, diagElemF, pressureF, chunkIdxs, true);
 	};
-	computeChunks(outer, outerFluidChunkIdxs_, stepNs, computeSourceAndDiagonal);
+	computeSourceAndDiagonal(outerFluidChunkIdxs_);
 	benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
 	BeginFluidFieldSync(
 		{ std::span<float>(pressureF_.data(), N_F_), {}, {} }, 1, params.distHaloMode,
@@ -545,7 +518,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
 	ComputeInnerFluidChunksWithSyncProgress([&]()
 	{
-		computeChunks(inner, innerFluidChunkIdxs_, stepNs, computeSourceAndDiagonal);
+		computeSourceAndDiagonal(innerFluidChunkIdxs_);
 	});
 	benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
 	EndFluidFieldSync();
@@ -591,11 +564,8 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 		}
 		else
 		{
-			computeChunks(outer, outerFluidChunkIdxs_, solverNs,
-				[&](const std::span<const uint32_t> chunkIdxs)
-			{
-				computePressureAcceleration(chunkIdxs, N_ownedF_, nullptr, affinityParts_->outer);
-			});
+			computePressureAcceleration(
+				outerFluidChunkIdxs_, N_ownedF_, nullptr, affinityParts_->outer);
 			benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 			BeginFluidFieldSync(
 				{
@@ -608,11 +578,8 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 			benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
 			ComputeInnerFluidChunksWithSyncProgress([&]()
 			{
-				computeChunks(inner, innerFluidChunkIdxs_, solverNs,
-					[&](const std::span<const uint32_t> chunkIdxs)
-				{
-					computePressureAcceleration(chunkIdxs, N_ownedF_, nullptr, affinityParts_->inner);
-				});
+				computePressureAcceleration(
+					innerFluidChunkIdxs_, N_ownedF_, nullptr, affinityParts_->inner);
 			});
 			benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 			EndFluidFieldSync();
@@ -620,7 +587,6 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 		}
 
 		N_solverIters_++;
-		loadProbe_.CountSolverIteration();
 
 		// fixed iterations only read the error sums of the last one
 		// (and iterations below minSolverIters cannot terminate, so they skip them too)
@@ -649,31 +615,17 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 			return errorSums;
 		};
 
-		PressureSolveErrorSums localErrorSums{};
-		computeChunks(outer, outerFluidChunkIdxs_, solverNs,
-			[&](const std::span<const uint32_t> chunkIdxs)
-		{
-			const PressureSolveErrorSums errorSums = updatePressure(chunkIdxs, affinityParts_->outer);
-			localErrorSums.raw += errorSums.raw;
-			localErrorSums.pos += errorSums.pos;
-			localErrorSums.abs += errorSums.abs;
-		});
+		PressureSolveErrorSums localErrorSums = updatePressure(
+			outerFluidChunkIdxs_, affinityParts_->outer);
 		benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 		BeginFluidFieldSync(
 			{ std::span<float>(pressureF_.data(), N_F_), {}, {} }, 1, params.distHaloMode,
 			Sim::FluidSolverSyncPhase::Pressure);
 		benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
-		PressureSolveErrorSums innerErrorSums{};
+		PressureSolveErrorSums innerErrorSums;
 		ComputeInnerFluidChunksWithSyncProgress([&]()
 		{
-			computeChunks(inner, innerFluidChunkIdxs_, solverNs,
-				[&](const std::span<const uint32_t> chunkIdxs)
-			{
-				const PressureSolveErrorSums errorSums = updatePressure(chunkIdxs, affinityParts_->inner);
-				innerErrorSums.raw += errorSums.raw;
-				innerErrorSums.pos += errorSums.pos;
-				innerErrorSums.abs += errorSums.abs;
-			});
+			innerErrorSums = updatePressure(innerFluidChunkIdxs_, affinityParts_->inner);
 		});
 		localErrorSums.raw += innerErrorSums.raw;
 		localErrorSums.pos += innerErrorSums.pos;
@@ -720,18 +672,15 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 	if (N_RB_ > 0)
 	{
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
-		loadProbe_.RunRigid([&]()
-		{
-			CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
-				xPosF, yPosF, zPosF,
-				xPosR, yPosR, zPosR,
-				pressureF,
-				psiR,
-				neighborList,
-				sizeInvF, cubicSplineAlpha, params.restDensity,
-				massF, params.pressGamma, N_ownedR_,
-				xForceR, yForceR, zForceR);
-		});
+		CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
+			xPosF, yPosF, zPosF,
+			xPosR, yPosR, zPosR,
+			pressureF,
+			psiR,
+			neighborList,
+			sizeInvF, cubicSplineAlpha, params.restDensity,
+			massF, params.pressGamma, N_ownedR_,
+			xForceR, yForceR, zForceR);
 
 		// reduce rigid particle forces into body force and torque
 		ReduceRigidParticleForcesToBody(RigidForceSource::Fluid);
@@ -749,8 +698,6 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 		xPosF, yPosF, zPosF,
 		xVelF, yVelF, zVelF);
 	benchmarksTracker_.StopBench(Bench::BenchOp::Particle_Integration);
-
-	loadProbe_.EndStep();
 
 	// rigid bodies are integrated after their forces are reduced across ranks
 }

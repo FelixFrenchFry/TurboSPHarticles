@@ -305,8 +305,6 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 					{ out = Base::LoadBalanceWeightModel::MemoryHeur; return true; }
 				if (s == "ComputeHeur")
 					{ out = Base::LoadBalanceWeightModel::ComputeHeur; return true; }
-				if (s == "ComputeFit")
-					{ out = Base::LoadBalanceWeightModel::ComputeFit; return true; }
 				return false;
 			}
 			else if (v.is_number_integer())
@@ -319,9 +317,6 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 					return true;
 				case 1:
 					out = Base::LoadBalanceWeightModel::ComputeHeur;
-					return true;
-				case 2:
-					out = Base::LoadBalanceWeightModel::ComputeFit;
 					return true;
 				default:
 					return false;

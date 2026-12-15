@@ -2341,59 +2341,12 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 		.redistributionTimeNs = redistributionNs
 	};
 	std::string failMsg{};
-	bool ok = true;
-
-	// the pending probe sample gets the compute time outside its timed runs, then every rank's sample feeds the fit
-	if (loadProbeSamplePending_)
-	{
-		LoadProbeRankSample& probeSample = pendingLoadProbeSample_;
-		uint64_t timedNs = probeSample.rigidNs;
-		for (const LoadProbeSegmentSample& segment : probeSample.segments) { timedNs += segment.stepNs + segment.solverNs + segment.queryNs; }
-		probeSample.remainderNs = localSample.computeTimeNs > timedNs ? localSample.computeTimeNs - timedNs : 0;
-		ok = loadBalanceMgr_.UpdateFitWeights(probeSample, mpiContext_, &failMsg);
-		loadProbeSamplePending_ = false;
-	}
-
-	// a probe step keeps its segment samples plus the counts of its own neighbor search
-	if (ok && loadProbeStepRequested_)
-	{
-		const LoadProbeSamples& probeSamples = distParticleBackend_->GetLoadProbeSamples();
-		ParticleTypeWeights everyList{};
-		everyList.weightFF = everyList.weightFB = everyList.weightFR = 1;
-		everyList.weightRF = everyList.weightRB = everyList.weightRR = 1;
-		OwnedNeighborCountSums probeNbrCounts{};
-		distParticleBackend_->SumOwnedNeighborCounts(everyList, particleStateF_.N_owned, particleStateR_.N_owned, probeNbrCounts);
-		pendingLoadProbeSample_ = LoadProbeRankSample
-		{
-			.segments = probeSamples.segments,
-			.N_ownedF = particleStateF_.N_owned,
-			.N_nbrsFF = probeNbrCounts.N_nbrsFF,
-			.N_nbrsFB = probeNbrCounts.N_nbrsFB,
-			.N_nbrsFR = probeNbrCounts.N_nbrsFR,
-			.N_ownedB = particleStateB_.N_owned,
-			.N_ownedR = particleStateR_.N_owned,
-			.N_nbrsRF = probeNbrCounts.N_nbrsRF,
-			.N_nbrsRB = probeNbrCounts.N_nbrsRB,
-			.N_nbrsRR = probeNbrCounts.N_nbrsRR,
-			.N_haloF = particleStateF_.N_halo,
-			.rigidNs = probeSamples.rigidNs,
-			.N_solverIters = probeSamples.N_solverIters,
-			.valid = probeSamples.valid ? 1u : 0u
-		};
-		loadProbeSamplePending_ = true;
-	}
-	loadProbeStepRequested_ = loadBalanceMgr_.ProbeNextStep();
-	distParticleBackend_->SetLoadProbeStep(loadProbeStepRequested_);
-
 	bool shouldRebalance = false;
-	if (ok)
-	{
-		ok = loadBalanceMgr_.EvaluateRebalanceTrigger(
-			localSample,
-			mpiContext_,
-			shouldRebalance,
-			&failMsg);
-	}
+	bool ok = loadBalanceMgr_.EvaluateRebalanceTrigger(
+		localSample,
+		mpiContext_,
+		shouldRebalance,
+		&failMsg);
 
 	// the backend bins its owned particle positions only when the domain gets repartitioned
 	if (ok && shouldRebalance)

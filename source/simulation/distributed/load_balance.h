@@ -12,7 +12,6 @@
 #include "source/base/enum_hub.h"
 #include "source/eval/memory/categories.h"
 #include "domain_decomp.h"
-#include "load_probe.h"
 
 
 
@@ -193,16 +192,6 @@ namespace Dist
 
 		bool Enabled() const { return rebalanceTrigger_ != nullptr; }
 
-		// counts the step just run in the current layout, true if the next step runs as a probe step of ComputeFit
-		bool ProbeNextStep();
-
-		// [ rank-reduced ] gathers the probe samples of every rank on the root rank, which fits the weights,
-		// then every rank moves its weights toward the broadcast fit
-		bool UpdateFitWeights(
-			const LoadProbeRankSample& localSample,
-			const MpiContext& mpiContext,
-			std::string* failMsg = nullptr);
-
 		// particle weights of the configured weight model
 		const ParticleTypeWeights& Weights() const { return weights_; }
 
@@ -212,13 +201,6 @@ namespace Dist
 
 		std::unique_ptr<IRebalanceTrigger> rebalanceTrigger_{ nullptr };
 		ParticleTypeWeights weights_ = MEMORY_PARTICLE_WEIGHTS_CPU;
-
-		// ComputeFit state, the fit itself lives on the root rank
-		bool fitWeights_ = false;
-		uint64_t N_layoutSteps_ = 0; // steps run since the launch or the latest rebalance
-		uint32_t N_fits_ = 0;
-		LoadProbeFit probeFit_{};
-		std::vector<LoadProbeRankSample> gatheredProbeSamples_;
 
 		// wall time of the latest rebalance on this rank
 		uint64_t lastRebalanceNs_ = 0;

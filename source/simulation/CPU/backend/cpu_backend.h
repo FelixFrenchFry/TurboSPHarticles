@@ -15,7 +15,6 @@
 #include "source/simulation/core/parameters_sim.h"
 #include "source/simulation/CPU/backend/distributed/fluid_solver_sync_lists.h"
 #include "source/simulation/CPU/backend/distributed/particle_routing.h"
-#include "source/simulation/distributed/load_probe.h"
 #include "neighbor_lists.h"
 #include "rigid_solver.h"
 
@@ -119,8 +118,6 @@ namespace Sim
 			const Dist::ParticleTypeWeights& weights,
 			uint32_t N_ownedF, uint32_t N_ownedR,
 			Dist::OwnedNeighborCountSums& sums) override;
-		void SetLoadProbeStep(bool probeStep) override { loadProbe_.Request(probeStep); }
-		const Dist::LoadProbeSamples& GetLoadProbeSamples() const override { return loadProbe_.Samples(); }
 
 		void ApplyParticleRedistribution(
 			const FluidRedistributionMutation& mutationF,
@@ -232,9 +229,6 @@ namespace Sim
 		// (this thread joins the computation once the exchange is complete)
 		void ComputeInnerFluidChunksWithSyncProgress(
 			const std::function<void()>& compute);
-		// splits the outer, inner, query fluid chunk lists into the probe segments, adding their lane plus
-		// neighbor count sums to the segment samples (the neighbor lists of the current step have to be filled)
-		void BuildLoadProbeSegments();
 
 		// overwrites halo flags with the values held by their owning ranks
 		void SynchronizeFluidParticleFlagsToHalos(
@@ -410,7 +404,6 @@ namespace Sim
 		std::vector<uint32_t> pressureAccChunkIdxs_;
 		std::vector<uint32_t> innerFluidChunkIdxs_;
 		std::vector<uint32_t> outerFluidChunkIdxs_;
-		Dist::LoadProbeRecorder loadProbe_{};
 		bool useDistributedParticleLayout_ = false;
 		// inverted particle re-order, kept between steps and handed to the solver sync
 		std::vector<uint32_t> newFluidLocalIdx_FromOldLocalIdx_;

@@ -27,12 +27,6 @@ namespace
 	// weight of the latest rebalance in the moving average of the rebalance cost
 	constexpr double REBALANCE_COST_AVERAGE_WEIGHT = 1.0 / 4.0;
 
-	// share of the way from the current weights to a new fit that each fit after the first moves them
-	constexpr double FIT_WEIGHT_STEP = 0.5;
-
-	// step of each layout that ComputeFit probes, the first one still fills caches plus grown buffers
-	constexpr uint64_t PROBE_LAYOUT_STEP = 2;
-
 	// evaluation after a rebalance that sees the redistribution into the new layout (the benchmarks are one step old)
 	constexpr uint32_t REBALANCE_FOLLOW_UP_EVALUATION = 2;
 }
@@ -243,10 +237,6 @@ bool LoadBalanceMgr::Configure(
 	// reset selected policies and the time measured averages
 	rebalanceTrigger_.reset();
 	weights_ = ParticleTypeWeightsOf(params.loadBalanceWeightModel, params.backendType);
-	fitWeights_ = params.loadBalanceWeightModel == Base::LoadBalanceWeightModel::ComputeFit;
-	N_layoutSteps_ = 0;
-	N_fits_ = 0;
-	probeFit_.Reset(weights_);
 	lastRebalanceNs_ = 0;
 	redistributionAvgNs_ = 0.0;
 	N_redistributionSamples_ = 0;
@@ -383,80 +373,6 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	return true;
 }
 
-bool LoadBalanceMgr::ProbeNextStep()
-{
-	N_layoutSteps_ += 1;
-	return Enabled() && fitWeights_ && N_layoutSteps_ + 1 == PROBE_LAYOUT_STEP;
-}
-
-bool LoadBalanceMgr::UpdateFitWeights(
-	const LoadProbeRankSample& localSample,
-	const MpiContext& mpiContext,
-	std::string* failMsg)
-{
-	if (failMsg) { failMsg->clear(); }
-
-	// the root fits on the gathered samples, the others contribute zeros to the broadcast sum
-	gatheredProbeSamples_.resize(mpiContext.IsRoot() ? static_cast<uint64_t>(mpiContext.Size()) : 1);
-	mpiContext.GatherBytesToRoot(
-		&localSample, static_cast<int>(sizeof(LoadProbeRankSample)),
-		gatheredProbeSamples_.data(), "load probe samples");
-
-	constexpr uint32_t N_WEIGHTS = 12;
-	std::array<double, N_WEIGHTS + 1> fitValues{};
-	if (mpiContext.IsRoot())
-	{
-		probeFit_.AddProbe(gatheredProbeSamples_);
-		ParticleTypeWeights fitted{};
-		LoadProbeFitReport report{};
-		if (probeFit_.Fit(fitted, report))
-		{
-			fitValues = {
-				1.0,
-				static_cast<double>(fitted.weightF), static_cast<double>(fitted.weightFF),
-				static_cast<double>(fitted.weightFB), static_cast<double>(fitted.weightFR),
-				static_cast<double>(fitted.weightB), static_cast<double>(fitted.weightBF),
-				static_cast<double>(fitted.weightBB), static_cast<double>(fitted.weightBR),
-				static_cast<double>(fitted.weightR), static_cast<double>(fitted.weightRF),
-				static_cast<double>(fitted.weightRB), static_cast<double>(fitted.weightRR) };
-			SPDLOG_INFO(
-				"[LoadProbeFit] fit {}, rows {}/{} segment, {} rank, rel rms {:.3f} segment, {:.3f} rank, speed spread {:.3f}, iters {}, "
-				"step ns {:.1f} {:.2f} {:.2f} {:.2f} outer {:.1f}, solver ns {:.1f} {:.2f} {:.2f} {:.2f} outer {:.1f}, "
-				"query ns {:.1f} {:.2f} {:.2f} {:.2f}, rigid ns {:.1f} {:.2f} {:.2f} {:.2f}, "
-				"remainder {:.3f} per step cost, {:.2f} ns per B, {:.4f} ns per R unit, {:.2f} ns per halo F, "
-				"weights F {} FF {} FB {} FR {} B {} R {} RF {} RB {} RR {}",
-				N_fits_ + 1, report.N_segmentRowsKept, report.N_segmentRows, report.N_rankRows,
-				report.segmentRelRms, report.rankRelRms, report.speedSpread, report.N_solverIters,
-				report.stepNsPerFeature[0], report.stepNsPerFeature[1], report.stepNsPerFeature[2], report.stepNsPerFeature[3],
-				report.stepNsPerFeature[4],
-				report.solverNsPerFeature[0], report.solverNsPerFeature[1], report.solverNsPerFeature[2], report.solverNsPerFeature[3],
-				report.solverNsPerFeature[4],
-				report.queryNsPerFeature[0], report.queryNsPerFeature[1], report.queryNsPerFeature[2], report.queryNsPerFeature[3],
-				report.rigidNsPerFeature[0], report.rigidNsPerFeature[1], report.rigidNsPerFeature[2], report.rigidNsPerFeature[3],
-				report.remainderPerStepCost, report.remainderNsPerB, report.remainderNsPerPriorUnitR, report.remainderNsPerHaloF,
-				fitted.weightF, fitted.weightFF, fitted.weightFB, fitted.weightFR, fitted.weightB,
-				fitted.weightR, fitted.weightRF, fitted.weightRB, fitted.weightRR);
-		}
-	}
-	mpiContext.AllReduceSumDoubles(fitValues, "load probe fit");
-	if (fitValues[0] == 0.0) { return true; }
-
-	// the first fit replaces the table, later fits move the weights halfway (integers, identical on every rank)
-	const std::array<uint64_t*, N_WEIGHTS> weights{
-		&weights_.weightF, &weights_.weightFF, &weights_.weightFB, &weights_.weightFR,
-		&weights_.weightB, &weights_.weightBF, &weights_.weightBB, &weights_.weightBR,
-		&weights_.weightR, &weights_.weightRF, &weights_.weightRB, &weights_.weightRR };
-	for (uint32_t k = 0; k != N_WEIGHTS; k++)
-	{
-		const double fitted = fitValues[k + 1];
-		const double current = static_cast<double>(*weights[k]);
-		*weights[k] = static_cast<uint64_t>(std::llround(N_fits_ == 0 ? fitted : current + FIT_WEIGHT_STEP * (fitted - current)));
-	}
-	weights_.weightF = std::max<uint64_t>(weights_.weightF, 1);
-	N_fits_ += 1;
-	return true;
-}
-
 bool LoadBalanceMgr::Rebalance(
 	Sim::I_DistributedParticleBackend& distParticleBackend,
 	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
@@ -476,7 +392,6 @@ bool LoadBalanceMgr::Rebalance(
 		lastRebalanceNs_ = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now() - rebalanceStart).count());
 		evaluationsUntilFollowUp_ = REBALANCE_FOLLOW_UP_EVALUATION;
-		N_layoutSteps_ = 0;
 		return ok;
 	};
 

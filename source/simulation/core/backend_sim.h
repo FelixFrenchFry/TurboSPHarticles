@@ -46,7 +46,6 @@ namespace Dist
 	struct OrbLevelProfileQuery;
 	struct ParticleTypeWeights;
 	struct OwnedNeighborCountSums;
-	struct LoadProbeSamples;
 
 } // namespace Dist
 
@@ -246,12 +245,6 @@ namespace Sim
 			const Dist::ParticleTypeWeights& weights,
 			uint32_t N_ownedF, uint32_t N_ownedR,
 			Dist::OwnedNeighborCountSums& sums) = 0;
-
-		// times the solver kernels of the next step per fluid chunk class (a probe step), or stops doing so
-		virtual void SetLoadProbeStep(bool probeStep) = 0;
-
-		// class samples of the latest probe step (invalid without one)
-		virtual const Dist::LoadProbeSamples& GetLoadProbeSamples() const = 0;
 
 		// compacts retained particles in place through the compaction moves of the latest routing, appends migration + halo particles
 		// (appended fluid particles carry only id, positions, velocities, and pressure, boundary particles stay put without mutationB)
