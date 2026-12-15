@@ -2,6 +2,7 @@
 #pragma once
 
 // external
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -25,7 +26,26 @@ namespace Dist
 		AABB globalBounds;
 		float haloRadius = 0.0f; // complete stored halo extent
 		int N_ranks = 1;
+		std::vector<int> computeNodeBeginRanks{}; // first rank of every compute node after the first, empty for one node
 	};
+
+	// first rank of every compute node after the first, from the node of every rank
+	// (empty if the ranks of some node are not numbered contiguously)
+	inline std::vector<int> NodeBeginRanksOf(const std::span<const int> nodeId_ByRank)
+	{
+		std::vector<int> computeNodeBeginRanks;
+		std::vector<int> seenNodeIds;
+		const int N_ranks = static_cast<int>(nodeId_ByRank.size());
+		for (int rank = 0; rank < N_ranks; rank++)
+		{
+			if (rank != 0 && nodeId_ByRank[rank] == nodeId_ByRank[rank - 1]) { continue; }
+			seenNodeIds.push_back(nodeId_ByRank[rank]);
+			if (rank != 0) { computeNodeBeginRanks.push_back(rank); }
+		}
+		std::sort(seenNodeIds.begin(), seenNodeIds.end());
+		if (std::adjacent_find(seenNodeIds.begin(), seenNodeIds.end()) != seenNodeIds.end()) { return {}; }
+		return computeNodeBeginRanks;
+	}
 
 	// one tree level of a recursive bisection repartition, the owned particles that reach an active node of the level
 	// add their weight to that node's per-axis histograms at [ (slot * 3 + axis) * N_binsPerAxis + bin ]

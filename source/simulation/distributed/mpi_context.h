@@ -66,6 +66,9 @@ namespace Dist
 		int LocalRank() const { return localRank_; }
 		int LocalSize() const { return N_localRanks_; }
 
+		// node of every rank, named by the lowest rank sharing it
+		const std::vector<int>& NodeId_ByRank() const { return nodeId_ByRank_; }
+
 		// collectives for MPI communication
 		void Barrier() const;
 		void BroadcastInt(int& value, int root = 0) const;
@@ -162,6 +165,7 @@ namespace Dist
 		int N_ranks_ = 1;
 		int localRank_ = 0;
 		int N_localRanks_ = 1;
+		std::vector<int> nodeId_ByRank_;
 		int rootRank_ = 0;
 		int threadSupport_ = MPI_THREAD_SINGLE;
 		std::string processorName_ = "unknown";

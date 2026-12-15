@@ -247,7 +247,8 @@ void Decomp_AABB_Orb::Build(const DomainDecompInput& input)
 	orbLayout.Build(
 		input.globalBounds,
 		input.haloRadius,
-		MakeUniformOrbNodes(input.globalBounds, input.N_ranks));
+		MakeUniformOrbNodes(input.globalBounds, input.N_ranks, input.computeNodeBeginRanks),
+		input.computeNodeBeginRanks);
 
 	// split boxes thinner than the halo radius reach past their direct neighbors
 	const glm::vec3 globalExtents = input.globalBounds.Extents();

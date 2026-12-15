@@ -199,6 +199,14 @@ MpiContext::MpiContext(
 		"MPI_Comm_split_type");
 	CheckMpiResult(MPI_Comm_rank(nodeComm, &localRank_), "MPI_Comm_rank");
 	CheckMpiResult(MPI_Comm_size(nodeComm, &N_localRanks_), "MPI_Comm_size");
+
+	// node of every rank, named by the lowest rank sharing it
+	int nodeId = rank_;
+	CheckMpiResult(MPI_Allreduce(MPI_IN_PLACE, &nodeId, 1, MPI_INT, MPI_MIN, nodeComm), "MPI_Allreduce");
+	nodeId_ByRank_.resize(static_cast<uint64_t>(N_ranks_));
+	CheckMpiResult(
+		MPI_Allgather(&nodeId, 1, MPI_INT, nodeId_ByRank_.data(), 1, MPI_INT, MPI_COMM_WORLD),
+		"MPI_Allgather");
 	CheckMpiResult(MPI_Comm_free(&nodeComm), "MPI_Comm_free");
 }
 

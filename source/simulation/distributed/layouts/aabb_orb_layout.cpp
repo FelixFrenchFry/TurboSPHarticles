@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <utility>
 
@@ -25,16 +26,36 @@ namespace
 	}
 
 	// append each parent before its children
-	int AppendOrbNodes(std::vector<AABBOrbNode>& nodes, const int rankBegin, const int rankEnd)
+	int AppendOrbNodes(
+		std::vector<AABBOrbNode>& nodes,
+		const int rankBegin,
+		const int rankEnd,
+		const std::span<const int> computeNodeBeginRanks)
 	{
 		const int nodeIdx = static_cast<int>(nodes.size());
 		nodes.push_back(AABBOrbNode{ .rankBegin = rankBegin, .rankEnd = rankEnd });
 		if (rankEnd - rankBegin == 1) { return nodeIdx; }
 
-		// the lower child holds the smaller half of an odd rank range
-		const int rankSplit = rankBegin + (rankEnd - rankBegin) / 2;
-		const int lowerNode = AppendOrbNodes(nodes, rankBegin, rankSplit);
-		const int upperNode = AppendOrbNodes(nodes, rankSplit, rankEnd);
+		// the lower child holds the smaller half of an odd rank range, while a range over several compute nodes
+		// splits at the node boundary closest to its middle (the lower one on ties)
+		int rankSplit = rankBegin + (rankEnd - rankBegin) / 2;
+		const auto innerBegin = std::upper_bound(computeNodeBeginRanks.begin(), computeNodeBeginRanks.end(), rankBegin);
+		const auto innerEnd = std::lower_bound(computeNodeBeginRanks.begin(), computeNodeBeginRanks.end(), rankEnd);
+		for (auto it = innerBegin; it != innerEnd; it++)
+		{
+			if (it == innerBegin ||
+				std::abs(2 * *it - rankBegin - rankEnd) < std::abs(2 * rankSplit - rankBegin - rankEnd))
+			{
+				rankSplit = *it;
+			}
+		}
+		// a boundary that leaves a side less than a third of the ranks gives way to the half split
+		if (3 * std::min(rankSplit - rankBegin, rankEnd - rankSplit) < rankEnd - rankBegin)
+		{
+			rankSplit = rankBegin + (rankEnd - rankBegin) / 2;
+		}
+		const int lowerNode = AppendOrbNodes(nodes, rankBegin, rankSplit, computeNodeBeginRanks);
+		const int upperNode = AppendOrbNodes(nodes, rankSplit, rankEnd, computeNodeBeginRanks);
 		nodes[nodeIdx].lowerNode = lowerNode;
 		nodes[nodeIdx].upperNode = upperNode;
 
@@ -42,17 +63,17 @@ namespace
 	}
 
 	// derive the same tree topology on every rank
-	std::vector<AABBOrbNode> MakeOrbNodeTopology(const int N_ranks)
+	std::vector<AABBOrbNode> MakeOrbNodeTopology(const int N_ranks, const std::span<const int> computeNodeBeginRanks)
 	{
 		std::vector<AABBOrbNode> nodes{};
 		nodes.reserve(2 * static_cast<uint64_t>(N_ranks) - 1);
-		AppendOrbNodes(nodes, 0, N_ranks);
+		AppendOrbNodes(nodes, 0, N_ranks, computeNodeBeginRanks);
 
 		return nodes;
 	}
 
 	// checks that the nodes form the tree shape of their root rank range
-	bool HasExpectedOrbTopology(const std::vector<AABBOrbNode>& nodes)
+	bool HasExpectedOrbTopology(const std::vector<AABBOrbNode>& nodes, const std::span<const int> computeNodeBeginRanks)
 	{
 		if (nodes.empty()) { return false; }
 		if (nodes.front().rankBegin != 0 || nodes.front().rankEnd <= 0) { return false; }
@@ -60,7 +81,7 @@ namespace
 		const int N_ranks = nodes.front().rankEnd;
 		if (nodes.size() != 2 * static_cast<uint64_t>(N_ranks) - 1) { return false; }
 
-		const std::vector<AABBOrbNode> expectedNodes = MakeOrbNodeTopology(N_ranks);
+		const std::vector<AABBOrbNode> expectedNodes = MakeOrbNodeTopology(N_ranks, computeNodeBeginRanks);
 		for (uint64_t nodeIdx = 0; nodeIdx != nodes.size(); nodeIdx++)
 		{
 			const AABBOrbNode& node = nodes[nodeIdx];
@@ -130,7 +151,10 @@ namespace
 
 } // namespace anonymous
 
-std::vector<AABBOrbNode> Dist::MakeUniformOrbNodes(const AABB& globalBounds, const int N_ranks)
+std::vector<AABBOrbNode> Dist::MakeUniformOrbNodes(
+	const AABB& globalBounds,
+	const int N_ranks,
+	const std::span<const int> computeNodeBeginRanks)
 {
 	if (!globalBounds.IsValid())
 	{
@@ -143,7 +167,7 @@ std::vector<AABBOrbNode> Dist::MakeUniformOrbNodes(const AABB& globalBounds, con
 			"Cannot make uniform bisection nodes for non-positive rank count.");
 	}
 
-	std::vector<AABBOrbNode> nodes = MakeOrbNodeTopology(N_ranks);
+	std::vector<AABBOrbNode> nodes = MakeOrbNodeTopology(N_ranks, computeNodeBeginRanks);
 	std::vector<AABB> nodeBounds(nodes.size());
 	nodeBounds.front() = globalBounds;
 
@@ -275,7 +299,8 @@ float Dist::MakeBalancedOrbSplitPosition(
 void AABBOrbLayout::Build(
 	const AABB& globalBounds,
 	const float haloRadius,
-	const std::vector<AABBOrbNode>& nodes)
+	const std::vector<AABBOrbNode>& nodes,
+	const std::span<const int> computeNodeBeginRanks)
 {
 	// validate inputs before building the layout
 	if (!globalBounds.IsValid())
@@ -287,7 +312,20 @@ void AABBOrbLayout::Build(
 		throw std::runtime_error("Cannot build AABBOrbLayout with negative halo radius.");
 	}
 
-	if (!HasExpectedOrbTopology(nodes))
+	// compute node boundaries rise strictly inside the rank range
+	std::vector<int> computeNodeBeginRanksCopy(computeNodeBeginRanks.begin(), computeNodeBeginRanks.end());
+	const int N_ranks = nodes.empty() ? 0 : nodes.front().rankEnd;
+	for (uint64_t i = 0; i != computeNodeBeginRanksCopy.size(); i++)
+	{
+		const int previousRank = i == 0 ? 0 : computeNodeBeginRanksCopy[i - 1];
+		if (computeNodeBeginRanksCopy[i] <= previousRank || computeNodeBeginRanksCopy[i] >= N_ranks)
+		{
+			throw std::runtime_error(
+				"Cannot build AABBOrbLayout with compute node boundaries outside of the rank range.");
+		}
+	}
+
+	if (!HasExpectedOrbTopology(nodes, computeNodeBeginRanksCopy))
 	{
 		throw std::runtime_error(
 			"Cannot build AABBOrbLayout with nodes that do not form the bisection tree of their ranks.");
@@ -308,6 +346,7 @@ void AABBOrbLayout::Build(
 	globalBounds_ = globalBounds;
 	rankSubdomains_ = std::move(rankSubdomains);
 	nodes_ = nodes;
+	computeNodeBeginRanks_ = std::move(computeNodeBeginRanksCopy);
 	haloRadius_ = haloRadius;
 }
 
@@ -326,7 +365,8 @@ void AABBOrbLayout::Rebuild(const std::vector<AABBOrbNode>& nodes)
 	Build(
 		globalBounds_,
 		haloRadius_,
-		nodes);
+		nodes,
+		computeNodeBeginRanks_);
 }
 
 const AABB& AABBOrbLayout::GlobalExtentAABB() const
@@ -381,7 +421,7 @@ bool AABBOrbLayout::IsValidForRankCount(const int N_ranks) const
 	if (!globalBounds_.IsValid()) { return false; }
 
 	// validate the stored tree before checking rank-local topology
-	if (!HasExpectedOrbTopology(nodes_)) { return false; }
+	if (!HasExpectedOrbTopology(nodes_, computeNodeBeginRanks_)) { return false; }
 	if (nodes_.front().rankEnd != N_ranks) { return false; }
 	if (!AreValidOrbSplits(globalBounds_, nodes_)) { return false; }
 

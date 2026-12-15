@@ -972,8 +972,16 @@ bool DistSimulationMgr::BuildDomainDecomp()
 		{
 			.globalBounds = globalBounds,
 			.haloRadius = simParams_.distHaloRadius,
-			.N_ranks = mpiContext_.Size()
+			.N_ranks = mpiContext_.Size(),
+			.computeNodeBeginRanks = NodeBeginRanksOf(mpiContext_.NodeId_ByRank())
 		};
+		if (input.computeNodeBeginRanks.empty() && mpiContext_.LocalSize() != mpiContext_.Size() &&
+			simParams_.domainDecompMethod == Base::DomainDecompMethod::AABB_Orb)
+		{
+			SPDLOG_WARN_MPI(
+				"The ranks of a compute node are not numbered contiguously, ORB splits rank ranges in halves.",
+				mpiContext_);
+		}
 
 		domainDecomp_->Build(input);
 

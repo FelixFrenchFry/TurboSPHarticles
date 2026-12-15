@@ -428,7 +428,8 @@ bool DistSimulationMgr::LoadCheckpoint(
 		{
 			.globalBounds = CheckpointBoundsFromJson(manifest.at("globalBounds")),
 			.haloRadius = simParams_.distHaloRadius,
-			.N_ranks = mpiContext_.Size()
+			.N_ranks = mpiContext_.Size(),
+			.computeNodeBeginRanks = NodeBeginRanksOf(mpiContext_.NodeId_ByRank())
 		};
 		domainDecomp_->Build(input);
 		if (!domainDecomp_->IsValidForRankCount(mpiContext_.Size()))

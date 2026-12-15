@@ -3,6 +3,7 @@
 
 // external
 #include <cstdint>
+#include <span>
 #include <vector>
 
 // internal
@@ -25,7 +26,10 @@ namespace Dist
 	};
 
 	// split the longest axis in proportion to each child's rank count
-	std::vector<AABBOrbNode> MakeUniformOrbNodes(const AABB& globalBounds, int N_ranks);
+	std::vector<AABBOrbNode> MakeUniformOrbNodes(
+		const AABB& globalBounds,
+		int N_ranks,
+		std::span<const int> computeNodeBeginRanks = {});
 
 	// split weight by rank count and honor the minimum width
 	float MakeBalancedOrbSplitPosition(
@@ -44,12 +48,15 @@ namespace Dist
 	{
 	public:
 
+		// rank ranges over several compute nodes split at the node boundary closest to their middle,
+		// unless it leaves a side less than a third of the ranks, which gives way to the half split
 		void Build(
 			const AABB& globalBounds,
 			float haloRadius,
-			const std::vector<AABBOrbNode>& nodes);
+			const std::vector<AABBOrbNode>& nodes,
+			std::span<const int> computeNodeBeginRanks = {});
 
-		// reuse the stored global bounds and halo radius
+		// reuse the stored global bounds, halo radius, compute node boundaries
 		void Rebuild(const std::vector<AABBOrbNode>& nodes);
 
 		const AABB& GlobalExtentAABB() const;
@@ -88,6 +95,7 @@ namespace Dist
 		AABB globalBounds_;
 		std::vector<AABBRankSubdomain> rankSubdomains_;
 		std::vector<AABBOrbNode> nodes_;
+		std::vector<int> computeNodeBeginRanks_;
 		float haloRadius_ = 0.0f;
 	};
 
