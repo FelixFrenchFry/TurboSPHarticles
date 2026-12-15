@@ -33,7 +33,10 @@ namespace Dist
 		void Repartition(
 			const DomainDecompRepartitionProfile& profile,
 			std::span<const double> loadByRank) override;
-		bool RepartitionByLevels(const LevelProfileFn& levelProfile) override;
+		bool RepartitionByLevels(
+			const LevelProfileFn& levelProfile,
+			std::span<const double> computeTimeNs_ByRank,
+			std::span<const double> computeTimeErrorNs_ByRank) override;
 		void FillLookupData(DomainDecompLookupData& data) const override;
 
 	private:
@@ -51,7 +54,20 @@ namespace Dist
 		static constexpr uint32_t LEVEL_BINS_PER_AXIS_MIN = 16;
 		static constexpr uint64_t LEVEL_BIN_BUDGET = 3ull * 256ull * 4096ull;
 
+		// step of a cut toward its balanced weight share per rebalance, halved when its time gap flips sign, grown otherwise
+		static constexpr double CUT_SHARE_STEP_MAX = 0.5;
+		static constexpr double CUT_SHARE_STEP_MIN = 0.05;
+		static constexpr double CUT_SHARE_STEP_SHRINK = 0.5;
+		static constexpr double CUT_SHARE_STEP_GROW = 1.2;
+
+		// smallest part of its rank share that a side of a cut keeps
+		static constexpr double CUT_SIDE_SHARE_MIN = 0.1;
+
 		AABBOrbLayout orbLayout_;
+		// share corrections of the cuts, moved by the measured compute times
+		std::vector<double> lowerShareScale_ByNode_; // scale of the lower weight share over its rank share
+		std::vector<double> shareStep_ByNode_;
+		std::vector<int8_t> lastGapSign_ByNode_; // sign of the last time gap, lower minus upper side
 	};
 
 } // namespace Dist

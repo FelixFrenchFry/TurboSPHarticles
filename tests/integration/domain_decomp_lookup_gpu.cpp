@@ -465,7 +465,7 @@ namespace
 			GPU::StreamSync(stream);
 			EXPECT_EQ(deviceBins, hostBins) << "level " << query.level;
 			weightBySlotAxisBin = hostBins;
-		});
+		}, {}, {});
 		EXPECT_TRUE(repartitioned);
 		EXPECT_EQ(N_levels, 3u);
 	}
@@ -820,7 +820,7 @@ namespace
 					query, boundary.x, boundary.y, boundary.z,
 					Dist::ParticleWeightsBoundary(Dist::MEMORY_PARTICLE_WEIGHTS_CPU),
 					weightBySlotAxisBin, "boundary");
-			});
+			}, {}, {});
 			EXPECT_TRUE(repartitioned);
 		}
 

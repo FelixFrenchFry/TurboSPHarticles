@@ -730,6 +730,11 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			}
 			params_.loadBalanceThreshold = threshold;
 		}
+
+		if (auto it = j.find("loadBalanceCutFeedback"); it != j.end())
+		{
+			params_.loadBalanceCutFeedback = it->get<bool>();
+		}
 	}
 
 	// --- [ surface sampling ] ----------------------------------------------------------------------
@@ -1181,6 +1186,7 @@ nlohmann::json Sim::ToJson(const SimParams& par)
 	j["loadBalanceCooldownSteps"] = par.loadBalanceCooldownSteps;
 	j["loadBalanceForceSteps"] = par.loadBalanceForceSteps;
 	j["loadBalanceIntervalSteps"] = par.loadBalanceIntervalSteps;
+	j["loadBalanceCutFeedback"] = par.loadBalanceCutFeedback;
 	j["loadBalanceThreshold"] = par.loadBalanceThreshold;
 
 	// --- [ surface sampling ] ----------------------------------------------------------------------

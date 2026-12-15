@@ -154,6 +154,7 @@ namespace
 		const float minSectionExtent,
 		const float haloRadius,
 		const float splitAxisSwitchRatio,
+		const double lowerShareScale,
 		int& splitAxis,
 		float& splitPosition)
 	{
@@ -180,7 +181,8 @@ namespace
 				bounds.min[axis], bounds.max[axis],
 				N_lowerRanks,
 				N_nodeRanks,
-				minSectionExtent);
+				minSectionExtent,
+				lowerShareScale);
 			cutHaloWeights[axis] = CutHaloWeight(
 				axisWeightByBin[axis],
 				axisMin[axis], axisMax[axis],
@@ -209,10 +211,10 @@ namespace
 			}
 		}
 
-		// prefer the current axis to limit particle migration
+		// prefer the current axis to limit particle migration, a cut with a share correction keeps it
 		splitAxis = currentAxis;
 		if (!splittableAxes[splitAxis] ||
-			splitAxisSwitchRatio * cutHaloWeights[cheapestAxis] < cutHaloWeights[splitAxis])
+			(lowerShareScale == 1.0 && splitAxisSwitchRatio * cutHaloWeights[cheapestAxis] < cutHaloWeights[splitAxis]))
 		{
 			splitAxis = cheapestAxis;
 		}
@@ -263,6 +265,11 @@ void Decomp_AABB_Orb::Build(const DomainDecompInput& input)
 	}
 
 	orbLayout_ = std::move(orbLayout);
+
+	// reset the share corrections of the cuts
+	lowerShareScale_ByNode_.clear();
+	shareStep_ByNode_.clear();
+	lastGapSign_ByNode_.clear();
 }
 
 const AABB& Decomp_AABB_Orb::GlobalExtentAABB() const
@@ -385,6 +392,7 @@ void Decomp_AABB_Orb::Repartition(
 			minSectionExtent,
 			orbLayout_.HaloRadius(),
 			SPLIT_AXIS_SWITCH_RATIO,
+			1.0,
 			splitAxis,
 			splitPosition))
 		{
@@ -411,7 +419,10 @@ void Decomp_AABB_Orb::Repartition(
 	orbLayout_.Rebuild(nodes);
 }
 
-bool Decomp_AABB_Orb::RepartitionByLevels(const LevelProfileFn& levelProfile)
+bool Decomp_AABB_Orb::RepartitionByLevels(
+	const LevelProfileFn& levelProfile,
+	const std::span<const double> computeTimeNs_ByRank,
+	const std::span<const double> computeTimeErrorNs_ByRank)
 {
 	if (orbLayout_.RankCount() == 0)
 	{
@@ -444,6 +455,71 @@ bool Decomp_AABB_Orb::RepartitionByLevels(const LevelProfileFn& levelProfile)
 	}
 	std::vector<AABB> nodeBounds(N_nodes);
 	nodeBounds.front() = globalBounds;
+
+	// share corrections of the cuts, committed only with the new layout
+	if (lowerShareScale_ByNode_.size() != N_nodes)
+	{
+		lowerShareScale_ByNode_.assign(N_nodes, 1.0);
+		shareStep_ByNode_.assign(N_nodes, CUT_SHARE_STEP_MAX);
+		lastGapSign_ByNode_.assign(N_nodes, 0);
+	}
+	std::vector<double> lowerShareScale_ByNode = lowerShareScale_ByNode_;
+	std::vector<double> shareStep_ByNode = shareStep_ByNode_;
+	std::vector<int8_t> lastGapSign_ByNode = lastGapSign_ByNode_;
+
+	// each cut moves its lower weight share toward the one that equalizes the mean compute time per rank of its sides
+	if (computeTimeNs_ByRank.size() == static_cast<uint64_t>(orbLayout_.RankCount()))
+	{
+		const bool hasErrors = computeTimeErrorNs_ByRank.size() == computeTimeNs_ByRank.size();
+		for (uint64_t nodeIdx = 0; nodeIdx != N_nodes; nodeIdx++)
+		{
+			const AABBOrbNode& node = nodes[nodeIdx];
+			if (node.lowerNode < 0) { continue; }
+			const int rankMid = nodes[node.lowerNode].rankEnd;
+			const int N_lowerRanks = rankMid - node.rankBegin;
+			const int N_upperRanks = node.rankEnd - rankMid;
+			double lowerTime = 0.0, upperTime = 0.0, lowerVariance = 0.0, upperVariance = 0.0;
+			for (int rank = node.rankBegin; rank != rankMid; rank++)
+			{
+				const double error = hasErrors ? computeTimeErrorNs_ByRank[rank] : 0.0;
+				lowerTime += computeTimeNs_ByRank[rank];
+				lowerVariance += error * error;
+			}
+			for (int rank = rankMid; rank != node.rankEnd; rank++)
+			{
+				const double error = hasErrors ? computeTimeErrorNs_ByRank[rank] : 0.0;
+				upperTime += computeTimeNs_ByRank[rank];
+				upperVariance += error * error;
+			}
+			lowerTime /= N_lowerRanks;
+			upperTime /= N_upperRanks;
+			if (!(lowerTime > 0.0) || !(upperTime > 0.0)) { continue; }
+
+			// share of the time gap in the gap plus the noise of both side means
+			const double gap = lowerTime - upperTime;
+			const double gapVariance =
+				lowerVariance / (static_cast<double>(N_lowerRanks) * N_lowerRanks) +
+				upperVariance / (static_cast<double>(N_upperRanks) * N_upperRanks);
+			const double certainty = gap * gap + gapVariance > 0.0 ? gap * gap / (gap * gap + gapVariance) : 0.0;
+			const int8_t gapSign = gap > 0.0 ? 1 : (gap < 0.0 ? -1 : 0);
+			if (gapSign != 0 && lastGapSign_ByNode[nodeIdx] != 0)
+			{
+				shareStep_ByNode[nodeIdx] = gapSign != lastGapSign_ByNode[nodeIdx]
+					? std::max(shareStep_ByNode[nodeIdx] * CUT_SHARE_STEP_SHRINK, CUT_SHARE_STEP_MIN)
+					: std::min(shareStep_ByNode[nodeIdx] * CUT_SHARE_STEP_GROW, CUT_SHARE_STEP_MAX);
+			}
+			if (gapSign != 0) { lastGapSign_ByNode[nodeIdx] = gapSign; }
+
+			// each side keeps at least a tenth of its rank share
+			const double rankShare = static_cast<double>(N_lowerRanks) / (N_lowerRanks + N_upperRanks);
+			const double share = rankShare * lowerShareScale_ByNode[nodeIdx];
+			const double balancedShare = share * upperTime / (share * upperTime + (1.0 - share) * lowerTime);
+			const double movedShare = std::clamp(
+				share + shareStep_ByNode[nodeIdx] * certainty * (balancedShare - share),
+				CUT_SIDE_SHARE_MIN * rankShare, 1.0 - CUT_SIDE_SHARE_MIN * (1.0 - rankShare));
+			lowerShareScale_ByNode[nodeIdx] = movedShare / rankShare;
+		}
+	}
 
 	std::vector<int32_t> slot_ByNode(N_nodes, -1);
 	std::vector<uint64_t> activeNodes;
@@ -536,6 +612,7 @@ bool Decomp_AABB_Orb::RepartitionByLevels(const LevelProfileFn& levelProfile)
 				minSectionExtent,
 				orbLayout_.HaloRadius(),
 				SPLIT_AXIS_SWITCH_RATIO,
+				lowerShareScale_ByNode[nodeIdx],
 				split.axis,
 				split.position))
 			{
@@ -567,6 +644,9 @@ bool Decomp_AABB_Orb::RepartitionByLevels(const LevelProfileFn& levelProfile)
 
 	// rebuild owned and halo extents from new splits
 	orbLayout_.Rebuild(nodes);
+	lowerShareScale_ByNode_ = std::move(lowerShareScale_ByNode);
+	shareStep_ByNode_ = std::move(shareStep_ByNode);
+	lastGapSign_ByNode_ = std::move(lastGapSign_ByNode);
 	return true;
 }
 

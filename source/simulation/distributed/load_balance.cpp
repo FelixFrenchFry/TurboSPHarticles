@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <span>
 #include <stdexcept>
 #include <vector>
 #include <spdlog/spdlog.h>
@@ -237,6 +238,10 @@ bool LoadBalanceMgr::Configure(
 	// reset selected policies and the time measured averages
 	rebalanceTrigger_.reset();
 	weights_ = ParticleTypeWeightsOf(params.loadBalanceWeightModel, params.backendType);
+	cutFeedback_ = params.loadBalanceCutFeedback && params.domainDecompMethod == Base::DomainDecompMethod::AABB_Orb;
+	computeTimeSinceRebalanceNs_ = 0.0;
+	computeTimeSquaresSinceRebalance_ = 0.0;
+	N_computeTimeSamples_ = 0;
 	lastRebalanceNs_ = 0;
 	redistributionAvgNs_ = 0.0;
 	N_redistributionSamples_ = 0;
@@ -274,6 +279,15 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	shouldRebalance = false;
 	if (failMsg) { failMsg->clear(); }
 	if (!Enabled()) { return true; }
+
+	// the cut feedback averages this rank's compute time over the steps of the current layout
+	if (cutFeedback_ && localSample.computeTimeNs > 0 && evaluationsUntilFollowUp_ != REBALANCE_FOLLOW_UP_EVALUATION)
+	{
+		const double computeTimeNs = static_cast<double>(localSample.computeTimeNs);
+		computeTimeSinceRebalanceNs_ += computeTimeNs;
+		computeTimeSquaresSinceRebalance_ += computeTimeNs * computeTimeNs;
+		N_computeTimeSamples_ += 1;
+	}
 
 	// evaluate and validate load of this rank
 	bool localOk = true;
@@ -395,6 +409,32 @@ bool LoadBalanceMgr::Rebalance(
 		return ok;
 	};
 
+	// the cut feedback hands every rank's mean compute time of the current layout to the level repartition
+	std::span<const double> computeTimeNs_ByRank{};
+	std::span<const double> computeTimeErrorNs_ByRank{};
+	if (cutFeedback_)
+	{
+		// standard error of the mean from the step to step spread (a rank below two steps sends a zero mean)
+		const double N_times = static_cast<double>(N_computeTimeSamples_);
+		const double meanComputeTimeNs = N_times > 1.0 ? computeTimeSinceRebalanceNs_ / N_times : 0.0;
+		const double variance = N_times > 1.0
+			? std::max(computeTimeSquaresSinceRebalance_ / N_times - meanComputeTimeNs * meanComputeTimeNs, 0.0) *
+				N_times / (N_times - 1.0)
+			: 0.0;
+		mpiContext.AllGatherDouble(meanComputeTimeNs, meanComputeTimeNs_ByRank_);
+		mpiContext.AllGatherDouble(N_times > 1.0 ? std::sqrt(variance / N_times) : 0.0, meanComputeTimeErrorNs_ByRank_);
+
+		// the cuts stay uncorrected unless every rank timed two steps (identical on every rank)
+		if (std::ranges::all_of(meanComputeTimeNs_ByRank_, [](const double timeNs) { return timeNs > 0.0; }))
+		{
+			computeTimeNs_ByRank = meanComputeTimeNs_ByRank_;
+			computeTimeErrorNs_ByRank = meanComputeTimeErrorNs_ByRank_;
+		}
+		computeTimeSinceRebalanceNs_ = 0.0;
+		computeTimeSquaresSinceRebalance_ = 0.0;
+		N_computeTimeSamples_ = 0;
+	}
+
 	// strategies with levels place every cut on histograms over its own node, summed across ranks level by level
 	bool repartitionedByLevels = false;
 	try
@@ -421,7 +461,7 @@ bool LoadBalanceMgr::Rebalance(
 				throw std::runtime_error("Load balancing level profile failed on a rank.");
 			}
 			mpiContext.AllReduceSumUint64s(weightBySlotAxisBin);
-		});
+		}, computeTimeNs_ByRank, computeTimeErrorNs_ByRank);
 		if (repartitionedByLevels)
 		{
 			if (!domainDecomp.IsValidForRankCount(mpiContext.Size()))

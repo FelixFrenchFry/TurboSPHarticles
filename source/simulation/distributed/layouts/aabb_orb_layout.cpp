@@ -184,7 +184,8 @@ float Dist::MakeBalancedOrbSplitPosition(
 	const float upperPosition,
 	const int N_lowerRanks,
 	const int N_ranks,
-	const float minSectionExtent)
+	const float minSectionExtent,
+	const double lowerShareScale)
 {
 	if (weightByBin.empty())
 	{
@@ -234,9 +235,15 @@ float Dist::MakeBalancedOrbSplitPosition(
 	const uint64_t N_bins = weightByBin.size();
 	const uint64_t rankCount = static_cast<uint64_t>(N_ranks);
 	const uint64_t lowerRankCount = static_cast<uint64_t>(N_lowerRanks);
-	const uint64_t targetWeight =
+	uint64_t targetWeight =
 		(totalWeight / rankCount) * lowerRankCount +
 		(totalWeight % rankCount) * lowerRankCount / rankCount;
+	if (lowerShareScale != 1.0)
+	{
+		const double total = static_cast<double>(totalWeight);
+		targetWeight = static_cast<uint64_t>(std::llround(std::clamp(
+			total * static_cast<double>(lowerRankCount) / static_cast<double>(rankCount) * lowerShareScale, 0.0, total)));
+	}
 	const double binLength = static_cast<double>(axisMaxPosition - axisMinPosition) /
 		static_cast<double>(N_bins);
 

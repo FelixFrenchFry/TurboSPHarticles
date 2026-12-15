@@ -354,7 +354,7 @@ namespace
 			{ "distHaloRadius", 0.04 }, { "loadBalanceWeightModel", "ComputeHeur" },
 			{ "loadBalanceTrigger", "Periodic" }, { "loadBalanceCooldownSteps", 30 },
 			{ "loadBalanceForceSteps", 75 }, { "loadBalanceIntervalSteps", 60 },
-			{ "loadBalanceThreshold", 0.2 } };
+			{ "loadBalanceCutFeedback", false }, { "loadBalanceThreshold", 0.2 } };
 		for (const auto& [key, value] : changes.items())
 		{
 			SCOPED_TRACE(key);

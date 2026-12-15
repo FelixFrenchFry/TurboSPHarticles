@@ -36,7 +36,8 @@ namespace Dist
 		float upperPosition,
 		int N_lowerRanks,
 		int N_ranks,
-		float minSectionExtent);
+		float minSectionExtent,
+		double lowerShareScale = 1.0);
 
 	// AABB geometry from a bisection tree whose shape depends on rank count
 	class AABBOrbLayout final

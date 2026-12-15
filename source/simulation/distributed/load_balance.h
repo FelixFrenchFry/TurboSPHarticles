@@ -202,6 +202,15 @@ namespace Dist
 		std::unique_ptr<IRebalanceTrigger> rebalanceTrigger_{ nullptr };
 		ParticleTypeWeights weights_ = MEMORY_PARTICLE_WEIGHTS_CPU;
 
+		// cut feedback state, this rank's compute time summed since the last rebalance plus every rank's mean of it
+		// (the first sample after a rebalance still belongs to the old layout, the benchmarks are one step old)
+		bool cutFeedback_ = false;
+		double computeTimeSinceRebalanceNs_ = 0.0;
+		double computeTimeSquaresSinceRebalance_ = 0.0;
+		uint32_t N_computeTimeSamples_ = 0;
+		std::vector<double> meanComputeTimeNs_ByRank_;
+		std::vector<double> meanComputeTimeErrorNs_ByRank_;
+
 		// wall time of the latest rebalance on this rank
 		uint64_t lastRebalanceNs_ = 0;
 

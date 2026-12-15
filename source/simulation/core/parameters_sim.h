@@ -115,6 +115,7 @@ namespace Sim
 		uint32_t loadBalanceCooldownSteps = 5;
 		uint32_t loadBalanceForceSteps = 50; // steps without a rebalance before Imbalance or CostBenefit force one (0 never, else above the cooldown)
 		uint32_t loadBalanceIntervalSteps = 50;
+		bool loadBalanceCutFeedback = true; // the ORB cuts move their weight share toward the side with the slower ranks
 		float loadBalanceThreshold = 0.05f; // relative max/mean imbalance growth since the last rebalance, Imbalance fires above it
 
 		// surface sampling spacing

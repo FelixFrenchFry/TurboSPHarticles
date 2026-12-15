@@ -40,6 +40,7 @@ if(ENABLE_MPI AND MPIEXEC_EXECUTABLE)
     add_executable(TSP_MPI_Tests
         "integration/domain_decomp_lookup_gpu.cpp"
         "integration/fluid_halo_exchange.cpp"
+        "integration/orb_cut_feedback.cpp"
     )
     target_link_libraries(TSP_MPI_Tests PRIVATE TSP_D GTest::gtest)
 
