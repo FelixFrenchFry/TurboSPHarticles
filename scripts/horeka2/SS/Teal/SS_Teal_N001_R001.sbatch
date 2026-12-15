@@ -1,15 +1,13 @@
 #!/bin/bash -x
-#HoreKa-2 Ruby
-#SBATCH --job-name=SS_Ruby_N001
-#SBATCH --partition=gpu-h200
+#HoreKa-2 Teal
+#SBATCH --job-name=SS_Teal_N001_R001
+#SBATCH --partition=gpu-h100
 #SBATCH --nodes=1
-#SBATCH --ntasks-per-node=4
-#SBATCH --cpus-per-task=24
-#SBATCH --gres=gpu:4
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=16
+#SBATCH --gres=gpu:1
 #SBATCH --threads-per-core=1
-#SBATCH --exclusive
-#SBATCH --mem=0
-#SBATCH --time=01:15:00
+#SBATCH --time=00:20:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
@@ -21,16 +19,16 @@ sceneTiles=(1 4 16 64 256)
 reps=1
 
 # scenes above this fluid particle count per GPU (a quarter of the per node count) are skipped
-maxParticlesPerNode=1800000000
+maxParticlesPerNode=1200000000
 gpusPerNode=4
 maxParticlesPerRank=$(( maxParticlesPerNode / gpusPerNode ))
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
-haloModes=(0 1)
+haloModes=(0)
 
 # rank layouts: each run as its own job step on the same nodes (one rank per GPU)
-ranksPerNodeList=(1 2 4)
-coresPerGpu=24
+ranksPerNodeList=(1)
+coresPerGpu=16
 
 # modules
 module purge
@@ -114,7 +112,7 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 			fi
 
 			for halo in "${haloModes[@]}"; do
-				exportDir=$(printf "SS_Ruby_N%03d_R%03d_%s_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$rep")
+				exportDir=$(printf "SS_Teal_N%03d_R%03d_%s_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$rep")
 
 				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, $tiles tiles ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"

@@ -9,7 +9,7 @@
 #SBATCH --threads-per-core=1
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=00:45:00
+#SBATCH --time=01:30:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
@@ -27,6 +27,12 @@ maxParticlesPerRank=$(( maxParticlesPerNode / gpusPerNode ))
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
 haloModes=(0 1)
+
+# loadBalanceWeightModel: MemoryHeur (estimated memory per particle type), ComputeHeur (estimated compute cost per particle type)
+weightModels=(ComputeHeur)
+
+# loadBalanceTrigger: Periodic (every loadBalanceIntervalSteps), Imbalance (relative imbalance above loadBalanceThreshold)
+triggers=(Periodic Imbalance)
 
 # rank layouts: each run as its own job step on the same nodes (one rank per GPU)
 ranksPerNodeList=(4)
@@ -59,6 +65,8 @@ echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerGpu cores per rank
 echo "config profile       = $profile"
 echo "scenes               = ${sceneNames[*]} (${sceneTiles[*]} tiles of 125M fluid particles, $reps repetitions)"
 echo "halo modes           = ${haloModes[*]}"
+echo "weight models        = ${weightModels[*]}"
+echo "triggers             = ${triggers[*]}"
 echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
 echo "working directory    = $(pwd)"
 echo ""
@@ -89,7 +97,7 @@ uptime
 ulimit -l -s -n
 echo ""
 
-# run (rank layouts outermost, repetitions interleaved over the scenes, halo modes innermost)
+# run (rank layouts outermost, repetitions interleaved over the scenes, halo modes inside weight models inside triggers innermost)
 rcAll=0
 for ranksPerNode in "${ranksPerNodeList[@]}"; do
 	N_ranks=$(( SLURM_NNODES * ranksPerNode ))
@@ -113,24 +121,30 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 				python3 scripts/horeka2/make_tile_slope.py --tiles "$tiles" --profile "$tileProfile" || { rcAll=1; continue; }
 			fi
 
-			for halo in "${haloModes[@]}"; do
-				exportDir=$(printf "SS_Jade_N%03d_R%03d_%s_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$rep")
+			for trigger in "${triggers[@]}"; do
+				for weightModel in "${weightModels[@]}"; do
+					for halo in "${haloModes[@]}"; do
+						exportDir=$(printf "SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$trigger" "$weightModel" "$rep")
 
-				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, $tiles tiles ] ---"
-				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
-				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
-					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 \
-					./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
-					-p "$tileProfile" \
-					--sim backendType=GPU \
-					--sim maxThreadsSim="$cpusPerRank" \
-					--sim distHaloMode="$halo" \
-					--sim exportDir="$exportDir" \
-					"$@"
-				rc=$?
-				echo "run exit code        = $rc"
-				echo ""
-				if [ "$rc" -ne 0 ]; then rcAll=$rc; fi
+						echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, trigger $trigger, weight model $weightModel, $tiles tiles ] ---"
+						echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
+						srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
+							--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 \
+							./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
+							-p "$tileProfile" \
+							--sim backendType=GPU \
+							--sim maxThreadsSim="$cpusPerRank" \
+							--sim distHaloMode="$halo" \
+							--sim loadBalanceTrigger="$trigger" \
+							--sim loadBalanceWeightModel="$weightModel" \
+							--sim exportDir="$exportDir" \
+							"$@"
+						rc=$?
+						echo "run exit code        = $rc"
+						echo ""
+						if [ "$rc" -ne 0 ]; then rcAll=$rc; fi
+					done
+				done
 			done
 		done
 	done

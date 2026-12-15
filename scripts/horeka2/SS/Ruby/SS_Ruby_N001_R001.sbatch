@@ -1,36 +1,34 @@
 #!/bin/bash -x
-#HoreKa-2 Jade
-#SBATCH --job-name=SS_Jade_N001
-#SBATCH --partition=gpu-b200
+#HoreKa-2 Ruby
+#SBATCH --job-name=SS_Ruby_N001_R001
+#SBATCH --partition=gpu-h200
 #SBATCH --nodes=1
-#SBATCH --ntasks-per-node=4
-#SBATCH --cpus-per-task=36
-#SBATCH --gres=gpu:4
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=24
+#SBATCH --gres=gpu:1
 #SBATCH --threads-per-core=1
-#SBATCH --exclusive
-#SBATCH --mem=0
-#SBATCH --time=01:15:00
+#SBATCH --time=00:20:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
 
 # strong scaling, fixed grids of 10 m tiles, each tile holds 125M F with ~5.5M B, one ship of ~1M R
 profile="horeka2/SS"
-sceneNames=(small medium big huge)
-sceneTiles=(4 16 64 256)
+sceneNames=(tiny small medium big huge)
+sceneTiles=(1 4 16 64 256)
 reps=1
 
 # scenes above this fluid particle count per GPU (a quarter of the per node count) are skipped
-maxParticlesPerNode=2400000000
+maxParticlesPerNode=1800000000
 gpusPerNode=4
 maxParticlesPerRank=$(( maxParticlesPerNode / gpusPerNode ))
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
-haloModes=(0 1)
+haloModes=(0)
 
 # rank layouts: each run as its own job step on the same nodes (one rank per GPU)
-ranksPerNodeList=(1 2 4)
-coresPerGpu=36
+ranksPerNodeList=(1)
+coresPerGpu=24
 
 # modules
 module purge
@@ -80,7 +78,7 @@ echo ""
 echo "--- [ run environment snapshot ] -----------------------------------------------"
 git log -1 --format="%h %cd %s" --date=iso
 git --no-optional-locks status --porcelain --untracked-files=no | head -20
-ls -l --time-style=full-iso ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed
+ls -l --time-style=full-iso ./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed
 env | grep -E "^(OMP_|TBB_|UCX_|OMPI_MCA_|PMIX_MCA_|I_MPI_)" | sort
 grep -H . /sys/class/infiniband/*/ports/*/{state,rate,link_layer}
 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
@@ -114,13 +112,13 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 			fi
 
 			for halo in "${haloModes[@]}"; do
-				exportDir=$(printf "SS_Jade_N%03d_R%03d_%s_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$rep")
+				exportDir=$(printf "SS_Ruby_N%03d_R%03d_%s_H%d_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$rep")
 
 				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, $tiles tiles ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
 					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 \
-					./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
+					./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
 					-p "$tileProfile" \
 					--sim backendType=GPU \
 					--sim maxThreadsSim="$cpusPerRank" \

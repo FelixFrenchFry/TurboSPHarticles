@@ -3,12 +3,10 @@
 #SBATCH --job-name=WS_Teal_N001_R001
 #SBATCH --partition=gpu-h100
 #SBATCH --nodes=1
-#SBATCH --ntasks-per-node=4
+#SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=16
-#SBATCH --gres=gpu:4
+#SBATCH --gres=gpu:1
 #SBATCH --threads-per-core=1
-#SBATCH --exclusive
-#SBATCH --mem=0
 #SBATCH --time=01:30:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
@@ -20,7 +18,7 @@ tilesPerRank=(4 16 64)
 reps=2
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
-haloModes=(0 1)
+haloModes=(0)
 
 # rank layouts: each run as its own job step on the same nodes (one rank per GPU)
 ranksPerNodeList=(1)
