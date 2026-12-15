@@ -118,6 +118,16 @@
         "enclosedVolume": 0.9432600000000001,
         "watertight": true
       }
+    },
+    "TileSlope": {
+      "file": "tile_slope.obj",
+      "metadata": {
+        "vertexCount": 6,
+        "triangleCount": 8,
+        "sourceExtent": [2.49, 2.0, 3.99],
+        "enclosedVolume": 9.935100000000002,
+        "watertight": true
+      }
     }
   }
 }
