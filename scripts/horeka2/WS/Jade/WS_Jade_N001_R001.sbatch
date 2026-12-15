@@ -7,7 +7,7 @@
 #SBATCH --cpus-per-task=36
 #SBATCH --gres=gpu:1
 #SBATCH --threads-per-core=1
-#SBATCH --time=01:00:00
+#SBATCH --time=00:30:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
