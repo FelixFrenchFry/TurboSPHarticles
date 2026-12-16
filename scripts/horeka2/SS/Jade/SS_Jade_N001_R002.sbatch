@@ -24,7 +24,7 @@ gpusPerNode=4
 maxParticlesPerRank=$(( maxParticlesPerNode / gpusPerNode ))
 
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
-haloModes=(0 1)
+halo=0
 
 # loadBalanceWeightModel: MemoryHeur (estimated memory per particle type), ComputeHeur (estimated compute cost per particle type)
 weightModels=(ComputeHeur)
@@ -62,7 +62,7 @@ echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
 echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerGpu cores per rank)"
 echo "config profile       = $profile"
 echo "scenes               = ${sceneNames[*]} (${sceneTiles[*]} tiles of 125M fluid particles, $reps repetitions)"
-echo "halo modes           = ${haloModes[*]}"
+echo "halo mode            = $halo"
 echo "weight models        = ${weightModels[*]}"
 echo "triggers             = ${triggers[*]}"
 echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
@@ -95,7 +95,7 @@ uptime
 ulimit -l -s -n
 echo ""
 
-# run (rank layouts outermost, repetitions interleaved over the scenes, halo modes inside weight models inside triggers innermost)
+# run (rank layouts outermost, repetitions interleaved over the scenes, weight models inside triggers innermost)
 rcAll=0
 for ranksPerNode in "${ranksPerNodeList[@]}"; do
 	N_ranks=$(( SLURM_NNODES * ranksPerNode ))
@@ -121,27 +121,25 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 
 			for trigger in "${triggers[@]}"; do
 				for weightModel in "${weightModels[@]}"; do
-					for halo in "${haloModes[@]}"; do
-						exportDir=$(printf "SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$trigger" "$weightModel" "$rep")
+					exportDir=$(printf "SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d" "$SLURM_NNODES" "$N_ranks" "$scene" "$halo" "$trigger" "$weightModel" "$rep")
 
-						echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, trigger $trigger, weight model $weightModel, $tiles tiles ] ---"
-						echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
-						srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
-							--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 \
-							./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
-							-p "$tileProfile" \
-							--sim backendType=GPU \
-							--sim maxThreadsSim="$cpusPerRank" \
-							--sim distHaloMode="$halo" \
-							--sim loadBalanceTrigger="$trigger" \
-							--sim loadBalanceWeightModel="$weightModel" \
-							--sim exportDir="$exportDir" \
-							"$@"
-						rc=$?
-						echo "run exit code        = $rc"
-						echo ""
-						if [ "$rc" -ne 0 ]; then rcAll=$rc; fi
-					done
+					echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, trigger $trigger, weight model $weightModel, $tiles tiles ] ---"
+					echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
+					srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
+						--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 \
+						./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
+						-p "$tileProfile" \
+						--sim backendType=GPU \
+						--sim maxThreadsSim="$cpusPerRank" \
+						--sim distHaloMode="$halo" \
+						--sim loadBalanceTrigger="$trigger" \
+						--sim loadBalanceWeightModel="$weightModel" \
+						--sim exportDir="$exportDir" \
+						"$@"
+					rc=$?
+					echo "run exit code        = $rc"
+					echo ""
+					if [ "$rc" -ne 0 ]; then rcAll=$rc; fi
 				done
 			done
 		done
