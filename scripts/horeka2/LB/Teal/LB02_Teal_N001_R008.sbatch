@@ -1,0 +1,129 @@
+#!/bin/bash -x
+#HoreKa-2 Teal
+#SBATCH --job-name=LB02_Teal_N001_R008
+#SBATCH --partition=gpu-h200-8
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=8
+#SBATCH --cpus-per-task=12
+#SBATCH --gres=gpu:8
+#SBATCH --threads-per-core=1
+#SBATCH --exclusive
+#SBATCH --mem=0
+#SBATCH --time=01:30:00
+#SBATCH --output=job_%j.out
+#SBATCH --error=job_%j.err
+#SBATCH --export=NONE
+
+# load balance, one center collapse tile at scale 2 (16 m), 320M F with ~25M B, four bodies of ~0.47M R
+profile="horeka2/LB02"
+reps=1
+
+# distHaloMode: 0 single halo (2h), 1 double halo (4h)
+halo=0
+
+# loadBalanceWeightModel: MemoryHeur (estimated memory per particle type), ComputeHeur (estimated compute cost per particle type)
+weightModels=(ComputeHeur)
+
+# loadBalanceTrigger: Periodic (every loadBalanceIntervalSteps), Imbalance (relative imbalance above loadBalanceThreshold)
+triggers=(Periodic Imbalance)
+
+# rank layouts: each run as its own job step on the same nodes (one rank per GPU)
+ranksPerNodeList=(8)
+coresPerGpu=12
+
+# modules
+module purge
+module load NVHPC/26.9-CUDA-13.3.0
+
+# same UCX setting as the HPC-X env.sh wrapper
+export UCX_CUDA_IPC_ENABLE_MNNVL=no
+
+# toolchain vars
+unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
+export CC=gcc
+export CXX=g++
+
+# job steps inherit the loaded modules
+export SLURM_EXPORT_ENV=ALL
+
+# build location (submit from the repo root)
+cd "$SLURM_SUBMIT_DIR"
+
+# diagnostics
+echo "--- [ slurm job information ] --------------------------------------------------"
+echo "job id               = $SLURM_JOB_ID ($SLURM_JOB_NAME)"
+echo "partition            = $SLURM_JOB_PARTITION"
+echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
+echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerGpu cores per rank)"
+echo "config profile       = $profile"
+echo "repetitions          = $reps"
+echo "halo mode            = $halo"
+echo "weight models        = ${weightModels[*]}"
+echo "triggers             = ${triggers[*]}"
+echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
+echo "working directory    = $(pwd)"
+echo ""
+echo "--- [ loaded modules ] ---------------------------------------------------------"
+module list
+echo ""
+echo "--- [ node hardware snapshot ] -------------------------------------------------"
+lscpu | grep -E "Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3"
+numactl --hardware
+free -h
+nvidia-smi --query-gpu=index,name,memory.total,pci.bus_id --format=csv
+nvidia-smi topo -m
+# HPC-X tools (not on PATH), found next to the MPI library
+ompiDir=$(dirname "$(mpicxx --showme:libdirs | awk '{print $1}')")
+"$ompiDir/bin/ompi_info" --parsable --all | grep -E "mpi_built_with_cuda_support|accelerator"
+"$ompiDir/../ucx/bin/ucx_info" -v
+"$ompiDir/../ucx/bin/ucx_info" -d | grep -i -E "transport:.*(cuda|gdr)"
+echo ""
+echo "--- [ run environment snapshot ] -----------------------------------------------"
+git log -1 --format="%h %cd %s" --date=iso
+git --no-optional-locks status --porcelain --untracked-files=no | head -20
+ls -l --time-style=full-iso ./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed
+env | grep -E "^(OMP_|TBB_|UCX_|OMPI_MCA_|PMIX_MCA_|I_MPI_)" | sort
+grep -H . /sys/class/infiniband/*/ports/*/{state,rate,link_layer}
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
+cat /sys/kernel/mm/transparent_hugepage/enabled
+uptime
+ulimit -l -s -n
+echo ""
+
+# run (rank layouts outermost, repetitions next, weight models inside triggers innermost)
+rcAll=0
+for ranksPerNode in "${ranksPerNodeList[@]}"; do
+	N_ranks=$(( SLURM_NNODES * ranksPerNode ))
+	cpusPerRank=$coresPerGpu
+
+	for rep in $(seq 1 "$reps"); do
+		for trigger in "${triggers[@]}"; do
+			for weightModel in "${weightModels[@]}"; do
+				exportDir=$(printf "LB02_Teal_N%03d_R%03d_H%d_%s_%s_rep%d" "$SLURM_NNODES" "$N_ranks" "$halo" "$trigger" "$weightModel" "$rep")
+
+				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, trigger $trigger, weight model $weightModel ] ---"
+				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
+				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
+					--threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 \
+					./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed \
+					-p "$profile" \
+					--sim backendType=GPU \
+					--sim maxThreadsSim="$cpusPerRank" \
+					--sim distHaloMode="$halo" \
+					--sim loadBalanceTrigger="$trigger" \
+					--sim loadBalanceWeightModel="$weightModel" \
+					--sim exportDir="$exportDir" \
+					"$@"
+				rc=$?
+				echo "run exit code        = $rc"
+				echo ""
+				if [ "$rc" -ne 0 ]; then rcAll=$rc; fi
+			done
+		done
+	done
+done
+
+echo "--- [ job completion ] ---------------------------------------------------------"
+echo "finish time          = $(date '+%Y-%m-%d %H:%M:%S')"
+echo "exit code            = $rcAll"
+exit $rcAll
