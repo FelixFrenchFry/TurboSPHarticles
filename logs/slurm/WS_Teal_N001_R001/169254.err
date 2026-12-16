@@ -1,0 +1,353 @@
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_vx=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for this output (/usr/share/lmod/lmod/init/bash)
+Shell debugging restarted
++ unset __lmod_vx
++ profile=horeka2/WS
++ tilesPerRank=(4 16 64)
++ reps=2
++ haloModes=(0)
++ ranksPerNodeList=(1)
++ coresPerGpu=16
++ module purge
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ module load NVHPC/26.9-CUDA-13.3.0
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ export UCX_CUDA_IPC_ENABLE_MNNVL=no
++ UCX_CUDA_IPC_ENABLE_MNNVL=no
++ unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
++ export CC=gcc
++ CC=gcc
++ export CXX=g++
++ CXX=g++
++ export SLURM_EXPORT_ENV=ALL
++ SLURM_EXPORT_ENV=ALL
++ cd /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-x86
++ echo '--- [ slurm job information ] --------------------------------------------------'
++ echo 'job id               = 169254 (WS_Teal_N001_R001)'
++ echo 'partition            = gpu-h100'
++ echo 'allocated nodes      = hkn0919 (1 nodes)'
++ echo 'ranks per node       = 1 (16 cores per rank)'
++ echo 'config profile       = horeka2/WS'
++ echo 'tiles per rank       = 4 16 64 (3 m tiles of 4M fluid particles, 2 repetitions)'
++ echo 'halo modes           = 0'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'start time           = 2026-12-15 20:36:28'
+++ pwd
++ echo 'working directory    = /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-x86'
++ echo ''
++ echo '--- [ loaded modules ] ---------------------------------------------------------'
++ module list
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+
+Currently Loaded Modules:
+  1) CUDA/13.3.0                    5) numactl/2.0.19-GCCcore-15.2.0
+  2) GCCcore/15.2.0                 6) nvidia-compilers/26.9-CUDA-13.3.0
+  3) zlib/2.3.2-GCCcore-15.2.0      7) NVHPC/26.9-CUDA-13.3.0
+  4) binutils/2.45-GCCcore-15.2.0
+
+ 
+
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ echo ''
++ echo '--- [ node hardware snapshot ] -------------------------------------------------'
++ lscpu
++ grep -E 'Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3'
++ numactl --hardware
++ free -h
++ nvidia-smi --query-gpu=index,name,memory.total,pci.bus_id --format=csv
++ nvidia-smi topo -m
++++ mpicxx --showme:libdirs
++++ awk '{print $1}'
+++ dirname /hfs2/data/software/easybuild/x86_64/software/NVHPC/26.9-CUDA-13.3.0/Linux_x86_64/26.9/comm_libs/13.3/hpcx/hpcx-2.50/ompi5/lib
++ ompiDir=/hfs2/data/software/easybuild/x86_64/software/NVHPC/26.9-CUDA-13.3.0/Linux_x86_64/26.9/comm_libs/13.3/hpcx/hpcx-2.50/ompi5
++ /hfs2/data/software/easybuild/x86_64/software/NVHPC/26.9-CUDA-13.3.0/Linux_x86_64/26.9/comm_libs/13.3/hpcx/hpcx-2.50/ompi5/bin/ompi_info --parsable --all
++ grep -E 'mpi_built_with_cuda_support|accelerator'
++ /hfs2/data/software/easybuild/x86_64/software/NVHPC/26.9-CUDA-13.3.0/Linux_x86_64/26.9/comm_libs/13.3/hpcx/hpcx-2.50/ompi5/../ucx/bin/ucx_info -v
++ /hfs2/data/software/easybuild/x86_64/software/NVHPC/26.9-CUDA-13.3.0/Linux_x86_64/26.9/comm_libs/13.3/hpcx/hpcx-2.50/ompi5/../ucx/bin/ucx_info -d
++ grep -i -E 'transport:.*(cuda|gdr)'
++ echo ''
++ echo '--- [ run environment snapshot ] -----------------------------------------------'
++ git log -1 '--format=%h %cd %s' --date=iso
+/var/spool/slurmd/job169254/slurm_script: line 73: 2529772 Illegal instruction     (core dumped) git log -1 --format="%h %cd %s" --date=iso
++ git --no-optional-locks status --porcelain --untracked-files=no
++ head -20
++ ls -l --time-style=full-iso ./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed
++ env
++ sort
++ grep -E '^(OMP_|TBB_|UCX_|OMPI_MCA_|PMIX_MCA_|I_MPI_)'
++ grep -H . /sys/class/infiniband/mlx5_0/ports/1/state /sys/class/infiniband/mlx5_1/ports/1/state /sys/class/infiniband/mlx5_2/ports/1/state /sys/class/infiniband/mlx5_3/ports/1/state /sys/class/infiniband/mlx5_4/ports/1/state /sys/class/infiniband/mlx5_5/ports/1/state /sys/class/infiniband/mlx5_0/ports/1/rate /sys/class/infiniband/mlx5_1/ports/1/rate /sys/class/infiniband/mlx5_2/ports/1/rate /sys/class/infiniband/mlx5_3/ports/1/rate /sys/class/infiniband/mlx5_4/ports/1/rate /sys/class/infiniband/mlx5_5/ports/1/rate /sys/class/infiniband/mlx5_0/ports/1/link_layer /sys/class/infiniband/mlx5_1/ports/1/link_layer /sys/class/infiniband/mlx5_2/ports/1/link_layer /sys/class/infiniband/mlx5_3/ports/1/link_layer /sys/class/infiniband/mlx5_4/ports/1/link_layer /sys/class/infiniband/mlx5_5/ports/1/link_layer
++ cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
++ cat /sys/kernel/mm/transparent_hugepage/enabled
++ uptime
++ ulimit -l -s -n
++ echo ''
++ rcAll=0
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=1
++ cpusPerRank=16
+++ seq 1 2
++ for rep in $(seq 1 "$reps")
++ for tiles in "${tilesPerRank[@]}"
+++ printf %s/tiles/J%s_R%04d_T%02d horeka2/WS 169254 1 4
++ tileProfile=horeka2/WS/tiles/J169254_R0001_T04
++ '[' '!' -f configs/horeka2/WS/tiles/J169254_R0001_T04/params.json ']'
++ python3 scripts/horeka2/make_tile_basin.py --ranks 1 --tiles-per-rank 4 --profile horeka2/WS/tiles/J169254_R0001_T04
++ for halo in "${haloModes[@]}"
+++ printf WS_Teal_N%03d_R%03d_T%02d_H%d_rep%d 1 1 4 0 1
++ exportDir=WS_Teal_N001_R001_T04_H0_rep1
++ echo '--- [ run WS_Teal_N001_R001_T04_H0_rep1: 1 ranks/node x 16 cpus, halo mode 0, 4 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 20:36:33'
++ srun --nodes=1 --ntasks=1 --ntasks-per-node=1 --cpus-per-task=16 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J169254_R0001_T04 --sim backendType=GPU --sim maxThreadsSim=16 --sim distHaloMode=0 --sim exportDir=WS_Teal_N001_R001_T04_H0_rep1
+cpu-bind=MASK - hkn0919, task  0  0 [2529891]: mask 0x381f0000381f0000381f0000381f set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for tiles in "${tilesPerRank[@]}"
+++ printf %s/tiles/J%s_R%04d_T%02d horeka2/WS 169254 1 16
++ tileProfile=horeka2/WS/tiles/J169254_R0001_T16
++ '[' '!' -f configs/horeka2/WS/tiles/J169254_R0001_T16/params.json ']'
++ python3 scripts/horeka2/make_tile_basin.py --ranks 1 --tiles-per-rank 16 --profile horeka2/WS/tiles/J169254_R0001_T16
++ for halo in "${haloModes[@]}"
+++ printf WS_Teal_N%03d_R%03d_T%02d_H%d_rep%d 1 1 16 0 1
++ exportDir=WS_Teal_N001_R001_T16_H0_rep1
++ echo '--- [ run WS_Teal_N001_R001_T16_H0_rep1: 1 ranks/node x 16 cpus, halo mode 0, 16 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 20:37:15'
++ srun --nodes=1 --ntasks=1 --ntasks-per-node=1 --cpus-per-task=16 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J169254_R0001_T16 --sim backendType=GPU --sim maxThreadsSim=16 --sim distHaloMode=0 --sim exportDir=WS_Teal_N001_R001_T16_H0_rep1
+cpu-bind=MASK - hkn0919, task  0  0 [2530060]: mask 0x381f0000381f0000381f0000381f set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for tiles in "${tilesPerRank[@]}"
+++ printf %s/tiles/J%s_R%04d_T%02d horeka2/WS 169254 1 64
++ tileProfile=horeka2/WS/tiles/J169254_R0001_T64
++ '[' '!' -f configs/horeka2/WS/tiles/J169254_R0001_T64/params.json ']'
++ python3 scripts/horeka2/make_tile_basin.py --ranks 1 --tiles-per-rank 64 --profile horeka2/WS/tiles/J169254_R0001_T64
++ for halo in "${haloModes[@]}"
+++ printf WS_Teal_N%03d_R%03d_T%02d_H%d_rep%d 1 1 64 0 1
++ exportDir=WS_Teal_N001_R001_T64_H0_rep1
++ echo '--- [ run WS_Teal_N001_R001_T64_H0_rep1: 1 ranks/node x 16 cpus, halo mode 0, 64 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 20:39:46'
++ srun --nodes=1 --ntasks=1 --ntasks-per-node=1 --cpus-per-task=16 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J169254_R0001_T64 --sim backendType=GPU --sim maxThreadsSim=16 --sim distHaloMode=0 --sim exportDir=WS_Teal_N001_R001_T64_H0_rep1
+cpu-bind=MASK - hkn0919, task  0  0 [2530672]: mask 0x381f0000381f0000381f0000381f set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for rep in $(seq 1 "$reps")
++ for tiles in "${tilesPerRank[@]}"
+++ printf %s/tiles/J%s_R%04d_T%02d horeka2/WS 169254 1 4
++ tileProfile=horeka2/WS/tiles/J169254_R0001_T04
++ '[' '!' -f configs/horeka2/WS/tiles/J169254_R0001_T04/params.json ']'
++ for halo in "${haloModes[@]}"
+++ printf WS_Teal_N%03d_R%03d_T%02d_H%d_rep%d 1 1 4 0 2
++ exportDir=WS_Teal_N001_R001_T04_H0_rep2
++ echo '--- [ run WS_Teal_N001_R001_T04_H0_rep2: 1 ranks/node x 16 cpus, halo mode 0, 4 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 20:49:50'
++ srun --nodes=1 --ntasks=1 --ntasks-per-node=1 --cpus-per-task=16 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J169254_R0001_T04 --sim backendType=GPU --sim maxThreadsSim=16 --sim distHaloMode=0 --sim exportDir=WS_Teal_N001_R001_T04_H0_rep2
+cpu-bind=MASK - hkn0919, task  0  0 [2532756]: mask 0x381f0000381f0000381f0000381f set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for tiles in "${tilesPerRank[@]}"
+++ printf %s/tiles/J%s_R%04d_T%02d horeka2/WS 169254 1 16
++ tileProfile=horeka2/WS/tiles/J169254_R0001_T16
++ '[' '!' -f configs/horeka2/WS/tiles/J169254_R0001_T16/params.json ']'
++ for halo in "${haloModes[@]}"
+++ printf WS_Teal_N%03d_R%03d_T%02d_H%d_rep%d 1 1 16 0 2
++ exportDir=WS_Teal_N001_R001_T16_H0_rep2
++ echo '--- [ run WS_Teal_N001_R001_T16_H0_rep2: 1 ranks/node x 16 cpus, halo mode 0, 16 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 20:50:31'
++ srun --nodes=1 --ntasks=1 --ntasks-per-node=1 --cpus-per-task=16 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J169254_R0001_T16 --sim backendType=GPU --sim maxThreadsSim=16 --sim distHaloMode=0 --sim exportDir=WS_Teal_N001_R001_T16_H0_rep2
+cpu-bind=MASK - hkn0919, task  0  0 [2532933]: mask 0x381f0000381f0000381f0000381f set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for tiles in "${tilesPerRank[@]}"
+++ printf %s/tiles/J%s_R%04d_T%02d horeka2/WS 169254 1 64
++ tileProfile=horeka2/WS/tiles/J169254_R0001_T64
++ '[' '!' -f configs/horeka2/WS/tiles/J169254_R0001_T64/params.json ']'
++ for halo in "${haloModes[@]}"
+++ printf WS_Teal_N%03d_R%03d_T%02d_H%d_rep%d 1 1 64 0 2
++ exportDir=WS_Teal_N001_R001_T64_H0_rep2
++ echo '--- [ run WS_Teal_N001_R001_T64_H0_rep2: 1 ranks/node x 16 cpus, halo mode 0, 64 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 20:53:03'
++ srun --nodes=1 --ntasks=1 --ntasks-per-node=1 --cpus-per-task=16 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-x64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J169254_R0001_T64 --sim backendType=GPU --sim maxThreadsSim=16 --sim distHaloMode=0 --sim exportDir=WS_Teal_N001_R001_T64_H0_rep2
+cpu-bind=MASK - hkn0919, task  0  0 [2533506]: mask 0x381f0000381f0000381f0000381f set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hkn0919.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ echo '--- [ job completion ] ---------------------------------------------------------'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'finish time          = 2026-12-15 21:03:03'
++ echo 'exit code            = 0'
++ exit 0

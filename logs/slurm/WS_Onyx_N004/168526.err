@@ -1,0 +1,504 @@
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_vx=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for this output (/usr/share/lmod/lmod/init/bash)
+Shell debugging restarted
++ unset __lmod_vx
++ profile=horeka2/WS
++ tilesPerRank=(1 4)
++ reps=2
++ halo=0
++ weightModels=(ComputeHeur)
++ triggers=(Periodic Imbalance)
++ ranksPerNodeList=(8)
++ coresPerNode=192
++ module purge
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ module load GCC/15.2.0
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ module load OpenMPI/5.0.10-GCC-15.2.0
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
++ export CC=gcc
++ CC=gcc
++ export CXX=g++
++ CXX=g++
++ export SLURM_EXPORT_ENV=ALL
++ SLURM_EXPORT_ENV=ALL
++ cd /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-x86
++ echo '--- [ slurm job information ] --------------------------------------------------'
++ echo 'job id               = 168526 (WS_Onyx_N004)'
++ echo 'partition            = cpu'
++ echo 'allocated nodes      = hk2n[1103,1213,1245,1252] (4 nodes)'
++ echo 'ranks per node       = 8 (192 cores per node)'
++ echo 'config profile       = horeka2/WS'
++ echo 'tiles per rank       = 1 4 (3 m tiles of 4M fluid particles, 2 repetitions)'
++ echo 'halo mode            = 0'
++ echo 'weight models        = ComputeHeur'
++ echo 'triggers             = Periodic Imbalance'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'start time           = 2026-12-15 22:41:19'
+++ pwd
++ echo 'working directory    = /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-x86'
++ echo ''
++ echo '--- [ loaded modules ] ---------------------------------------------------------'
++ module list
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+
+Currently Loaded Modules:
+  1) GCCcore/15.2.0                     9) OpenSSL/3
+  2) zlib/2.3.2-GCCcore-15.2.0         10) libevent/2.1.12-GCCcore-15.2.0
+  3) binutils/2.45-GCCcore-15.2.0      11) UCX/1.20.0-GCCcore-15.2.0
+  4) GCC/15.2.0                        12) libfabric/2.5.0-GCCcore-15.2.0
+  5) numactl/2.0.19-GCCcore-15.2.0     13) PMIx/6.1.0-GCCcore-15.2.0
+  6) libxml2/2.15.1-GCCcore-15.2.0     14) PRRTE/4.1.0-GCCcore-15.2.0
+  7) libpciaccess/0.19-GCCcore-15.2.0  15) UCC/1.7.0-GCCcore-15.2.0
+  8) hwloc/2.13.0-GCCcore-15.2.0       16) OpenMPI/5.0.10-GCC-15.2.0
+
+ 
+
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ echo ''
++ echo '--- [ node hardware snapshot ] -------------------------------------------------'
++ lscpu
++ grep -E 'Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3'
++ numactl --hardware
++ free -h
++ echo ''
++ echo '--- [ mpi transport snapshot ] -------------------------------------------------'
++ ompi_info
++ grep 'Open MPI:'
++ ucx_info -v
++ grep -i version
++ ucx_info -d
++ grep -E 'Transport|Device'
++ echo ''
++ echo '--- [ run environment snapshot ] -----------------------------------------------'
++ git log -1 '--format=%h %cd %s' --date=iso
++ git --no-optional-locks status --porcelain --untracked-files=no
++ head -20
++ ls -l --time-style=full-iso ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed
++ env
++ grep -E '^(OMP_|TBB_|UCX_|OMPI_MCA_|PMIX_MCA_|I_MPI_)'
++ sort
++ grep -H . /sys/class/infiniband/mlx5_0/ports/1/state /sys/class/infiniband/mlx5_1/ports/1/state /sys/class/infiniband/mlx5_2/ports/1/state /sys/class/infiniband/mlx5_0/ports/1/rate /sys/class/infiniband/mlx5_1/ports/1/rate /sys/class/infiniband/mlx5_2/ports/1/rate /sys/class/infiniband/mlx5_0/ports/1/link_layer /sys/class/infiniband/mlx5_1/ports/1/link_layer /sys/class/infiniband/mlx5_2/ports/1/link_layer
++ cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
++ cat /sys/kernel/mm/transparent_hugepage/enabled
++ uptime
++ ulimit -l -s -n
++ echo ''
++ rcAll=0
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=32
++ cpusPerRank=24
+++ seq 1 2
++ for rep in $(seq 1 "$reps")
++ for tiles in "${tilesPerRank[@]}"
+++ printf %s/tiles/J%s_R%04d_T%02d horeka2/WS 168526 32 1
++ tileProfile=horeka2/WS/tiles/J168526_R0032_T01
++ '[' '!' -f configs/horeka2/WS/tiles/J168526_R0032_T01/params.json ']'
++ python3 scripts/horeka2/make_tile_basin.py --ranks 32 --tiles-per-rank 1 --profile horeka2/WS/tiles/J168526_R0032_T01
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_T%02d_H%d_%s_%s_rep%d 4 32 1 0 Periodic ComputeHeur 1
++ exportDir=WS_Onyx_N004_R032_T01_H0_Periodic_ComputeHeur_rep1
++ echo '--- [ run WS_Onyx_N004_R032_T01_H0_Periodic_ComputeHeur_rep1: 8 ranks/node x 24 cpus, halo mode 0, trigger Periodic, weight model ComputeHeur, 1 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 22:41:22'
++ srun --nodes=4 --ntasks=32 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J168526_R0032_T01 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceTrigger=Periodic --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=WS_Onyx_N004_R032_T01_H0_Periodic_ComputeHeur_rep1
+cpu-bind=MASK - hk2n1103, task  0  0 [3239788]: mask 0xffffff set
+cpu-bind=MASK - hk2n1103, task  1  1 [3239789]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1103, task  2  2 [3239790]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1103, task  3  3 [3239791]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  4  4 [3239792]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  5  5 [3239793]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  6  6 [3239794]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  7  7 [3239795]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 24  0 [2302186]: mask 0xffffff set
+cpu-bind=MASK - hk2n1245, task 16  0 [4187461]: mask 0xffffff set
+cpu-bind=MASK - hk2n1252, task 25  1 [2302187]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1245, task 17  1 [4187462]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1252, task 26  2 [2302188]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1245, task 18  2 [4187463]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1252, task 27  3 [2302189]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 19  3 [4187464]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 28  4 [2302190]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 20  4 [4187465]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 21  5 [4187466]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 29  5 [2302191]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task  8  0 [4160921]: mask 0xffffff set
+cpu-bind=MASK - hk2n1245, task 22  6 [4187467]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 30  6 [2302192]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task  9  1 [4160922]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1213, task 10  2 [4160923]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1213, task 11  3 [4160924]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 31  7 [2302193]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 23  7 [4187468]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 12  4 [4160925]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 13  5 [4160926]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 14  6 [4160927]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 15  7 [4160928]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_T%02d_H%d_%s_%s_rep%d 4 32 1 0 Imbalance ComputeHeur 1
++ exportDir=WS_Onyx_N004_R032_T01_H0_Imbalance_ComputeHeur_rep1
++ echo '--- [ run WS_Onyx_N004_R032_T01_H0_Imbalance_ComputeHeur_rep1: 8 ranks/node x 24 cpus, halo mode 0, trigger Imbalance, weight model ComputeHeur, 1 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 22:43:18'
++ srun --nodes=4 --ntasks=32 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J168526_R0032_T01 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceTrigger=Imbalance --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=WS_Onyx_N004_R032_T01_H0_Imbalance_ComputeHeur_rep1
+cpu-bind=MASK - hk2n1213, task  8  0 [4161455]: mask 0xffffff set
+cpu-bind=MASK - hk2n1213, task  9  1 [4161456]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1213, task 10  2 [4161457]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1213, task 11  3 [4161458]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 12  4 [4161459]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 13  5 [4161460]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 14  6 [4161461]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 15  7 [4161462]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 24  0 [2302725]: mask 0xffffff set
+cpu-bind=MASK - hk2n1245, task 16  0 [4188186]: mask 0xffffff set
+cpu-bind=MASK - hk2n1252, task 25  1 [2302726]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1245, task 17  1 [4188187]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1252, task 26  2 [2302727]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1245, task 18  2 [4188188]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1252, task 27  3 [2302728]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 19  3 [4188189]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 28  4 [2302729]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 20  4 [4188190]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 29  5 [2302730]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 21  5 [4188191]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 30  6 [2302731]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 22  6 [4188192]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 23  7 [4188193]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 31  7 [2302732]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  0  0 [3240319]: mask 0xffffff set
+cpu-bind=MASK - hk2n1103, task  1  1 [3240320]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1103, task  2  2 [3240321]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1103, task  3  3 [3240322]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  4  4 [3240323]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  5  5 [3240324]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  6  6 [3240325]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  7  7 [3240326]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for tiles in "${tilesPerRank[@]}"
+++ printf %s/tiles/J%s_R%04d_T%02d horeka2/WS 168526 32 4
++ tileProfile=horeka2/WS/tiles/J168526_R0032_T04
++ '[' '!' -f configs/horeka2/WS/tiles/J168526_R0032_T04/params.json ']'
++ python3 scripts/horeka2/make_tile_basin.py --ranks 32 --tiles-per-rank 4 --profile horeka2/WS/tiles/J168526_R0032_T04
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_T%02d_H%d_%s_%s_rep%d 4 32 4 0 Periodic ComputeHeur 1
++ exportDir=WS_Onyx_N004_R032_T04_H0_Periodic_ComputeHeur_rep1
++ echo '--- [ run WS_Onyx_N004_R032_T04_H0_Periodic_ComputeHeur_rep1: 8 ranks/node x 24 cpus, halo mode 0, trigger Periodic, weight model ComputeHeur, 4 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 22:45:16'
++ srun --nodes=4 --ntasks=32 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J168526_R0032_T04 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceTrigger=Periodic --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=WS_Onyx_N004_R032_T04_H0_Periodic_ComputeHeur_rep1
+cpu-bind=MASK - hk2n1252, task 24  0 [2303217]: mask 0xffffff set
+cpu-bind=MASK - hk2n1252, task 25  1 [2303218]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1252, task 26  2 [2303219]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1252, task 27  3 [2303220]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 28  4 [2303221]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 29  5 [2303222]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 30  6 [2303223]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 31  7 [2303224]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task  8  0 [4161950]: mask 0xffffff set
+cpu-bind=MASK - hk2n1213, task  9  1 [4161951]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1213, task 10  2 [4161952]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1213, task 11  3 [4161953]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 12  4 [4161954]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 16  0 [4188863]: mask 0xffffff set
+cpu-bind=MASK - hk2n1213, task 13  5 [4161955]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 17  1 [4188866]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1213, task 14  6 [4161956]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 18  2 [4188867]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1245, task 19  3 [4188868]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 20  4 [4188869]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 21  5 [4188870]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 22  6 [4188871]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 15  7 [4161957]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 23  7 [4188872]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  0  0 [3240879]: mask 0xffffff set
+cpu-bind=MASK - hk2n1103, task  1  1 [3240880]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1103, task  2  2 [3240881]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1103, task  3  3 [3240882]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  4  4 [3240883]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  5  5 [3240884]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  6  6 [3240885]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  7  7 [3240886]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_T%02d_H%d_%s_%s_rep%d 4 32 4 0 Imbalance ComputeHeur 1
++ exportDir=WS_Onyx_N004_R032_T04_H0_Imbalance_ComputeHeur_rep1
++ echo '--- [ run WS_Onyx_N004_R032_T04_H0_Imbalance_ComputeHeur_rep1: 8 ranks/node x 24 cpus, halo mode 0, trigger Imbalance, weight model ComputeHeur, 4 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 22:52:10'
++ srun --nodes=4 --ntasks=32 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J168526_R0032_T04 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceTrigger=Imbalance --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=WS_Onyx_N004_R032_T04_H0_Imbalance_ComputeHeur_rep1
+cpu-bind=MASK - hk2n1245, task 16  0 [4190635]: mask 0xffffff set
+cpu-bind=MASK - hk2n1245, task 17  1 [4190636]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1245, task 18  2 [4190637]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1245, task 19  3 [4190638]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 20  4 [4190639]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 21  5 [4190640]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 22  6 [4190641]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  0  0 [3242054]: mask 0xffffff set
+cpu-bind=MASK - hk2n1103, task  1  1 [3242055]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1103, task  2  2 [3242056]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1245, task 23  7 [4190642]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  3  3 [3242057]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  4  4 [3242058]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  5  5 [3242059]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  6  6 [3242060]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  7  7 [3242061]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 24  0 [2304383]: mask 0xffffff set
+cpu-bind=MASK - hk2n1252, task 25  1 [2304384]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1252, task 26  2 [2304385]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1252, task 27  3 [2304386]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 28  4 [2304387]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 29  5 [2304388]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task  8  0 [4163058]: mask 0xffffff set
+cpu-bind=MASK - hk2n1252, task 30  6 [2304389]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task  9  1 [4163059]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1213, task 10  2 [4163060]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1213, task 11  3 [4163061]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 12  4 [4163062]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 13  5 [4163063]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 14  6 [4163064]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 31  7 [2304390]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 15  7 [4163065]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for rep in $(seq 1 "$reps")
++ for tiles in "${tilesPerRank[@]}"
+++ printf %s/tiles/J%s_R%04d_T%02d horeka2/WS 168526 32 1
++ tileProfile=horeka2/WS/tiles/J168526_R0032_T01
++ '[' '!' -f configs/horeka2/WS/tiles/J168526_R0032_T01/params.json ']'
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_T%02d_H%d_%s_%s_rep%d 4 32 1 0 Periodic ComputeHeur 2
++ exportDir=WS_Onyx_N004_R032_T01_H0_Periodic_ComputeHeur_rep2
++ echo '--- [ run WS_Onyx_N004_R032_T01_H0_Periodic_ComputeHeur_rep2: 8 ranks/node x 24 cpus, halo mode 0, trigger Periodic, weight model ComputeHeur, 1 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 22:59:06'
++ srun --nodes=4 --ntasks=32 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J168526_R0032_T01 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceTrigger=Periodic --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=WS_Onyx_N004_R032_T01_H0_Periodic_ComputeHeur_rep2
+cpu-bind=MASK - hk2n1103, task  0  0 [3243273]: mask 0xffffff set
+cpu-bind=MASK - hk2n1213, task  8  0 [4164258]: mask 0xffffff set
+cpu-bind=MASK - hk2n1213, task  9  1 [4164259]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1103, task  1  1 [3243274]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1252, task 24  0 [2305585]: mask 0xffffff set
+cpu-bind=MASK - hk2n1213, task 10  2 [4164260]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1103, task  2  2 [3243275]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1252, task 25  1 [2305586]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1213, task 11  3 [4164261]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  3  3 [3243276]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 26  2 [2305587]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1213, task 12  4 [4164262]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  4  4 [3243277]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 27  3 [2305588]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 13  5 [4164263]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  5  5 [3243278]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 28  4 [2305589]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 14  6 [4164264]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  6  6 [3243279]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 29  5 [2305590]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 15  7 [4164265]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  7  7 [3243280]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 30  6 [2305591]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 31  7 [2305592]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 16  0 [4192508]: mask 0xffffff set
+cpu-bind=MASK - hk2n1245, task 17  1 [4192509]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1245, task 18  2 [4192510]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1245, task 19  3 [4192511]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 20  4 [4192512]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 21  5 [4192513]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 22  6 [4192514]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 23  7 [4192515]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_T%02d_H%d_%s_%s_rep%d 4 32 1 0 Imbalance ComputeHeur 2
++ exportDir=WS_Onyx_N004_R032_T01_H0_Imbalance_ComputeHeur_rep2
++ echo '--- [ run WS_Onyx_N004_R032_T01_H0_Imbalance_ComputeHeur_rep2: 8 ranks/node x 24 cpus, halo mode 0, trigger Imbalance, weight model ComputeHeur, 1 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 23:01:04'
++ srun --nodes=4 --ntasks=32 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J168526_R0032_T01 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceTrigger=Imbalance --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=WS_Onyx_N004_R032_T01_H0_Imbalance_ComputeHeur_rep2
+cpu-bind=MASK - hk2n1213, task  8  0 [4164762]: mask 0xffffff set
+cpu-bind=MASK - hk2n1103, task  0  0 [3243838]: mask 0xffffff set
+cpu-bind=MASK - hk2n1213, task  9  1 [4164763]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1103, task  1  1 [3243839]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1213, task 10  2 [4164764]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1103, task  2  2 [3243840]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1213, task 11  3 [4164765]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 12  4 [4164766]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 13  5 [4164767]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 14  6 [4164768]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  3  3 [3243841]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  4  4 [3243842]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  5  5 [3243843]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 15  7 [4164769]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  6  6 [3243844]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  7  7 [3243845]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 16  0 [4193206]: mask 0xffffff set
+cpu-bind=MASK - hk2n1245, task 17  1 [4193207]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1252, task 24  0 [2306097]: mask 0xffffff set
+cpu-bind=MASK - hk2n1245, task 18  2 [4193208]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1252, task 25  1 [2306098]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1245, task 19  3 [4193209]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 26  2 [2306099]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1245, task 20  4 [4193210]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 27  3 [2306100]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 21  5 [4193211]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 28  4 [2306101]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 22  6 [4193212]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 29  5 [2306102]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 30  6 [2306103]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 23  7 [4193213]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 31  7 [2306104]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for tiles in "${tilesPerRank[@]}"
+++ printf %s/tiles/J%s_R%04d_T%02d horeka2/WS 168526 32 4
++ tileProfile=horeka2/WS/tiles/J168526_R0032_T04
++ '[' '!' -f configs/horeka2/WS/tiles/J168526_R0032_T04/params.json ']'
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_T%02d_H%d_%s_%s_rep%d 4 32 4 0 Periodic ComputeHeur 2
++ exportDir=WS_Onyx_N004_R032_T04_H0_Periodic_ComputeHeur_rep2
++ echo '--- [ run WS_Onyx_N004_R032_T04_H0_Periodic_ComputeHeur_rep2: 8 ranks/node x 24 cpus, halo mode 0, trigger Periodic, weight model ComputeHeur, 4 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 23:03:01'
++ srun --nodes=4 --ntasks=32 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J168526_R0032_T04 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceTrigger=Periodic --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=WS_Onyx_N004_R032_T04_H0_Periodic_ComputeHeur_rep2
+cpu-bind=MASK - hk2n1103, task  0  0 [3244359]: mask 0xffffff set
+cpu-bind=MASK - hk2n1103, task  1  1 [3244360]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1103, task  2  2 [3244361]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1103, task  3  3 [3244362]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  4  4 [3244363]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  5  5 [3244364]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  6  6 [3244365]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task  8  0 [4165260]: mask 0xffffff set
+cpu-bind=MASK - hk2n1213, task  9  1 [4165261]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1213, task 10  2 [4165262]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1213, task 11  3 [4165263]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 12  4 [4165264]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 13  5 [4165265]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 14  6 [4165266]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  7  7 [3244366]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 15  7 [4165267]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 16  0 [4193880]: mask 0xffffff set
+cpu-bind=MASK - hk2n1245, task 17  1 [4193881]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1245, task 18  2 [4193882]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1252, task 24  0 [2306585]: mask 0xffffff set
+cpu-bind=MASK - hk2n1245, task 19  3 [4193883]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 20  4 [4193884]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 25  1 [2306586]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1245, task 21  5 [4193885]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 26  2 [2306587]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1245, task 22  6 [4193886]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 27  3 [2306588]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 28  4 [2306589]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 29  5 [2306590]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 30  6 [2306591]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 23  7 [4193887]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 31  7 [2306592]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
+++ printf WS_Onyx_N%03d_R%03d_T%02d_H%d_%s_%s_rep%d 4 32 4 0 Imbalance ComputeHeur 2
++ exportDir=WS_Onyx_N004_R032_T04_H0_Imbalance_ComputeHeur_rep2
++ echo '--- [ run WS_Onyx_N004_R032_T04_H0_Imbalance_ComputeHeur_rep2: 8 ranks/node x 24 cpus, halo mode 0, trigger Imbalance, weight model ComputeHeur, 4 tiles per rank ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-15 23:09:55'
++ srun --nodes=4 --ntasks=32 --ntasks-per-node=8 --cpus-per-task=24 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=30 ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed -p horeka2/WS/tiles/J168526_R0032_T04 --sim maxThreadsSim=24 --sim distHaloMode=0 --sim loadBalanceTrigger=Imbalance --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=WS_Onyx_N004_R032_T04_H0_Imbalance_ComputeHeur_rep2
+cpu-bind=MASK - hk2n1213, task  8  0 [4166452]: mask 0xffffff set
+cpu-bind=MASK - hk2n1213, task  9  1 [4166453]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1213, task 10  2 [4166454]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1213, task 11  3 [4166455]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 12  4 [4166456]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 16  0 [3720]: mask 0xffffff set
+cpu-bind=MASK - hk2n1213, task 13  5 [4166457]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 17  1 [3721]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1213, task 14  6 [4166458]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 18  2 [3723]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1245, task 19  3 [3724]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 20  4 [3725]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 21  5 [3726]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 22  6 [3727]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1213, task 15  7 [4166459]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1245, task 23  7 [3728]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 24  0 [2307739]: mask 0xffffff set
+cpu-bind=MASK - hk2n1252, task 25  1 [2307740]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1103, task  0  0 [3245616]: mask 0xffffff set
+cpu-bind=MASK - hk2n1252, task 26  2 [2307741]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1103, task  1  1 [3245617]: mask 0xffffff000000 set
+cpu-bind=MASK - hk2n1252, task 27  3 [2307742]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  2  2 [3245618]: mask 0xffffff000000000000 set
+cpu-bind=MASK - hk2n1252, task 28  4 [2307743]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  3  3 [3245619]: mask 0xffffff000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 29  5 [2307744]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  4  4 [3245620]: mask 0xffffff000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  5  5 [3245621]: mask 0xffffff000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 30  6 [2307745]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  6  6 [3245622]: mask 0xffffff000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1252, task 31  7 [2307746]: mask 0xffffff000000000000000000000000000000000000000000 set
+cpu-bind=MASK - hk2n1103, task  7  7 [3245623]: mask 0xffffff000000000000000000000000000000000000000000 set
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ echo '--- [ job completion ] ---------------------------------------------------------'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'finish time          = 2026-12-15 23:16:49'
++ echo 'exit code            = 0'
++ exit 0
