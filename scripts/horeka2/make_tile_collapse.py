@@ -3,8 +3,8 @@
 
 A cylindrical center column and four corner columns of different heights collapse into a
 dry floor with a different obstacle on each side. A rigid body rests on top of every corner column.
-Every length grows with the scale, the time step shrinks with 1/sqrt(scale) and the step count
-grows with the scale.
+Every length grows with the scale, the time step shrinks with 1/sqrt(scale), the viscosities
+grow with scale^1.5 and the step count grows with the scale.
 """
 
 import argparse
@@ -159,6 +159,8 @@ def write_params(path, scale):
     params = json.loads((CONFIG_DIR / BASE_PROFILE / "params.json").read_text(encoding="utf-8"))
     params["scenarioType"] = "BoundaryRigidMeshes"
     params["timeStep"] = round(params["timeStep"] / math.sqrt(scale), 9)
+    params["viscosityF"] = round(params["viscosityF"] * scale ** 1.5, 9)
+    params["viscosityB"] = round(params["viscosityB"] * scale ** 1.5, 9)
     params["maxSteps"] = MAX_STEPS * scale
     params["exportEnabled"] = True
     params["exportInterval"] = MAX_STEPS * scale // EXPORTS

@@ -12,8 +12,8 @@
   "particleSize": 0.01,
   "kernelSuppRatio": 2.0,
   "restDensity": 1000.0,
-  "viscosityF": 4e-05,
-  "viscosityB": 8e-05,
+  "viscosityF": 0.000113137,
+  "viscosityB": 0.000226274,
   "gravity": [
     0.0,
     -9.81,
