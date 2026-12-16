@@ -1,0 +1,994 @@
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_vx=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for this output (/usr/share/lmod/lmod/init/bash)
+Shell debugging restarted
++ unset __lmod_vx
++ profile=horeka2/SS
++ sceneNames=(small medium big huge)
++ sceneTiles=(4 16 64 256)
++ reps=1
++ maxParticlesPerNode=2400000000
++ gpusPerNode=4
++ maxParticlesPerRank=600000000
++ haloModes=(0 1)
++ weightModels=(ComputeHeur)
++ triggers=(Periodic Imbalance)
++ ranksPerNodeList=(4)
++ coresPerGpu=36
++ module purge
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ module load NVHPC/26.9-CUDA-13.3.0
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ export UCX_CUDA_IPC_ENABLE_MNNVL=no
++ UCX_CUDA_IPC_ENABLE_MNNVL=no
++ unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
++ export CC=gcc
++ CC=gcc
++ export CXX=g++
++ CXX=g++
++ export SLURM_EXPORT_ENV=ALL
++ SLURM_EXPORT_ENV=ALL
++ cd /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-arm
++ echo '--- [ slurm job information ] --------------------------------------------------'
++ echo 'job id               = 169420 (SS_Jade_N001_R004)'
++ echo 'partition            = gpu-b200'
++ echo 'allocated nodes      = hk2n0210 (1 nodes)'
++ echo 'ranks per node       = 4 (36 cores per rank)'
++ echo 'config profile       = horeka2/SS'
++ echo 'scenes               = small medium big huge (4 16 64 256 tiles of 125M fluid particles, 1 repetitions)'
++ echo 'halo modes           = 0 1'
++ echo 'weight models        = ComputeHeur'
++ echo 'triggers             = Periodic Imbalance'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'start time           = 2026-12-16 00:55:02'
+++ pwd
++ echo 'working directory    = /hfs2/work/workspace/scratch/fr_fl184-TSP-horeka2/TSP-arm'
++ echo ''
++ echo '--- [ loaded modules ] ---------------------------------------------------------'
++ module list
++ '[' -z '' ']'
++ case "$-" in
++ __lmod_sh_dbg=x
++ '[' -n x ']'
++ set +x
+Shell debugging temporarily silenced: export LMOD_SH_DBG_ON=1 for Lmod's output
+
+Currently Loaded Modules:
+  1) CUDA/13.3.0                    5) numactl/2.0.19-GCCcore-15.2.0
+  2) GCCcore/15.2.0                 6) nvidia-compilers/26.9-CUDA-13.3.0
+  3) zlib/2.3.2-GCCcore-15.2.0      7) NVHPC/26.9-CUDA-13.3.0
+  4) binutils/2.45-GCCcore-15.2.0
+
+ 
+
+Shell debugging restarted
++ unset __lmod_sh_dbg
++ return 0
++ echo ''
++ echo '--- [ node hardware snapshot ] -------------------------------------------------'
++ lscpu
++ grep -E 'Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|NUMA node\(s\)|L3'
++ numactl --hardware
++ free -h
++ nvidia-smi --query-gpu=index,name,memory.total,pci.bus_id --format=csv
++ nvidia-smi topo -m
++++ mpicxx --showme:libdirs
++++ awk '{print $1}'
+++ dirname /hfs2/data/software/easybuild/aarch64/software/NVHPC/26.9-CUDA-13.3.0/Linux_aarch64/26.9/comm_libs/13.3/hpcx/hpcx-2.50/ompi5/lib
++ ompiDir=/hfs2/data/software/easybuild/aarch64/software/NVHPC/26.9-CUDA-13.3.0/Linux_aarch64/26.9/comm_libs/13.3/hpcx/hpcx-2.50/ompi5
++ /hfs2/data/software/easybuild/aarch64/software/NVHPC/26.9-CUDA-13.3.0/Linux_aarch64/26.9/comm_libs/13.3/hpcx/hpcx-2.50/ompi5/bin/ompi_info --parsable --all
++ grep -E 'mpi_built_with_cuda_support|accelerator'
++ /hfs2/data/software/easybuild/aarch64/software/NVHPC/26.9-CUDA-13.3.0/Linux_aarch64/26.9/comm_libs/13.3/hpcx/hpcx-2.50/ompi5/../ucx/bin/ucx_info -v
++ /hfs2/data/software/easybuild/aarch64/software/NVHPC/26.9-CUDA-13.3.0/Linux_aarch64/26.9/comm_libs/13.3/hpcx/hpcx-2.50/ompi5/../ucx/bin/ucx_info -d
++ grep -i -E 'transport:.*(cuda|gdr)'
++ echo ''
++ echo '--- [ run environment snapshot ] -----------------------------------------------'
++ git log -1 '--format=%h %cd %s' --date=iso
++ git --no-optional-locks status --porcelain --untracked-files=no
++ head -20
++ ls -l --time-style=full-iso ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed
++ env
++ grep -E '^(OMP_|TBB_|UCX_|OMPI_MCA_|PMIX_MCA_|I_MPI_)'
++ sort
++ grep -H . /sys/class/infiniband/mlx5_0/ports/1/state /sys/class/infiniband/mlx5_1/ports/1/state /sys/class/infiniband/mlx5_2/ports/1/state /sys/class/infiniband/mlx5_3/ports/1/state /sys/class/infiniband/mlx5_0/ports/1/rate /sys/class/infiniband/mlx5_1/ports/1/rate /sys/class/infiniband/mlx5_2/ports/1/rate /sys/class/infiniband/mlx5_3/ports/1/rate /sys/class/infiniband/mlx5_0/ports/1/link_layer /sys/class/infiniband/mlx5_1/ports/1/link_layer /sys/class/infiniband/mlx5_2/ports/1/link_layer /sys/class/infiniband/mlx5_3/ports/1/link_layer
++ cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
++ cat /sys/kernel/mm/transparent_hugepage/enabled
++ uptime
++ ulimit -l -s -n
++ echo ''
++ rcAll=0
++ for ranksPerNode in "${ranksPerNodeList[@]}"
++ N_ranks=4
++ cpusPerRank=36
+++ seq 1 1
++ for rep in $(seq 1 "$reps")
++ for i in "${!sceneNames[@]}"
++ scene=small
++ tiles=4
++ N_particlesPerRank=125000000
++ '[' 125000000 -gt 600000000 ']'
+++ printf %s/tiles/J%s_T%03d horeka2/SS 169420 4
++ tileProfile=horeka2/SS/tiles/J169420_T004
++ '[' '!' -f configs/horeka2/SS/tiles/J169420_T004/params.json ']'
++ python3 scripts/horeka2/make_tile_slope.py --tiles 4 --profile horeka2/SS/tiles/J169420_T004
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
++ for halo in "${haloModes[@]}"
+++ printf SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d 1 4 small 0 Periodic ComputeHeur 1
++ exportDir=SS_Jade_N001_R004_small_H0_Periodic_ComputeHeur_rep1
++ echo '--- [ run SS_Jade_N001_R004_small_H0_Periodic_ComputeHeur_rep1: 4 ranks/node x 36 cpus, halo mode 0, trigger Periodic, weight model ComputeHeur, 4 tiles ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-16 00:55:09'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=36 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/SS/tiles/J169420_T004 --sim backendType=GPU --sim maxThreadsSim=36 --sim distHaloMode=0 --sim loadBalanceTrigger=Periodic --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=SS_Jade_N001_R004_small_H0_Periodic_ComputeHeur_rep1
+cpu-bind=MASK - hk2n0210, task  0  0 [1598096]: mask 0xfffffffff set
+cpu-bind=MASK - hk2n0210, task  1  1 [1598097]: mask 0xfffffffff000000000 set
+cpu-bind=MASK - hk2n0210, task  2  2 [1598098]: mask 0xfffffffff000000000000000000 set
+cpu-bind=MASK - hk2n0210, task  3  3 [1598099]: mask 0xfffffffff000000000000000000000000000 set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for halo in "${haloModes[@]}"
+++ printf SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d 1 4 small 1 Periodic ComputeHeur 1
++ exportDir=SS_Jade_N001_R004_small_H1_Periodic_ComputeHeur_rep1
++ echo '--- [ run SS_Jade_N001_R004_small_H1_Periodic_ComputeHeur_rep1: 4 ranks/node x 36 cpus, halo mode 1, trigger Periodic, weight model ComputeHeur, 4 tiles ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-16 00:59:01'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=36 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/SS/tiles/J169420_T004 --sim backendType=GPU --sim maxThreadsSim=36 --sim distHaloMode=1 --sim loadBalanceTrigger=Periodic --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=SS_Jade_N001_R004_small_H1_Periodic_ComputeHeur_rep1
+cpu-bind=MASK - hk2n0210, task  0  0 [1598649]: mask 0xfffffffff set
+cpu-bind=MASK - hk2n0210, task  1  1 [1598650]: mask 0xfffffffff000000000 set
+cpu-bind=MASK - hk2n0210, task  2  2 [1598651]: mask 0xfffffffff000000000000000000 set
+cpu-bind=MASK - hk2n0210, task  3  3 [1598652]: mask 0xfffffffff000000000000000000000000000 set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
++ for halo in "${haloModes[@]}"
+++ printf SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d 1 4 small 0 Imbalance ComputeHeur 1
++ exportDir=SS_Jade_N001_R004_small_H0_Imbalance_ComputeHeur_rep1
++ echo '--- [ run SS_Jade_N001_R004_small_H0_Imbalance_ComputeHeur_rep1: 4 ranks/node x 36 cpus, halo mode 0, trigger Imbalance, weight model ComputeHeur, 4 tiles ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-16 01:02:57'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=36 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/SS/tiles/J169420_T004 --sim backendType=GPU --sim maxThreadsSim=36 --sim distHaloMode=0 --sim loadBalanceTrigger=Imbalance --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=SS_Jade_N001_R004_small_H0_Imbalance_ComputeHeur_rep1
+cpu-bind=MASK - hk2n0210, task  0  0 [1599194]: mask 0xfffffffff set
+cpu-bind=MASK - hk2n0210, task  1  1 [1599195]: mask 0xfffffffff000000000 set
+cpu-bind=MASK - hk2n0210, task  2  2 [1599196]: mask 0xfffffffff000000000000000000 set
+cpu-bind=MASK - hk2n0210, task  3  3 [1599197]: mask 0xfffffffff000000000000000000000000000 set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for halo in "${haloModes[@]}"
+++ printf SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d 1 4 small 1 Imbalance ComputeHeur 1
++ exportDir=SS_Jade_N001_R004_small_H1_Imbalance_ComputeHeur_rep1
++ echo '--- [ run SS_Jade_N001_R004_small_H1_Imbalance_ComputeHeur_rep1: 4 ranks/node x 36 cpus, halo mode 1, trigger Imbalance, weight model ComputeHeur, 4 tiles ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-16 01:06:47'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=36 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/SS/tiles/J169420_T004 --sim backendType=GPU --sim maxThreadsSim=36 --sim distHaloMode=1 --sim loadBalanceTrigger=Imbalance --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=SS_Jade_N001_R004_small_H1_Imbalance_ComputeHeur_rep1
+cpu-bind=MASK - hk2n0210, task  0  0 [1599663]: mask 0xfffffffff set
+cpu-bind=MASK - hk2n0210, task  1  1 [1599664]: mask 0xfffffffff000000000 set
+cpu-bind=MASK - hk2n0210, task  2  2 [1599665]: mask 0xfffffffff000000000000000000 set
+cpu-bind=MASK - hk2n0210, task  3  3 [1599666]: mask 0xfffffffff000000000000000000000000000 set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for i in "${!sceneNames[@]}"
++ scene=medium
++ tiles=16
++ N_particlesPerRank=500000000
++ '[' 500000000 -gt 600000000 ']'
+++ printf %s/tiles/J%s_T%03d horeka2/SS 169420 16
++ tileProfile=horeka2/SS/tiles/J169420_T016
++ '[' '!' -f configs/horeka2/SS/tiles/J169420_T016/params.json ']'
++ python3 scripts/horeka2/make_tile_slope.py --tiles 16 --profile horeka2/SS/tiles/J169420_T016
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
++ for halo in "${haloModes[@]}"
+++ printf SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d 1 4 medium 0 Periodic ComputeHeur 1
++ exportDir=SS_Jade_N001_R004_medium_H0_Periodic_ComputeHeur_rep1
++ echo '--- [ run SS_Jade_N001_R004_medium_H0_Periodic_ComputeHeur_rep1: 4 ranks/node x 36 cpus, halo mode 0, trigger Periodic, weight model ComputeHeur, 16 tiles ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-16 01:10:42'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=36 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/SS/tiles/J169420_T016 --sim backendType=GPU --sim maxThreadsSim=36 --sim distHaloMode=0 --sim loadBalanceTrigger=Periodic --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=SS_Jade_N001_R004_medium_H0_Periodic_ComputeHeur_rep1
+cpu-bind=MASK - hk2n0210, task  0  0 [1600364]: mask 0xfffffffff set
+cpu-bind=MASK - hk2n0210, task  1  1 [1600365]: mask 0xfffffffff000000000 set
+cpu-bind=MASK - hk2n0210, task  2  2 [1600366]: mask 0xfffffffff000000000000000000 set
+cpu-bind=MASK - hk2n0210, task  3  3 [1600367]: mask 0xfffffffff000000000000000000000000000 set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for halo in "${haloModes[@]}"
+++ printf SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d 1 4 medium 1 Periodic ComputeHeur 1
++ exportDir=SS_Jade_N001_R004_medium_H1_Periodic_ComputeHeur_rep1
++ echo '--- [ run SS_Jade_N001_R004_medium_H1_Periodic_ComputeHeur_rep1: 4 ranks/node x 36 cpus, halo mode 1, trigger Periodic, weight model ComputeHeur, 16 tiles ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-16 01:25:22'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=36 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/SS/tiles/J169420_T016 --sim backendType=GPU --sim maxThreadsSim=36 --sim distHaloMode=1 --sim loadBalanceTrigger=Periodic --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=SS_Jade_N001_R004_medium_H1_Periodic_ComputeHeur_rep1
+cpu-bind=MASK - hk2n0210, task  0  0 [1601700]: mask 0xfffffffff set
+cpu-bind=MASK - hk2n0210, task  1  1 [1601701]: mask 0xfffffffff000000000 set
+cpu-bind=MASK - hk2n0210, task  2  2 [1601702]: mask 0xfffffffff000000000000000000 set
+cpu-bind=MASK - hk2n0210, task  3  3 [1601703]: mask 0xfffffffff000000000000000000000000000 set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for trigger in "${triggers[@]}"
++ for weightModel in "${weightModels[@]}"
++ for halo in "${haloModes[@]}"
+++ printf SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d 1 4 medium 0 Imbalance ComputeHeur 1
++ exportDir=SS_Jade_N001_R004_medium_H0_Imbalance_ComputeHeur_rep1
++ echo '--- [ run SS_Jade_N001_R004_medium_H0_Imbalance_ComputeHeur_rep1: 4 ranks/node x 36 cpus, halo mode 0, trigger Imbalance, weight model ComputeHeur, 16 tiles ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-16 01:40:11'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=36 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/SS/tiles/J169420_T016 --sim backendType=GPU --sim maxThreadsSim=36 --sim distHaloMode=0 --sim loadBalanceTrigger=Imbalance --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=SS_Jade_N001_R004_medium_H0_Imbalance_ComputeHeur_rep1
+cpu-bind=MASK - hk2n0210, task  0  0 [1603041]: mask 0xfffffffff set
+cpu-bind=MASK - hk2n0210, task  1  1 [1603042]: mask 0xfffffffff000000000 set
+cpu-bind=MASK - hk2n0210, task  2  2 [1603043]: mask 0xfffffffff000000000000000000 set
+cpu-bind=MASK - hk2n0210, task  3  3 [1603044]: mask 0xfffffffff000000000000000000000000000 set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for halo in "${haloModes[@]}"
+++ printf SS_Jade_N%03d_R%03d_%s_H%d_%s_%s_rep%d 1 4 medium 1 Imbalance ComputeHeur 1
++ exportDir=SS_Jade_N001_R004_medium_H1_Imbalance_ComputeHeur_rep1
++ echo '--- [ run SS_Jade_N001_R004_medium_H1_Imbalance_ComputeHeur_rep1: 4 ranks/node x 36 cpus, halo mode 1, trigger Imbalance, weight model ComputeHeur, 16 tiles ] ---'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'run start time       = 2026-12-16 01:54:43'
++ srun --nodes=1 --ntasks=4 --ntasks-per-node=4 --cpus-per-task=36 --threads-per-core=1 --distribution=block:block --cpu-bind=verbose,cores --mpi=pmix --time=45 ./out/build/Linux-arm64-Release-Headless-CUDA-MPI/bin/TSP_Distributed -p horeka2/SS/tiles/J169420_T016 --sim backendType=GPU --sim maxThreadsSim=36 --sim distHaloMode=1 --sim loadBalanceTrigger=Imbalance --sim loadBalanceWeightModel=ComputeHeur --sim exportDir=SS_Jade_N001_R004_medium_H1_Imbalance_ComputeHeur_rep1
+cpu-bind=MASK - hk2n0210, task  0  0 [1604371]: mask 0xfffffffff set
+cpu-bind=MASK - hk2n0210, task  1  1 [1604372]: mask 0xfffffffff000000000 set
+cpu-bind=MASK - hk2n0210, task  2  2 [1604373]: mask 0xfffffffff000000000000000000 set
+cpu-bind=MASK - hk2n0210, task  3  3 [1604374]: mask 0xfffffffff000000000000000000000000000 set
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+A requested component was not found, or was unable to be opened.  This
+means that this component is either not installed or is unable to be
+used on your system (e.g., sometimes this means that shared libraries
+that the component requires are unable to be found/loaded).  Note that
+PMIx stopped checking at the first component that it did not find.
+
+Host:      hk2n0210.localdomain
+Framework: psec
+Component: munge
+--------------------------------------------------------------------------
++ rc=0
++ echo 'run exit code        = 0'
++ echo ''
++ '[' 0 -ne 0 ']'
++ for i in "${!sceneNames[@]}"
++ scene=big
++ tiles=64
++ N_particlesPerRank=2000000000
++ '[' 2000000000 -gt 600000000 ']'
++ echo '--- [ skip big: 2000000000 fluid particles per rank exceed 600000000 ] ---'
++ echo ''
++ continue
++ for i in "${!sceneNames[@]}"
++ scene=huge
++ tiles=256
++ N_particlesPerRank=8000000000
++ '[' 8000000000 -gt 600000000 ']'
++ echo '--- [ skip huge: 8000000000 fluid particles per rank exceed 600000000 ] ---'
++ echo ''
++ continue
++ echo '--- [ job completion ] ---------------------------------------------------------'
+++ date '+%Y-%m-%d %H:%M:%S'
++ echo 'finish time          = 2026-12-16 02:09:28'
++ echo 'exit code            = 0'
++ exit 0
