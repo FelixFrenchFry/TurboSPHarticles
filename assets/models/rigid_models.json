@@ -211,10 +211,10 @@
         "centerOfMassOffset": [0.0, 0.0, 0.0]
       },
       "metadata": {
-        "vertexCount": 621358,
-        "triangleCount": 1245708,
+        "vertexCount": 622414,
+        "triangleCount": 1247884,
         "sourceExtent": [4.874545813, 1.966260052, 2.1872999670000004],
-        "enclosedVolume": 8.71342953343377,
+        "enclosedVolume": 8.71342761594685,
         "watertight": true
       }
     },
@@ -224,10 +224,10 @@
         "centerOfMassOffset": [0.0, 0.0, 0.0]
       },
       "metadata": {
-        "vertexCount": 303516,
-        "triangleCount": 609728,
+        "vertexCount": 304281,
+        "triangleCount": 611302,
         "sourceExtent": [4.874545813, 1.7237599639999999, 2.1872999670000004],
-        "enclosedVolume": 8.401282889500374,
+        "enclosedVolume": 8.40128100528852,
         "watertight": true
       }
     },
@@ -237,10 +237,10 @@
         "centerOfMassOffset": [0.001624979, -8.18e-07, 0.0]
       },
       "metadata": {
-        "vertexCount": 83088,
+        "vertexCount": 83084,
         "triangleCount": 166244,
         "sourceExtent": [0.783299923, 0.783300019, 0.283619941],
-        "enclosedVolume": 0.07813895229834862,
+        "enclosedVolume": 0.07813895208713117,
         "watertight": true
       }
     },
@@ -253,7 +253,7 @@
         "vertexCount": 79374,
         "triangleCount": 158816,
         "sourceExtent": [0.783299923, 0.783300017, 0.28362298500000005],
-        "enclosedVolume": 0.07813513638937708,
+        "enclosedVolume": 0.07813445877419599,
         "watertight": true
       }
     },
@@ -266,7 +266,7 @@
         "vertexCount": 84138,
         "triangleCount": 168344,
         "sourceExtent": [0.783299923, 0.786150074, 0.283623057],
-        "enclosedVolume": 0.07793801895952225,
+        "enclosedVolume": 0.07793784061150798,
         "watertight": true
       }
     },
@@ -276,10 +276,10 @@
         "centerOfMassOffset": [-0.001757526, -0.001069145, 0.0]
       },
       "metadata": {
-        "vertexCount": 80154,
-        "triangleCount": 160376,
+        "vertexCount": 80116,
+        "triangleCount": 160300,
         "sourceExtent": [0.783299923, 0.786149953, 0.283622959],
-        "enclosedVolume": 0.07793449932273644,
+        "enclosedVolume": 0.07793449951207329,
         "watertight": true
       }
     },
