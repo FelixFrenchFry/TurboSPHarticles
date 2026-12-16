@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes a BoundaryRigidMeshes profile of one load balance tile, 10 m at scale 1.
+"""Writes a BoundaryRigidMeshes profile of one load balance tile, 8 m at scale 1.
 
 A cylindrical center column and four corner columns of different heights collapse into a
 dry floor with a different obstacle on each side. A rigid body rests on top of every corner column.
@@ -19,41 +19,47 @@ BASE_PROFILE = "horeka2/SS"
 PROFILE_PREFIX = "horeka2/LB"
 
 # steps at scale 1, growing with the scale
-MAX_STEPS = 5000
+MAX_STEPS = 4000
+
+# snapshots per run at every scale
+EXPORTS = 20
+
+# exported surface layer, a larger ratio flags more fluid particles as near the surface
+SURFACE_NBR_COUNT_RATIO = 0.75
 
 
 # --------------------------------------------------------------------------------------
 # --- [ tile layout at scale 1 in millimeters, u east, w north, v up ] -----------------
 # --------------------------------------------------------------------------------------
 
-TILE = 10000
+TILE = 8000
 BASIN_HEIGHT = 4800
 
 # A center column as a fluid cylinder along v
-CENTER_U = 5000
-CENTER_W = 5000
+CENTER_U = 4000
+CENTER_W = 4000
 CENTER_RADIUS = 1600
 CENTER_HEIGHT = 2700
 
 # corner columns as (u0, u1, w0, w1, height)
 CORNER_BLOCKS = [
-    (0, 2000, 8000, 10000, 2000),       # B NW
-    (9000, 10000, 9000, 10000, 1000),   # C NE
-    (8500, 10000, 0, 1500, 1500),       # D SE
+    (0, 2000, 6000, 8000, 2000),        # B NW
+    (7000, 8000, 7000, 8000, 1000),     # C NE
+    (6500, 8000, 0, 1500, 1500),        # D SE
     (0, 2000, 0, 2000, 1500),           # E SW
 ]
 
 # boundary obstacles as (model, extent, (u, v, w) bounding box center, yaw)
 OBSTACLES = [
-    ("TileSlope", 1.995, (1622.5, 500, 5000), 180.0),       # F W ramp rising toward the wall, back 1 m off it
-    ("TileGateWall", 1.6, (7600, 250, 3500), 0.0),          # G E gate, south wall
-    ("TileGateWall", 1.6, (7600, 250, 6500), 0.0),          # G E gate, north wall
-    ("TilePillar", 1.6, (4000, 800, 7600), 0.0),            # H N pillar field
-    ("TilePillar", 1.6, (5000, 800, 7900), 0.0),
-    ("TilePillar", 1.6, (6000, 800, 7600), 0.0),
-    ("TilePillar", 1.6, (4500, 800, 8600), 0.0),
-    ("TilePillar", 1.6, (5500, 800, 8600), 0.0),
-    ("TileDeflector", 1.4, (5000, 500, 2400), 0.0),         # I S deflector, tip at w 2.8 m
+    ("TileSlope", 1.995, (1122.5, 500, 4000), 180.0),       # F W ramp rising toward the wall, back 0.5 m off it
+    ("TileGateWall", 1.6, (6650, 250, 2750), 0.0),          # G E gate, south wall
+    ("TileGateWall", 1.6, (6650, 250, 5250), 0.0),          # G E gate, north wall
+    ("TilePillar", 1.6, (3000, 800, 6400), 0.0),            # H N pillar field
+    ("TilePillar", 1.6, (4000, 800, 6600), 0.0),
+    ("TilePillar", 1.6, (5000, 800, 6400), 0.0),
+    ("TilePillar", 1.6, (3500, 800, 7300), 0.0),
+    ("TilePillar", 1.6, (4500, 800, 7300), 0.0),
+    ("TileDeflector", 1.4, (4000, 500, 1400), 0.0),         # I S deflector, tip at w 1.8 m
 ]
 
 # rigid body gap above its column top, 1.6 particle widths
@@ -63,9 +69,9 @@ BODY_GAP = 16
 # volume centroid over the mesh bottom, plan bounding box center minus centroid in u and w),
 # offsets measured from the OBJs at the given extent and yaw
 BODIES = [
-    ("AirbusA350900", 1.5, 300.0, 225.0, (1000, 9000), 2000, 98.403, (-140.431, 140.431)),           # J on B
-    ("TugBoat", 0.75, 500.0, 135.0, (9500, 9500), 1000, 90.516, (38.356, 37.805)),                   # K on C
-    ("IceFloeV5", 1.0, 900.0, 0.0, (9250, 750), 1500, 47.791, (4.550, -9.906)),                      # L on D
+    ("AirbusA350900", 1.5, 300.0, 225.0, (1000, 7000), 2000, 98.403, (-140.431, 140.431)),           # J on B
+    ("TugBoat", 0.75, 500.0, 135.0, (7500, 7500), 1000, 90.516, (38.356, 37.805)),                   # K on C
+    ("IceFloeV5", 1.0, 900.0, 0.0, (7250, 750), 1500, 47.791, (4.550, -9.906)),                      # L on D
     ("Rosatomflot50LetPobedy", 1.5, 500.0, 315.0, (1000, 1000), 1500, 140.003, (-15.517, -15.551)),  # M on E
 ]
 
@@ -154,6 +160,9 @@ def write_params(path, scale):
     params["scenarioType"] = "BoundaryRigidMeshes"
     params["timeStep"] = round(params["timeStep"] / math.sqrt(scale), 9)
     params["maxSteps"] = MAX_STEPS * scale
+    params["exportEnabled"] = True
+    params["exportInterval"] = MAX_STEPS * scale // EXPORTS
+    params["surfaceNbrCountRatio"] = SURFACE_NBR_COUNT_RATIO
     with path.open("w", encoding="utf-8", newline="\n") as out:
         out.write(json.dumps(params, indent=2) + "\n")
 

@@ -2,31 +2,31 @@
   "scenarios": {
     "BoundaryRigidMeshes": {
       "type": "BoundaryRigidMeshes",
-      "container": {"origin": [0.0, 0.0, 0.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 20.0, "vLen": 9.6, "wLen": 20.0},
+      "container": {"origin": [0.0, 0.0, 0.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 16.0, "vLen": 9.6, "wLen": 16.0},
       "fluid": [
-        {"origin": [0.0, 0.0, 16.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 4.0, "vLen": 4.0, "wLen": 4.0},
-        {"origin": [18.0, 0.0, 18.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 2.0, "vLen": 2.0, "wLen": 2.0},
-        {"origin": [17.0, 0.0, 0.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 3.0, "vLen": 3.0, "wLen": 3.0},
+        {"origin": [0.0, 0.0, 12.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 4.0, "vLen": 4.0, "wLen": 4.0},
+        {"origin": [14.0, 0.0, 14.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 2.0, "vLen": 2.0, "wLen": 2.0},
+        {"origin": [13.0, 0.0, 0.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 3.0, "vLen": 3.0, "wLen": 3.0},
         {"origin": [0.0, 0.0, 0.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 4.0, "vLen": 3.0, "wLen": 4.0}
       ],
       "fluidCylinders": [
-        {"origin": [6.8, 0.0, 6.8], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 6.4, "vLen": 5.4, "wLen": 6.4}
+        {"origin": [4.8, 0.0, 4.8], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 6.4, "vLen": 5.4, "wLen": 6.4}
       ],
       "boundaryBodies": [
-        {"model": "TileSlope", "modelTargetExtent": 3.99, "boundaryMesh": {"centerOfPosition": [3.245, 1.0, 10.0], "yawDeg": 180.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
-        {"model": "TileGateWall", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [15.2, 0.5, 7.0], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
-        {"model": "TileGateWall", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [15.2, 0.5, 13.0], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
-        {"model": "TilePillar", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [8.0, 1.6, 15.2], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
-        {"model": "TilePillar", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [10.0, 1.6, 15.8], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
-        {"model": "TilePillar", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [12.0, 1.6, 15.2], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
-        {"model": "TilePillar", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [9.0, 1.6, 17.2], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
-        {"model": "TilePillar", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [11.0, 1.6, 17.2], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
-        {"model": "TileDeflector", "modelTargetExtent": 2.8, "boundaryMesh": {"centerOfPosition": [10.0, 1.0, 4.8], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}}
+        {"model": "TileSlope", "modelTargetExtent": 3.99, "boundaryMesh": {"centerOfPosition": [2.245, 1.0, 8.0], "yawDeg": 180.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
+        {"model": "TileGateWall", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [13.3, 0.5, 5.5], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
+        {"model": "TileGateWall", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [13.3, 0.5, 10.5], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
+        {"model": "TilePillar", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [6.0, 1.6, 12.8], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
+        {"model": "TilePillar", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [8.0, 1.6, 13.2], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
+        {"model": "TilePillar", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [10.0, 1.6, 12.8], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
+        {"model": "TilePillar", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [7.0, 1.6, 14.6], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
+        {"model": "TilePillar", "modelTargetExtent": 3.2, "boundaryMesh": {"centerOfPosition": [9.0, 1.6, 14.6], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
+        {"model": "TileDeflector", "modelTargetExtent": 2.8, "boundaryMesh": {"centerOfPosition": [8.0, 1.0, 2.8], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}}
       ],
       "rigidBodies": [
-        {"model": "AirbusA350900", "modelTargetExtent": 3.0, "rigidBody": {"centerOfPosition": [2.280862, 4.212806, 17.719138], "yawDeg": 225.0, "pitchDeg": 0.0, "rollDeg": 0.0}, "rigidDensity": 300.0, "rigidInitVel": [0.0, 0.0, 0.0], "rigidInitOmega": [0.0, 0.0, 0.0]},
-        {"model": "TugBoat", "modelTargetExtent": 1.5, "rigidBody": {"centerOfPosition": [18.923288, 2.197032, 18.92439], "yawDeg": 135.0, "pitchDeg": 0.0, "rollDeg": 0.0}, "rigidDensity": 500.0, "rigidInitVel": [0.0, 0.0, 0.0], "rigidInitOmega": [0.0, 0.0, 0.0]},
-        {"model": "IceFloeV5", "modelTargetExtent": 2.0, "rigidBody": {"centerOfPosition": [18.4909, 3.111582, 1.519812], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}, "rigidDensity": 900.0, "rigidInitVel": [0.0, 0.0, 0.0], "rigidInitOmega": [0.0, 0.0, 0.0]},
+        {"model": "AirbusA350900", "modelTargetExtent": 3.0, "rigidBody": {"centerOfPosition": [2.280862, 4.212806, 13.719138], "yawDeg": 225.0, "pitchDeg": 0.0, "rollDeg": 0.0}, "rigidDensity": 300.0, "rigidInitVel": [0.0, 0.0, 0.0], "rigidInitOmega": [0.0, 0.0, 0.0]},
+        {"model": "TugBoat", "modelTargetExtent": 1.5, "rigidBody": {"centerOfPosition": [14.923288, 2.197032, 14.92439], "yawDeg": 135.0, "pitchDeg": 0.0, "rollDeg": 0.0}, "rigidDensity": 500.0, "rigidInitVel": [0.0, 0.0, 0.0], "rigidInitOmega": [0.0, 0.0, 0.0]},
+        {"model": "IceFloeV5", "modelTargetExtent": 2.0, "rigidBody": {"centerOfPosition": [14.4909, 3.111582, 1.519812], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}, "rigidDensity": 900.0, "rigidInitVel": [0.0, 0.0, 0.0], "rigidInitOmega": [0.0, 0.0, 0.0]},
         {"model": "Rosatomflot50LetPobedy", "modelTargetExtent": 3.0, "rigidBody": {"centerOfPosition": [2.031034, 3.296006, 2.031102], "yawDeg": 315.0, "pitchDeg": 0.0, "rollDeg": 0.0}, "rigidDensity": 500.0, "rigidInitVel": [0.0, 0.0, 0.0], "rigidInitOmega": [0.0, 0.0, 0.0]}
       ]
     }

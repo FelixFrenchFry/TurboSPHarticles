@@ -7,7 +7,7 @@
   "distHaloMode": 0,
   "loadBalanceTrigger": "Periodic",
   "loadBalanceWeightModel": "MemoryHeur",
-  "maxSteps": 10000,
+  "maxSteps": 8000,
   "timeStep": 0.000707107,
   "particleSize": 0.01,
   "kernelSuppRatio": 2.0,
@@ -58,11 +58,11 @@
     "density": false,
     "velocity": false
   },
-  "exportEnabled": false,
+  "exportEnabled": true,
   "saveFinalState": false,
   "exportDir": "SS",
-  "exportInterval": 10,
+  "exportInterval": 400,
   "checkpointTime": 0,
-  "surfaceNbrCountRatio": 0.67,
+  "surfaceNbrCountRatio": 0.75,
   "progressReportMode": "Auto"
 }
