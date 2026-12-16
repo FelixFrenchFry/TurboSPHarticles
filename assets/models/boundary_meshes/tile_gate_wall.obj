@@ -1,0 +1,25 @@
+# Gate wall of the load balance benchmark tile, 0.6 x 0.5 x 1.6
+# axes: axis-aligned, centred at the origin, +Y up, units: meters
+o tile_gate_wall
+v -0.3 -0.25 -0.8
+v 0.3 -0.25 -0.8
+v 0.3 -0.25 0.8
+v -0.3 -0.25 0.8
+v -0.3 0.25 -0.8
+v 0.3 0.25 -0.8
+v 0.3 0.25 0.8
+v -0.3 0.25 0.8
+
+# outward-oriented triangle faces
+f 1 2 3
+f 5 7 6
+f 1 3 4
+f 5 8 7
+f 1 6 2
+f 1 5 6
+f 2 7 3
+f 2 6 7
+f 3 8 4
+f 3 7 8
+f 4 5 1
+f 4 8 5

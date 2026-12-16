@@ -168,6 +168,8 @@ def write_scenarios(path, scenario):
         out.write(f'      "type": {json.dumps(scenario["type"])},\n')
         out.write(f'      "container": {json.dumps(scenario["container"], separators=(", ", ": "))},\n')
         write_list(out, "fluid", scenario["fluid"], False)
+        if "fluidCylinders" in scenario:
+            write_list(out, "fluidCylinders", scenario["fluidCylinders"], False)
         write_list(out, "boundaryBodies", scenario["boundaryBodies"], False)
         write_list(out, "rigidBodies", scenario["rigidBodies"], True)
         out.write("    }\n  }\n}\n")

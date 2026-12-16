@@ -4,6 +4,7 @@
 // external
 #include <algorithm>
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,6 +31,9 @@ namespace Scene
 		// fluid blocks placed inside
 		std::vector<OBB> fluid;
 
+		// fluid cylinders along v, each filling the circle inscribed in its square u-w face
+		std::vector<OBB> fluidCylinders;
+
 		// static single-layer sampled mesh boundaries
 		std::vector<BoundaryMeshEntryConfig> boundaryBodies;
 
@@ -53,6 +57,22 @@ namespace Scene
 			for (const OBB& fluid : cfg_.fluid)
 			{
 				scenarioMgr_.BuildFluidBlock_OBB(fluid, dst, params);
+			}
+
+			for (const OBB& cylinder : cfg_.fluidCylinders)
+			{
+				// keep particle centers one radius inside the cylinder wall
+				const float radius = 0.5f * cylinder.uLen;
+				const float effRadius = std::max(0.0f, radius - params.particleSizeF * 0.5f);
+				const float effRadiusSqu = effRadius * effRadius;
+				auto keep = [&](float u, float, float w) -> bool
+					{
+						const float du = u - radius;
+						const float dw = w - radius;
+						return (du * du + dw * dw) <= effRadiusSqu;
+					};
+
+				scenarioMgr_.BuildFluidBlock_OBB_Filtered(cylinder, dst, params, keep);
 			}
 
 			ObjMeshCache meshCache;
@@ -100,6 +120,22 @@ namespace Scene
 		{
 			cfg.fluid.push_back(ScenarioMgr::ParseOBBFromJson(
 				ReadScenarioObject(j, "fluid", "BoundaryRigidMeshes"), scenarioMgr, "BoundaryRigidMeshes.fluid"));
+		}
+
+		// optional, absent means no fluid cylinders
+		if (j.contains("fluidCylinders"))
+		{
+			const auto& cylinders = ReadScenarioNonEmptyArray(j, "fluidCylinders", "BoundaryRigidMeshes");
+			for (size_t i = 0; i < cylinders.size(); i++)
+			{
+				const std::string name = "BoundaryRigidMeshes.fluidCylinders[" + std::to_string(i) + "]";
+				OBB cylinder = ScenarioMgr::ParseOBBFromJson(cylinders[i], scenarioMgr, name);
+				if (cylinder.uLen != cylinder.wLen)
+				{
+					throw std::runtime_error(name + " needs equal 'uLen' and 'wLen'.");
+				}
+				cfg.fluidCylinders.push_back(cylinder);
+			}
 		}
 
 		cfg.boundaryBodies = LoadBoundaryMeshEntriesFromJson(j, "BoundaryRigidMeshes");

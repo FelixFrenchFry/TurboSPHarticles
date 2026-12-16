@@ -128,6 +128,36 @@
         "enclosedVolume": 9.935100000000002,
         "watertight": true
       }
+    },
+    "TilePillar": {
+      "file": "tile_pillar.obj",
+      "metadata": {
+        "vertexCount": 24,
+        "triangleCount": 44,
+        "sourceExtent": [0.3, 1.6, 0.3],
+        "enclosedVolume": 0.10800015749120002,
+        "watertight": true
+      }
+    },
+    "TileDeflector": {
+      "file": "tile_deflector.obj",
+      "metadata": {
+        "vertexCount": 12,
+        "triangleCount": 20,
+        "sourceExtent": [1.4, 1.0, 0.8],
+        "enclosedVolume": 0.1399999999999999,
+        "watertight": true
+      }
+    },
+    "TileGateWall": {
+      "file": "tile_gate_wall.obj",
+      "metadata": {
+        "vertexCount": 8,
+        "triangleCount": 12,
+        "sourceExtent": [0.6, 0.5, 1.6],
+        "enclosedVolume": 0.4799999999999999,
+        "watertight": true
+      }
     }
   }
 }
