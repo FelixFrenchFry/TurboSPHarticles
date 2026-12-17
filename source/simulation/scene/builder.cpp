@@ -544,35 +544,69 @@ void ScenarioMgr::BuildBoundaryContainer_OBB(const OBB& box,
 	}
 }
 
-void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
-									  Sync::UniversalSimState& dst,
-									  const Sim::SimParams& params)
+FluidLattice ScenarioMgr::FluidLatticeOf(const OBB& box, const Sim::SimParams& params) const
 {
 	const float size = params.particleSizeF;
 	const float radius = params.particleSizeF * 0.5f;
+
+	FluidLattice lattice;
+	lattice.origin = box.origin;
+	lattice.axes = { box.uHat, box.vHat, box.wHat };
+	lattice.step = size;
 
 	// inner lengths for centers (shrink by one radius per side)
 	const float uLen_i = box.uLen - 2.0f * radius;
 	const float vLen_i = box.vLen - 2.0f * radius;
 	const float wLen_i = box.wLen - 2.0f * radius;
-	if (uLen_i <= 0.0f || vLen_i <= 0.0f || wLen_i <= 0.0f) { return; }
+	if (uLen_i <= 0.0f || vLen_i <= 0.0f || wLen_i <= 0.0f) { return lattice; }
 
 	// number of particles in each direction (inside inner OBB)
 	const uint32_t N_u = TilesCount(uLen_i, size);
 	const uint32_t N_v = TilesCount(vLen_i, size);
 	const uint32_t N_w = TilesCount(wLen_i, size);
-	if (N_u <= 0 || N_v <= 0 || N_w <= 0) { return; }
+	if (N_u <= 0 || N_v <= 0 || N_w <= 0) { return lattice; }
+	lattice.counts = { N_u, N_v, N_w };
+
+	// offsets from box planes
+	lattice.offsets = {
+		radius + StartOffset(uLen_i, size, static_cast<int>(N_u)),
+		radius + StartOffset(vLen_i, size, static_cast<int>(N_v)),
+		radius + StartOffset(wLen_i, size, static_cast<int>(N_w)) };
+
+	return lattice;
+}
+
+void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
+									  Sync::UniversalSimState& dst,
+									  const Sim::SimParams& params,
+									  const LatticeCarving* carving)
+{
+	const float size = params.particleSizeF;
+	const float radius = params.particleSizeF * 0.5f;
+
+	const FluidLattice lattice = FluidLatticeOf(box, params);
+	const uint32_t N_u = lattice.counts[0];
+	const uint32_t N_v = lattice.counts[1];
+	const uint32_t N_w = lattice.counts[2];
+	if (N_u == 0 || N_v == 0 || N_w == 0) { return; }
 	auto& F = dst.particlesF;
 
 	// dense generation index of the first particle, so IDs stay the global scenario indices
 	const uint64_t N_base = hasBuildRegion_ ? N_builtGlobalF_ : F.N_;
-	const uint64_t N_add = ParticleCountBox(N_u, N_v, N_w, "Fluid lattice");
+	const uint64_t N_removed = carving ? carving->RemovedCount() : 0;
+	const uint64_t N_add = ParticleCountBox(N_u, N_v, N_w, "Fluid lattice") - N_removed;
 	N_builtGlobalF_ = Sim::CheckedParticleAdd(N_base, N_add, "Fluid lattice");
 
 	// offsets from box planes
-	const float uOff = radius + StartOffset(uLen_i, size, static_cast<int>(N_u));
-	const float vOff = radius + StartOffset(vLen_i, size, static_cast<int>(N_v));
-	const float wOff = radius + StartOffset(wLen_i, size, static_cast<int>(N_w));
+	const float uOff = lattice.offsets[0];
+	const float vOff = lattice.offsets[1];
+	const float wOff = lattice.offsets[2];
+
+	// cursor over the carved sites of a row, empty without carving
+	const auto RowCursor = [&](const uint32_t jv, const uint32_t kw)
+	{
+		return carving ? carving->RowCursor(static_cast<uint64_t>(kw) * N_v + jv) : LatticeCarving::Cursor{};
+	};
 
 	const float jitAmp = params.jitterFracF * params.particleSizeF;
 
@@ -649,10 +683,12 @@ void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 		{
 			for (uint32_t jv = vRange.first; jv < vRange.second; jv++) // height
 			{
+				LatticeCarving::Cursor cursor = RowCursor(jv, kw);
 				for (uint32_t iu = uRange.first; iu < uRange.second; iu++) // width
 				{
+					if (!cursor.Keep(iu)) { continue; }
 					const uint64_t idx = GlobalLatticeParticleId(
-						N_base, N_u, N_v, iu, jv, kw, "Fluid lattice ID");
+						N_base, N_u, N_v, iu, jv, kw, "Fluid lattice ID") - cursor.removedBefore;
 
 					if (IsInsideBuildRegion(ParticlePosition(iu, jv, kw, idx)))
 					{
@@ -673,10 +709,12 @@ void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 		{
 			for (uint32_t jv = vRange.first; jv < vRange.second; jv++) // height
 			{
+				LatticeCarving::Cursor cursor = RowCursor(jv, kw);
 				for (uint32_t iu = uRange.first; iu < uRange.second; iu++) // width
 				{
+					if (!cursor.Keep(iu)) { continue; }
 					const uint64_t idx = GlobalLatticeParticleId(
-						N_base, N_u, N_v, iu, jv, kw, "Fluid lattice ID");
+						N_base, N_u, N_v, iu, jv, kw, "Fluid lattice ID") - cursor.removedBefore;
 					const glm::vec3 pos = ParticlePosition(iu, jv, kw, idx);
 
 					// skip erroneous particles
@@ -710,15 +748,18 @@ void ScenarioMgr::BuildFluidBlock_OBB(const OBB& box,
 				{
 					for (int jv = r.rows().begin(); jv != r.rows().end(); jv++) // height
 					{
+						LatticeCarving::Cursor cursor = RowCursor(static_cast<uint32_t>(jv), static_cast<uint32_t>(kw));
 						for (int iu = r.cols().begin(); iu != r.cols().end(); iu++) // width
 						{
+							if (!cursor.Keep(static_cast<uint32_t>(iu))) { continue; }
+
 							// get global index of currently handled particle
 							const uint64_t idx = GlobalLatticeParticleId(
 								N_base, N_u, N_v,
 								static_cast<uint32_t>(iu),
 								static_cast<uint32_t>(jv),
 								static_cast<uint32_t>(kw),
-								"Fluid lattice ID");
+								"Fluid lattice ID") - cursor.removedBefore;
 							const uint32_t localIdx = Sim::CheckedLocalParticleCount(
 								idx - N_base, "Fluid lattice local slot");
 

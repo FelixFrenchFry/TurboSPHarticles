@@ -51,6 +51,7 @@ namespace Scene
 		uint32_t rigidThrustAxis = 0; // world velocity axis thrust drives toward the target velocity (1 x, 2 y, 3 z), 0 none
 		float rigidTargetVel = 0.0f; // target world velocity along the thrust axis
 		float rigidMaxThrustAccel = 0.0f; // largest thrust acceleration, 0 unlimited
+		bool carveFluid = false; // leaves out the fluid lattice sites inside or near the initial pose
 	};
 
 	// sets the initial linear and angular motion of a built rigid body
@@ -95,6 +96,65 @@ namespace Scene
 		RB.zAngMom[bodyIdx] = angMomWorld.z;
 	}
 
+	// loads a scaled rigid mesh in its effective center-of-mass frame
+	inline TriangleSurfaceMesh LoadRigidMeshInBodyFrame(
+		const RigidMeshEntryConfig& cfg,
+		ObjMeshCache& meshCache,
+		RigidBodyPhysicalProperties& properties)
+	{
+		const std::filesystem::path modelDirectory =
+			std::filesystem::path(TSP_CONFIG_DIR).parent_path() /
+			"assets" / "models" / "rigid_meshes";
+		TriangleSurfaceMesh mesh = meshCache.Load(modelDirectory, cfg.modelFile);
+
+		// scale the model before computing mass and inertia
+		ScaleToTargetExtent(mesh, cfg.modelTargetExtent);
+
+		RigidBodyPropertyComputer propertyComputer;
+		properties = propertyComputer.Compute(mesh, cfg.rigidDensity);
+
+		// keep the mesh-derived centroidal inertia as the effective body inertia
+		const glm::vec3 centerOfMassOffset =
+			glm::transpose(cfg.modelSourceToCanonical) *
+			(cfg.modelCenterOfMassOffset * cfg.modelTargetExtent);
+		const glm::vec3 centerOfMass = properties.centerOfMass + centerOfMassOffset;
+
+		// shift the sampled model into its effective center-of-mass frame
+		for (glm::vec3& vertex : mesh.vertices)
+		{
+			vertex -= centerOfMass;
+		}
+
+		return mesh;
+	}
+
+	// loads a rigid mesh at its initial pose in world space
+	inline TriangleSurfaceMesh LoadRigidMeshInWorld(
+		ScenarioMgr& scenarioMgr,
+		const RigidMeshEntryConfig& cfg,
+		ObjMeshCache& meshCache)
+	{
+		const glm::mat3 scenarioOrientation =
+			scenarioMgr.MakeOrientation_FromEulerAngles(
+				cfg.rigidBodyYawDeg,
+				cfg.rigidBodyPitchDeg,
+				cfg.rigidBodyRollDeg);
+		const glm::mat3 rigidBodyOrientation =
+			scenarioOrientation * cfg.modelSourceToCanonical;
+
+		const glm::vec3 rigidBodyCenterOfMass = cfg.rigidBodyCenterOfPosition +
+			scenarioOrientation * (cfg.modelCenterOfMassOffset * cfg.modelTargetExtent);
+
+		RigidBodyPhysicalProperties properties;
+		TriangleSurfaceMesh mesh = LoadRigidMeshInBodyFrame(cfg, meshCache, properties);
+		for (glm::vec3& vertex : mesh.vertices)
+		{
+			vertex = rigidBodyCenterOfMass + rigidBodyOrientation * vertex;
+		}
+
+		return mesh;
+	}
+
 	// loads, scales, centers, and samples a rigid mesh into a rigid body of single-layer rigid particles
 	inline void BuildRigidMesh(
 		ScenarioMgr& scenarioMgr,
@@ -119,28 +179,7 @@ namespace Scene
 
 		// keep the working copy of the mesh scoped to sampling
 		{
-			const std::filesystem::path modelDirectory =
-				std::filesystem::path(TSP_CONFIG_DIR).parent_path() /
-				"assets" / "models" / "rigid_meshes";
-			TriangleSurfaceMesh mesh = meshCache.Load(modelDirectory, cfg.modelFile);
-
-			// scale the model before computing mass and inertia
-			ScaleToTargetExtent(mesh, cfg.modelTargetExtent);
-
-			RigidBodyPropertyComputer propertyComputer;
-			properties = propertyComputer.Compute(mesh, cfg.rigidDensity);
-
-			// keep the mesh-derived centroidal inertia as the effective body inertia
-			const glm::vec3 centerOfMassOffset =
-				glm::transpose(cfg.modelSourceToCanonical) *
-				(cfg.modelCenterOfMassOffset * cfg.modelTargetExtent);
-			const glm::vec3 centerOfMass = properties.centerOfMass + centerOfMassOffset;
-
-			// shift the sampled model into its effective center-of-mass frame
-			for (glm::vec3& vertex : mesh.vertices)
-			{
-				vertex -= centerOfMass;
-			}
+			TriangleSurfaceMesh mesh = LoadRigidMeshInBodyFrame(cfg, meshCache, properties);
 
 			SPDLOG_INFO("Sampling rigid model '{}' surfaces...", cfg.modelName);
 			sampling = scenarioMgr.SampleMeshSurface(std::move(mesh),
@@ -193,6 +232,16 @@ namespace Scene
 		cfg.rigidDensity = ReadScenarioFloat(j, "rigidDensity", scenarioName);
 		cfg.rigidInitVel = ReadScenarioVector<3>(j, "rigidInitVel", scenarioName);
 		cfg.rigidInitOmega = ReadScenarioVector<3>(j, "rigidInitOmega", scenarioName);
+
+		// optional, absent means the fluid lattice ignores the body
+		if (const auto it = j.find("carveFluid"); it != j.end())
+		{
+			if (!it->is_boolean())
+			{
+				throw std::runtime_error(scenarioName + ".carveFluid must be true or false.");
+			}
+			cfg.carveFluid = it->get<bool>();
+		}
 
 		// optional, absent means a dynamic body
 		if (const auto it = j.find("rigidKinematic"); it != j.end())

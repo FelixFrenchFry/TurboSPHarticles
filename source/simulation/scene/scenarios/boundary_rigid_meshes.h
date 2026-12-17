@@ -54,9 +54,40 @@ namespace Scene
 		{
 			scenarioMgr_.BuildBoundaryContainer_OBB(cfg_.container, dst, params);
 
-			for (const OBB& fluid : cfg_.fluid)
+			ObjMeshCache meshCache;
+
+			// leave out the fluid lattice sites inside or near the carving meshes
 			{
-				scenarioMgr_.BuildFluidBlock_OBB(fluid, dst, params);
+				std::vector<FluidLattice> lattices;
+				for (const OBB& fluid : cfg_.fluid)
+				{
+					lattices.push_back(scenarioMgr_.FluidLatticeOf(fluid, params));
+				}
+				std::vector<std::vector<CarvedRange>> carved(cfg_.fluid.size());
+				const auto Carve = [&](const TriangleSurfaceMesh& mesh)
+					{
+						for (size_t i = 0; i < lattices.size(); i++)
+						{
+							CarveLattice(lattices[i], mesh, params.particleSizeF, carved[i]);
+						}
+					};
+
+				for (const BoundaryMeshEntryConfig& boundaryMesh : cfg_.boundaryBodies)
+				{
+					if (!boundaryMesh.carveFluid) { continue; }
+					Carve(LoadBoundaryMeshInWorld(scenarioMgr_, boundaryMesh, cfg_.container, meshCache));
+				}
+				for (const RigidMeshEntryConfig& rigidMesh : cfg_.rigidBodies)
+				{
+					if (!rigidMesh.carveFluid) { continue; }
+					Carve(LoadRigidMeshInWorld(scenarioMgr_, rigidMesh, meshCache));
+				}
+
+				for (size_t i = 0; i < cfg_.fluid.size(); i++)
+				{
+					const LatticeCarving carving = MergeLatticeCarving(std::move(carved[i]));
+					scenarioMgr_.BuildFluidBlock_OBB(cfg_.fluid[i], dst, params, &carving);
+				}
 			}
 
 			for (const OBB& cylinder : cfg_.fluidCylinders)
@@ -75,7 +106,6 @@ namespace Scene
 				scenarioMgr_.BuildFluidBlock_OBB_Filtered(cylinder, dst, params, keep);
 			}
 
-			ObjMeshCache meshCache;
 			for (const BoundaryMeshEntryConfig& boundaryMesh : cfg_.boundaryBodies)
 			{
 				BuildBoundaryMesh(scenarioMgr_, boundaryMesh, cfg_.container, dst, params, meshCache);

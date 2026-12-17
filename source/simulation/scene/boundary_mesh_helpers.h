@@ -50,6 +50,7 @@ namespace Scene
 		float boundaryMeshYawDeg; // turn around world Y
 		float boundaryMeshPitchDeg; // tilt around local Z
 		float boundaryMeshRollDeg; // tilt around local X
+		bool carveFluid = false; // leaves out the fluid lattice sites inside or near the mesh
 	};
 
 	// aligns the bounds of a nonempty mesh already scaled and centered in local space
@@ -100,6 +101,54 @@ namespace Scene
 		return container.origin + containerToWorld * centerInContainer + cfg.boundaryMeshPosition;
 	}
 
+	// loads a scaled boundary mesh in its bounding box center frame
+	inline TriangleSurfaceMesh LoadBoundaryMeshCentered(
+		const BoundaryMeshEntryConfig& cfg,
+		ObjMeshCache& meshCache)
+	{
+		const std::filesystem::path modelDirectory =
+			std::filesystem::path(TSP_CONFIG_DIR).parent_path() /
+			"assets" / "models" / "boundary_meshes";
+		TriangleSurfaceMesh mesh = meshCache.Load(modelDirectory, cfg.modelFile);
+
+		// scale the model before centering it
+		const glm::vec3 boundsCenter = ScaleToTargetExtent(mesh, cfg.modelTargetExtent);
+
+		// shift the sampled model into its bounding box center frame
+		for (glm::vec3& vertex : mesh.vertices)
+		{
+			vertex -= boundsCenter;
+		}
+
+		return mesh;
+	}
+
+	// loads a boundary mesh at its pose in world space
+	inline TriangleSurfaceMesh LoadBoundaryMeshInWorld(
+		ScenarioMgr& scenarioMgr,
+		const BoundaryMeshEntryConfig& cfg,
+		const OBB& container,
+		ObjMeshCache& meshCache)
+	{
+		const glm::mat3 scenarioOrientation =
+			scenarioMgr.MakeOrientation_FromEulerAngles(
+				cfg.boundaryMeshYawDeg,
+				cfg.boundaryMeshPitchDeg,
+				cfg.boundaryMeshRollDeg);
+		const glm::mat3 boundaryMeshOrientation =
+			scenarioOrientation * cfg.modelSourceToCanonical;
+
+		TriangleSurfaceMesh mesh = LoadBoundaryMeshCentered(cfg, meshCache);
+		const glm::vec3 boundaryMeshCenterOfPosition = ComputeBoundaryMeshCenter(
+			cfg, mesh.vertices, boundaryMeshOrientation, container);
+		for (glm::vec3& vertex : mesh.vertices)
+		{
+			vertex = boundaryMeshCenterOfPosition + boundaryMeshOrientation * vertex;
+		}
+
+		return mesh;
+	}
+
 	// loads, scales, centers, and samples a boundary mesh into single-layer boundary particles
 	inline void BuildBoundaryMesh(
 		ScenarioMgr& scenarioMgr,
@@ -122,19 +171,7 @@ namespace Scene
 
 		// keep the working copy of the mesh scoped to sampling
 		{
-			const std::filesystem::path modelDirectory =
-				std::filesystem::path(TSP_CONFIG_DIR).parent_path() /
-				"assets" / "models" / "boundary_meshes";
-			TriangleSurfaceMesh mesh = meshCache.Load(modelDirectory, cfg.modelFile);
-
-			// scale the model before centering it
-			const glm::vec3 boundsCenter = ScaleToTargetExtent(mesh, cfg.modelTargetExtent);
-
-			// shift the sampled model into its bounding box center frame
-			for (glm::vec3& vertex : mesh.vertices)
-			{
-				vertex -= boundsCenter;
-			}
+			TriangleSurfaceMesh mesh = LoadBoundaryMeshCentered(cfg, meshCache);
 
 			boundaryMeshCenterOfPosition = ComputeBoundaryMeshCenter(
 				cfg, mesh.vertices, boundaryMeshOrientation, container);
@@ -178,6 +215,16 @@ namespace Scene
 		cfg.boundaryMeshYawDeg = ReadScenarioFloat(boundaryMesh, "yawDeg", pose);
 		cfg.boundaryMeshPitchDeg = ReadScenarioFloat(boundaryMesh, "pitchDeg", pose);
 		cfg.boundaryMeshRollDeg = ReadScenarioFloat(boundaryMesh, "rollDeg", pose);
+
+		// optional, absent means the fluid lattice ignores the mesh
+		if (const auto it = j.find("carveFluid"); it != j.end())
+		{
+			if (!it->is_boolean())
+			{
+				throw std::runtime_error(scenarioName + ".carveFluid must be true or false.");
+			}
+			cfg.carveFluid = it->get<bool>();
+		}
 
 		return cfg;
 	}

@@ -46,9 +46,23 @@ namespace Scene
 		{
 			scenarioMgr_.BuildBoundaryContainer_OBB(cfg_.container, dst, params);
 
-			scenarioMgr_.BuildFluidBlock_OBB(cfg_.fluid, dst, params);
-
 			ObjMeshCache meshCache;
+
+			// leave out the fluid lattice sites inside or near the carving meshes
+			{
+				const FluidLattice lattice = scenarioMgr_.FluidLatticeOf(cfg_.fluid, params);
+				std::vector<CarvedRange> carved;
+				for (const RigidMeshEntryConfig& rigidMesh : cfg_.rigidBodies)
+				{
+					if (!rigidMesh.carveFluid) { continue; }
+					const TriangleSurfaceMesh mesh = LoadRigidMeshInWorld(scenarioMgr_, rigidMesh, meshCache);
+					CarveLattice(lattice, mesh, params.particleSizeF, carved);
+				}
+
+				const LatticeCarving carving = MergeLatticeCarving(std::move(carved));
+				scenarioMgr_.BuildFluidBlock_OBB(cfg_.fluid, dst, params, &carving);
+			}
+
 			for (const RigidMeshEntryConfig& rigidMesh : cfg_.rigidBodies)
 			{
 				BuildRigidMesh(scenarioMgr_, rigidMesh, dst, params, meshCache);

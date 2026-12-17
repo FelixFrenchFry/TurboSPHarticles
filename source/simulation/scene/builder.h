@@ -16,6 +16,7 @@
 // internal
 #include "source/simulation/core/parameters_sim.h"
 #include "source/simulation/sync/state_sim.h"
+#include "source/simulation/scene/geometry/mesh_carving.h"
 #include "source/simulation/scene/geometry/triangle_surface.h"
 
 
@@ -111,10 +112,14 @@ namespace Scene
 										Sync::UniversalSimState& dst,
 										const Sim::SimParams& params);
 
-		// builds a block of fluid particles inside a given OBB
+		// fluid lattice that BuildFluidBlock_OBB fills inside a given OBB
+		FluidLattice FluidLatticeOf(const OBB& box, const Sim::SimParams& params) const;
+
+		// builds a block of fluid particles inside a given OBB, leaving out the carved lattice sites
 		void BuildFluidBlock_OBB(const OBB& box,
 								 Sync::UniversalSimState& dst,
-								 const Sim::SimParams& params);
+								 const Sim::SimParams& params,
+								 const LatticeCarving* carving = nullptr);
 
 		// builds a block of fluid particles inside a given OBB,
 		// but only keeps particles for which the given predicate is true
