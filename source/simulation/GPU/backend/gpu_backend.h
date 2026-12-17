@@ -338,6 +338,7 @@ namespace Sim
 		// metadata
 		uint64_t simStep_ = 0;
 		double simTime_ = 0.0;
+		float rigidStepEndTime_ = 0.0f; // simulation time at the end of the current step, for kinematic easing
 		uint32_t N_F_ = 0; // number of fluid particles
 		uint32_t N_B_ = 0; // number of boundary particles
 		uint32_t N_R_ = 0; // number of rigid particles

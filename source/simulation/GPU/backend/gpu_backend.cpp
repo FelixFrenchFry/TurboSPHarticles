@@ -1504,6 +1504,7 @@ void SimBackend_GPU::PredictRigidBodies(const float timeStep)
 		d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
 		d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
 		d_massInvRB_.Data(), d_stopTimeLeftRB_.Data(),
+		d_thrustAxisRB_.Data(), d_targetVelRB_.Data(), rigidStepEndTime_,
 		d_iBodyInv00RB_.Data(), d_iBodyInv01RB_.Data(), d_iBodyInv02RB_.Data(),
 		d_iBodyInv10RB_.Data(), d_iBodyInv11RB_.Data(), d_iBodyInv12RB_.Data(),
 		d_iBodyInv20RB_.Data(), d_iBodyInv21RB_.Data(), d_iBodyInv22RB_.Data(),
@@ -1933,6 +1934,9 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 		return;
 	}
+
+	rigidStepEndTime_ = static_cast<float>(simTime_ + params.timeStep);
+
 	// distributed steps run on the step work configured after the latest particle redistribution
 	if (distributedStep && !useDistributedStepWork_)
 	{

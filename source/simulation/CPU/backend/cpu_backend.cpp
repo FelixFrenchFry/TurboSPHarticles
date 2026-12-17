@@ -7,6 +7,7 @@
 #include <glm/exponential.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
+#include <numbers>
 #include <span>
 #include <stdexcept>
 #include <tbb/parallel_for.h>
@@ -1452,6 +1453,26 @@ void SimBackend_CPU::PredictRigidBodies(const float timeStep)
 	{
 		const float massInv = massInvRB_[bodyIdx];
 
+		// kinematic bodies with a target velocity ease from rest to it along the thrust axis and back over their stop time
+		const uint32_t thrustAxis = thrustAxisRB_[bodyIdx];
+		if (!(massInv > 0.0f) && thrustAxis != 0)
+		{
+			const float duration = rigidStepEndTime_ - timeStep + stopTimeLeftRB_[bodyIdx];
+			const float phase = rigidStepEndTime_ < duration ? rigidStepEndTime_ / duration : 0.0f;
+			const float wave = std::sin(std::numbers::pi_v<float> * phase);
+			const float vel = targetVelRB_[bodyIdx] * wave * wave;
+			xVelPredRB_[bodyIdx] = thrustAxis == 1 ? vel : 0.0f;
+			yVelPredRB_[bodyIdx] = thrustAxis == 2 ? vel : 0.0f;
+			zVelPredRB_[bodyIdx] = thrustAxis == 3 ? vel : 0.0f;
+			xAngMomPredRB_[bodyIdx] = xAngMomRB_[bodyIdx];
+			yAngMomPredRB_[bodyIdx] = yAngMomRB_[bodyIdx];
+			zAngMomPredRB_[bodyIdx] = zAngMomRB_[bodyIdx];
+			xOmegaPredRB_[bodyIdx] = xOmegaRB_[bodyIdx];
+			yOmegaPredRB_[bodyIdx] = yOmegaRB_[bodyIdx];
+			zOmegaPredRB_[bodyIdx] = zOmegaRB_[bodyIdx];
+			continue;
+		}
+
 		// kinematic bodies with a stop time slow down linearly until they stop
 		const float stopTimeLeft = stopTimeLeftRB_[bodyIdx];
 		const float slowdown = stopTimeLeft > 0.0f ? std::max(0.0f, stopTimeLeft - timeStep) / stopTimeLeft : 1.0f;
@@ -1594,6 +1615,7 @@ void SimBackend_CPU::ExecuteFullSimStep(
 		return;
 	}
 
+	rigidStepEndTime_ = static_cast<float>(simTime_ + params.timeStep);
 	Step_IISPH(params);
 
 	simStep_ += N_steps;

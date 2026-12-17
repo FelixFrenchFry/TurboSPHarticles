@@ -46,11 +46,11 @@ namespace Scene
 		float rigidDensity;
 		glm::vec3 rigidInitVel;
 		glm::vec3 rigidInitOmega;
-		bool rigidKinematic = false; // scripted motion, keeps the initial velocity and spin
-		float rigidKinematicStopTime = 0.0f; // kinematic slowdown to a stop over this time, 0 never stops
-		uint32_t rigidThrustAxis = 0; // world velocity axis thrust drives toward the target velocity (1 x, 2 y, 3 z), 0 none
-		float rigidTargetVel = 0.0f; // target world velocity along the thrust axis
-		float rigidMaxThrustAccel = 0.0f; // largest thrust acceleration, 0 unlimited
+		bool rigidKinematic = false; // scripted motion, keeps the initial velocity and spin or eases to a target velocity
+		float rigidKinematicStopTime = 0.0f; // time until a kinematic body stops or ends its eased motion, 0 never stops
+		uint32_t rigidThrustAxis = 0; // world axis of the target velocity (1 x, 2 y, 3 z), 0 none
+		float rigidTargetVel = 0.0f; // target world velocity along the thrust axis, the peak of an eased kinematic body
+		float rigidMaxThrustAccel = 0.0f; // largest thrust acceleration of a dynamic body, 0 unlimited
 		bool carveFluid = false; // leaves out the fluid lattice sites inside or near the initial pose
 	};
 
@@ -264,11 +264,14 @@ namespace Scene
 		}
 
 		// optional, absent means no thrust, the one number picks the thrust axis
+		// (a kinematic body instead eases from rest to the target velocity and back to rest over its stop time)
 		if (const auto it = j.find("rigidTargetVel"); it != j.end())
 		{
 			const std::string path = scenarioName + ".rigidTargetVel";
-			const std::string error = path + " must be one number with two nulls on a dynamic body.";
-			if (!it->is_array() || it->size() != 3 || cfg.rigidKinematic) { throw std::runtime_error(error); }
+			const std::string error = path + " must be one number with two nulls, on a kinematic body only with a stop time and no initial motion.";
+			const bool kinematicInvalid = cfg.rigidKinematic && (cfg.rigidKinematicStopTime <= 0.0f ||
+				cfg.rigidInitVel != glm::vec3(0.0f) || cfg.rigidInitOmega != glm::vec3(0.0f));
+			if (!it->is_array() || it->size() != 3 || kinematicInvalid) { throw std::runtime_error(error); }
 			for (uint32_t axis = 0; axis < 3; axis++)
 			{
 				if ((*it)[axis].is_null()) { continue; }
@@ -282,9 +285,9 @@ namespace Scene
 		// optional, absent means unlimited thrust
 		if (const auto it = j.find("rigidMaxThrustAccel"); it != j.end())
 		{
-			if (!it->is_number() || !std::isfinite(it->get<float>()) || it->get<float>() <= 0.0f || cfg.rigidThrustAxis == 0)
+			if (!it->is_number() || !std::isfinite(it->get<float>()) || it->get<float>() <= 0.0f || cfg.rigidThrustAxis == 0 || cfg.rigidKinematic)
 			{
-				throw std::runtime_error(scenarioName + ".rigidMaxThrustAccel must be a finite positive number on a body with a target velocity.");
+				throw std::runtime_error(scenarioName + ".rigidMaxThrustAccel must be a finite positive number on a dynamic body with a target velocity.");
 			}
 			cfg.rigidMaxThrustAccel = it->get<float>();
 		}

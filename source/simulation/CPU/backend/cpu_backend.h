@@ -272,6 +272,7 @@ namespace Sim
 		// metadata
 		uint64_t simStep_ = 0;
 		double simTime_ = 0.0;
+		float rigidStepEndTime_ = 0.0f; // simulation time at the end of the current step, for kinematic easing
 		// number of local F/B/R particles, including halos
 		uint32_t N_F_ = 0;
 		uint32_t N_B_ = 0;

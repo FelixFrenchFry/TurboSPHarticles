@@ -516,14 +516,14 @@ namespace Sync
 		std::vector<float> mass;
 		std::vector<float> massInv;
 
-		// time until a kinematic body stops, 0 keeps its motion
+		// time until a kinematic body stops or ends its eased motion, 0 keeps its motion
 		std::vector<float> stopTimeLeft;
 
-		// world velocity axis thrust drives toward the target velocity (1 x, 2 y, 3 z), 0 none
+		// world axis of the target velocity (1 x, 2 y, 3 z), 0 none
 		std::vector<uint32_t> thrustAxis;
 		std::vector<float> targetVel;
 
-		// largest thrust acceleration, 0 unlimited
+		// largest thrust acceleration of a dynamic body, 0 unlimited
 		std::vector<float> maxThrustAccel;
 
 		// inverse inertia in body frame, stored row-major

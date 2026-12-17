@@ -189,6 +189,31 @@ namespace
 		EXPECT_GT(bodies.yVel[1], -1.0f + FreeFallVel(N_steps) + 0.1f);
 	}
 
+	// a kinematic target velocity eases in from rest, peaks halfway through the stop time, then eases back to rest
+	TEST_F(RigidSolverTests, KinematicTargetVelocityEasesInAndOut)
+	{
+		auto state = MakeSeparatePlateScene();
+		state.rigidBodies.massInv[0] = 0.0f;
+		state.rigidBodies.thrustAxis[0] = 1;
+		state.rigidBodies.targetVel[0] = 2.0f;
+		state.rigidBodies.stopTimeLeft[0] = 0.02f;
+		const float xStart = state.rigidBodies.xCM[0];
+		auto backend = MakeBackend(std::move(state));
+
+		Sync::RigidBodies bodies = Run(*backend, 10);
+		EXPECT_NEAR(bodies.xVel[0], 2.0f, 1e-4f);
+
+		bodies = Run(*backend, 10);
+		EXPECT_NEAR(bodies.xVel[0], 0.0f, 1e-5f);
+		EXPECT_NEAR(bodies.xCM[0] - xStart, 0.5f * 2.0f * 0.02f, 1e-5f);
+		EXPECT_EQ(bodies.yVel[0], 0.0f);
+		EXPECT_EQ(bodies.zVel[0], 0.0f);
+
+		bodies = Run(*backend, 5);
+		EXPECT_NEAR(bodies.xVel[0], 0.0f, 1e-6f);
+		EXPECT_NEAR(bodies.xCM[0] - xStart, 0.5f * 2.0f * 0.02f, 1e-5f);
+	}
+
 	// a plate placed at its resting height on the floor stays there without drifting or turning
 	TEST_F(RigidSolverTests, RestsOnBoundaryFloor)
 	{

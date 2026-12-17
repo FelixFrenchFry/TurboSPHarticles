@@ -601,6 +601,7 @@ namespace GPU
 		const float* __restrict__ a10RB, const float* __restrict__ a11RB, const float* __restrict__ a12RB,
 		const float* __restrict__ a20RB, const float* __restrict__ a21RB, const float* __restrict__ a22RB,
 		const float* __restrict__ massInvRB, const float* __restrict__ stopTimeLeftRB,
+		const uint32_t* __restrict__ thrustAxisRB, const float* __restrict__ targetVelRB, const float stepEndTime,
 		const float* __restrict__ iBodyInv00RB, const float* __restrict__ iBodyInv01RB, const float* __restrict__ iBodyInv02RB,
 		const float* __restrict__ iBodyInv10RB, const float* __restrict__ iBodyInv11RB, const float* __restrict__ iBodyInv12RB,
 		const float* __restrict__ iBodyInv20RB, const float* __restrict__ iBodyInv21RB, const float* __restrict__ iBodyInv22RB,
@@ -616,6 +617,26 @@ namespace GPU
 
 		// predict from current state to avoid accumulating impulses across iterations
 		const float massInv = massInvRB[bodyIdx];
+
+		// kinematic bodies with a target velocity ease from rest to it along the thrust axis and back over their stop time
+		const uint32_t thrustAxis = thrustAxisRB[bodyIdx];
+		if (!(massInv > 0.0f) && thrustAxis != 0)
+		{
+			const float duration = stepEndTime - timeStep + stopTimeLeftRB[bodyIdx];
+			const float phase = stepEndTime < duration ? stepEndTime / duration : 0.0f;
+			const float wave = sinpif(phase);
+			const float vel = targetVelRB[bodyIdx] * wave * wave;
+			xVelPredRB[bodyIdx] = thrustAxis == 1 ? vel : 0.0f;
+			yVelPredRB[bodyIdx] = thrustAxis == 2 ? vel : 0.0f;
+			zVelPredRB[bodyIdx] = thrustAxis == 3 ? vel : 0.0f;
+			xAngMomPredRB[bodyIdx] = xAngMomRB[bodyIdx];
+			yAngMomPredRB[bodyIdx] = yAngMomRB[bodyIdx];
+			zAngMomPredRB[bodyIdx] = zAngMomRB[bodyIdx];
+			xOmegaPredRB[bodyIdx] = xOmegaRB[bodyIdx];
+			yOmegaPredRB[bodyIdx] = yOmegaRB[bodyIdx];
+			zOmegaPredRB[bodyIdx] = zOmegaRB[bodyIdx];
+			return;
+		}
 
 		// kinematic bodies with a stop time slow down linearly until they stop
 		const float stopTimeLeft = stopTimeLeftRB[bodyIdx];
@@ -1569,6 +1590,7 @@ namespace GPU
 		const float* a10RB, const float* a11RB, const float* a12RB,
 		const float* a20RB, const float* a21RB, const float* a22RB,
 		const float* massInvRB, const float* stopTimeLeftRB,
+		const uint32_t* thrustAxisRB, const float* targetVelRB, const float stepEndTime,
 		const float* iBodyInv00RB, const float* iBodyInv01RB, const float* iBodyInv02RB,
 		const float* iBodyInv10RB, const float* iBodyInv11RB, const float* iBodyInv12RB,
 		const float* iBodyInv20RB, const float* iBodyInv21RB, const float* iBodyInv22RB,
@@ -1595,6 +1617,7 @@ namespace GPU
 			a10RB, a11RB, a12RB,
 			a20RB, a21RB, a22RB,
 			massInvRB, stopTimeLeftRB,
+			thrustAxisRB, targetVelRB, stepEndTime,
 			iBodyInv00RB, iBodyInv01RB, iBodyInv02RB,
 			iBodyInv10RB, iBodyInv11RB, iBodyInv12RB,
 			iBodyInv20RB, iBodyInv21RB, iBodyInv22RB,
