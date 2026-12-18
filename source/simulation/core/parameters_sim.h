@@ -40,7 +40,7 @@ namespace Sim
 		Base::LoadBalanceTrigger loadBalanceTrigger =
 			Base::LoadBalanceTrigger::Imbalance; // (distributed only)
 		Base::LoadBalanceWeightModel loadBalanceWeightModel =
-			Base::LoadBalanceWeightModel::MemoryHeur; // (distributed only)
+			Base::LoadBalanceWeightModel::ComputeHeur; // (distributed only)
 
 		// simulation state
 		bool simRunning         = false;
