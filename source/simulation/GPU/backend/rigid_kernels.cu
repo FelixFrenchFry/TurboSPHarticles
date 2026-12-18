@@ -488,8 +488,34 @@ namespace GPU
 		zForceR[i] += zForce;
 	}
 
+	// first body whose by-body index range ends after the given position
+	__device__ __forceinline__
+	uint32_t FirstRigidBodyEndingAfter(
+		const uint32_t* __restrict__ particleOffsetsR_ByBody,
+		const uint32_t N_RB,
+		const uint32_t position)
+	{
+		uint32_t lo = 0;
+		uint32_t hi = N_RB;
+
+		while (lo < hi)
+		{
+			const uint32_t mid = lo + ((hi - lo) >> 1u);
+			if (particleOffsetsR_ByBody[mid + 1u] <= position)
+			{
+				lo = mid + 1u;
+			}
+			else
+			{
+				hi = mid;
+			}
+		}
+
+		return lo;
+	}
+
 	__global__
-	void K_ReduceRigidParticleForces(
+	void K_ReduceRigidParticleForceChunks(
 		const uint32_t* __restrict__ particleOffsetsR_ByBody,
 		const uint32_t* __restrict__ particleLocalIdxsR_ByBody,
 		const float* __restrict__ xPosRelR,
@@ -502,52 +528,15 @@ namespace GPU
 		const float* __restrict__ a10RB, const float* __restrict__ a11RB, const float* __restrict__ a12RB,
 		const float* __restrict__ a20RB, const float* __restrict__ a21RB, const float* __restrict__ a22RB,
 		const uint32_t N_RB,
-		const uint32_t N_R,
+		const uint32_t N_slots,
 		// destinations
-		float* __restrict__ xForceRB, float* __restrict__ yForceRB, float* __restrict__ zForceRB,
-		float* __restrict__ xTorqueRB, float* __restrict__ yTorqueRB, float* __restrict__ zTorqueRB)
+		float* __restrict__ partials)
 	{
-		const uint32_t bodyIdx = blockIdx.x;
+		const uint32_t chunkIdx = blockIdx.x;
 		const uint32_t tid = threadIdx.x;
-		if (bodyIdx >= N_RB) { return; }
-
-		const uint32_t begin = particleOffsetsR_ByBody[bodyIdx];
-		const uint32_t end = particleOffsetsR_ByBody[bodyIdx + 1];
-		#ifndef NDEBUG
-		if (begin > end || end > N_R) { return; }
-		#endif
-
-		float sumXForce = 0.0f;
-		float sumYForce = 0.0f;
-		float sumZForce = 0.0f;
-		float sumXTorque = 0.0f;
-		float sumYTorque = 0.0f;
-		float sumZTorque = 0.0f;
-
-		for (uint32_t workIdx = begin + tid;
-			 workIdx < end;
-			 workIdx += blockDim.x)
-		{
-			const uint32_t i = particleLocalIdxsR_ByBody[workIdx];
-			const float lx = xPosRelR[i];
-			const float ly = yPosRelR[i];
-			const float lz = zPosRelR[i];
-
-			const float xForce = xForceR[i];
-			const float yForce = yForceR[i];
-			const float zForce = zForceR[i];
-
-			const float rx = fmaf(a00RB[bodyIdx], lx, fmaf(a01RB[bodyIdx], ly, a02RB[bodyIdx] * lz));
-			const float ry = fmaf(a10RB[bodyIdx], lx, fmaf(a11RB[bodyIdx], ly, a12RB[bodyIdx] * lz));
-			const float rz = fmaf(a20RB[bodyIdx], lx, fmaf(a21RB[bodyIdx], ly, a22RB[bodyIdx] * lz));
-
-			sumXForce += xForce;
-			sumYForce += yForce;
-			sumZForce += zForce;
-			sumXTorque += ry * zForce - rz * yForce;
-			sumYTorque += rz * xForce - rx * zForce;
-			sumZTorque += rx * yForce - ry * xForce;
-		}
+		const uint32_t chunkBegin = chunkIdx * N_RIGID_REDUCE_CHUNK_SIZE;
+		const uint32_t chunkEnd = min(chunkBegin + N_RIGID_REDUCE_CHUNK_SIZE, particleOffsetsR_ByBody[N_RB]);
+		if (chunkBegin >= chunkEnd) { return; }
 
 		extern __shared__ float shared[];
 		float* sXForce = shared;
@@ -557,37 +546,122 @@ namespace GPU
 		float* sYTorque = sXTorque + blockDim.x;
 		float* sZTorque = sYTorque + blockDim.x;
 
-		sXForce[tid] = sumXForce;
-		sYForce[tid] = sumYForce;
-		sZForce[tid] = sumZForce;
-		sXTorque[tid] = sumXTorque;
-		sYTorque[tid] = sumYTorque;
-		sZTorque[tid] = sumZTorque;
-		__syncthreads();
-
-		for (uint32_t stride = blockDim.x >> 1u; stride > 0u; stride >>= 1u)
+		for (uint32_t bodyIdx = FirstRigidBodyEndingAfter(particleOffsetsR_ByBody, N_RB, chunkBegin);
+			 bodyIdx < N_RB && particleOffsetsR_ByBody[bodyIdx] < chunkEnd;
+			 bodyIdx++)
 		{
-			if (tid < stride)
+			const uint32_t begin = max(particleOffsetsR_ByBody[bodyIdx], chunkBegin);
+			const uint32_t end = min(particleOffsetsR_ByBody[bodyIdx + 1], chunkEnd);
+			if (begin >= end) { continue; }
+
+			float sumXForce = 0.0f;
+			float sumYForce = 0.0f;
+			float sumZForce = 0.0f;
+			float sumXTorque = 0.0f;
+			float sumYTorque = 0.0f;
+			float sumZTorque = 0.0f;
+
+			for (uint32_t workIdx = begin + tid;
+				 workIdx < end;
+				 workIdx += blockDim.x)
 			{
-				sXForce[tid] += sXForce[tid + stride];
-				sYForce[tid] += sYForce[tid + stride];
-				sZForce[tid] += sZForce[tid + stride];
-				sXTorque[tid] += sXTorque[tid + stride];
-				sYTorque[tid] += sYTorque[tid + stride];
-				sZTorque[tid] += sZTorque[tid + stride];
+				const uint32_t i = particleLocalIdxsR_ByBody[workIdx];
+				const float lx = xPosRelR[i];
+				const float ly = yPosRelR[i];
+				const float lz = zPosRelR[i];
+
+				const float xForce = xForceR[i];
+				const float yForce = yForceR[i];
+				const float zForce = zForceR[i];
+
+				const float rx = fmaf(a00RB[bodyIdx], lx, fmaf(a01RB[bodyIdx], ly, a02RB[bodyIdx] * lz));
+				const float ry = fmaf(a10RB[bodyIdx], lx, fmaf(a11RB[bodyIdx], ly, a12RB[bodyIdx] * lz));
+				const float rz = fmaf(a20RB[bodyIdx], lx, fmaf(a21RB[bodyIdx], ly, a22RB[bodyIdx] * lz));
+
+				sumXForce += xForce;
+				sumYForce += yForce;
+				sumZForce += zForce;
+				sumXTorque += ry * zForce - rz * yForce;
+				sumYTorque += rz * xForce - rx * zForce;
+				sumZTorque += rx * yForce - ry * xForce;
+			}
+
+			sXForce[tid] = sumXForce;
+			sYForce[tid] = sumYForce;
+			sZForce[tid] = sumZForce;
+			sXTorque[tid] = sumXTorque;
+			sYTorque[tid] = sumYTorque;
+			sZTorque[tid] = sumZTorque;
+			__syncthreads();
+
+			for (uint32_t stride = blockDim.x >> 1u; stride > 0u; stride >>= 1u)
+			{
+				if (tid < stride)
+				{
+					sXForce[tid] += sXForce[tid + stride];
+					sYForce[tid] += sYForce[tid + stride];
+					sZForce[tid] += sZForce[tid + stride];
+					sXTorque[tid] += sXTorque[tid + stride];
+					sYTorque[tid] += sYTorque[tid + stride];
+					sZTorque[tid] += sZTorque[tid + stride];
+				}
+				__syncthreads();
+			}
+
+			if (tid == 0u)
+			{
+				const uint32_t slotIdx = chunkIdx + bodyIdx;
+				partials[slotIdx] = sXForce[0];
+				partials[N_slots + slotIdx] = sYForce[0];
+				partials[2u * N_slots + slotIdx] = sZForce[0];
+				partials[3u * N_slots + slotIdx] = sXTorque[0];
+				partials[4u * N_slots + slotIdx] = sYTorque[0];
+				partials[5u * N_slots + slotIdx] = sZTorque[0];
 			}
 			__syncthreads();
 		}
+	}
 
-		if (tid == 0u)
+	__global__
+	void K_FinalizeRigidParticleForces(
+		const uint32_t* __restrict__ particleOffsetsR_ByBody,
+		const float* __restrict__ partials,
+		const uint32_t N_RB,
+		const uint32_t N_slots,
+		// destinations
+		float* __restrict__ xForceRB, float* __restrict__ yForceRB, float* __restrict__ zForceRB,
+		float* __restrict__ xTorqueRB, float* __restrict__ yTorqueRB, float* __restrict__ zTorqueRB)
+	{
+		const uint32_t bodyIdx = blockIdx.x * blockDim.x + threadIdx.x;
+		if (bodyIdx >= N_RB) { return; }
+
+		const uint32_t begin = particleOffsetsR_ByBody[bodyIdx];
+		const uint32_t end = particleOffsetsR_ByBody[bodyIdx + 1];
+		if (begin >= end) { return; }
+
+		float sumXForce = 0.0f;
+		float sumYForce = 0.0f;
+		float sumZForce = 0.0f;
+		float sumXTorque = 0.0f;
+		float sumYTorque = 0.0f;
+		float sumZTorque = 0.0f;
+		for (uint32_t chunkIdx = begin / N_RIGID_REDUCE_CHUNK_SIZE; chunkIdx <= (end - 1u) / N_RIGID_REDUCE_CHUNK_SIZE; chunkIdx++)
 		{
-			xForceRB[bodyIdx] += sXForce[0];
-			yForceRB[bodyIdx] += sYForce[0];
-			zForceRB[bodyIdx] += sZForce[0];
-			xTorqueRB[bodyIdx] += sXTorque[0];
-			yTorqueRB[bodyIdx] += sYTorque[0];
-			zTorqueRB[bodyIdx] += sZTorque[0];
+			const uint32_t slotIdx = chunkIdx + bodyIdx;
+			sumXForce += partials[slotIdx];
+			sumYForce += partials[N_slots + slotIdx];
+			sumZForce += partials[2u * N_slots + slotIdx];
+			sumXTorque += partials[3u * N_slots + slotIdx];
+			sumYTorque += partials[4u * N_slots + slotIdx];
+			sumZTorque += partials[5u * N_slots + slotIdx];
 		}
+
+		xForceRB[bodyIdx] += sumXForce;
+		yForceRB[bodyIdx] += sumYForce;
+		zForceRB[bodyIdx] += sumZForce;
+		xTorqueRB[bodyIdx] += sumXTorque;
+		yTorqueRB[bodyIdx] += sumYTorque;
+		zTorqueRB[bodyIdx] += sumZTorque;
 	}
 
 	__global__
@@ -990,28 +1064,41 @@ namespace GPU
 	}
 
 	__global__
-	void K_RigidContactRelaxationR(
-		const uint32_t* __restrict__ particleOffsetsR_ByBody,
-		const uint32_t* __restrict__ particleLocalIdxsR_ByBody,
-		const uint32_t N_RB,
+	void K_CountRigidContactsR(
+		const uint32_t* __restrict__ bodyIdR,
+		const float* __restrict__ jacobiOmegaContactR,
+		const uint32_t N_R,
 		// destinations
-		float* __restrict__ jacobiOmegaContactR,
+		uint32_t* __restrict__ N_contactsR_ByBody,
 		unsigned long long* __restrict__ N_contacts)
 	{
-		const uint32_t bodyIdx = blockIdx.x;
-		if (bodyIdx >= N_RB) { return; }
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		const bool contact = i < N_R && jacobiOmegaContactR[i] > 0.0f;
+		const uint32_t bodyIdx = contact ? bodyIdR[i] : 0xffffffffu;
 
-		const uint32_t begin = particleOffsetsR_ByBody[bodyIdx];
-		const uint32_t end = particleOffsetsR_ByBody[bodyIdx + 1];
-		uint32_t count = 0;
-		for (uint32_t base = begin; base < end; base += blockDim.x)
+		// one atomic per body among the warp's contact particles
+		const uint32_t peers = __match_any_sync(0xffffffffu, bodyIdx);
+		if (contact && (threadIdx.x & 31u) == static_cast<uint32_t>(__ffs(peers) - 1))
 		{
-			const uint32_t k = base + threadIdx.x;
-			count += __syncthreads_count(k < end && jacobiOmegaContactR[particleLocalIdxsR_ByBody[k]] > 0.0f);
+			const uint32_t count = static_cast<uint32_t>(__popc(peers));
+			atomicAdd(&N_contactsR_ByBody[bodyIdx], count);
+			atomicAdd(N_contacts, static_cast<unsigned long long>(count));
 		}
-		if (count == 0) { return; }
-		for (uint32_t k = begin + threadIdx.x; k < end; k += blockDim.x) { jacobiOmegaContactR[particleLocalIdxsR_ByBody[k]] /= count; }
-		if (threadIdx.x == 0u) { atomicAdd(N_contacts, static_cast<unsigned long long>(count)); }
+	}
+
+	__global__
+	void K_RigidContactRelaxationR(
+		const uint32_t* __restrict__ bodyIdR,
+		const uint32_t* __restrict__ N_contactsR_ByBody,
+		const uint32_t N_R,
+		// destinations
+		float* __restrict__ jacobiOmegaContactR)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_R) { return; }
+
+		const uint32_t count = N_contactsR_ByBody[bodyIdR[i]];
+		if (count > 0) { jacobiOmegaContactR[i] /= count; }
 	}
 
 	__global__
@@ -1550,6 +1637,7 @@ namespace GPU
 		const uint32_t N_RB,
 		const uint32_t N_R,
 		cudaStream_t stream,
+		float* reducePartials,
 		// destinations
 		float* xForceRB, float* yForceRB, float* zForceRB,
 		float* xTorqueRB, float* yTorqueRB, float* zTorqueRB)
@@ -1557,10 +1645,11 @@ namespace GPU
 		if (N_RB == 0 || N_R == 0) { return; }
 
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = N_RB;
+		const uint32_t N_chunks = (N_R + N_RIGID_REDUCE_CHUNK_SIZE - 1u) / N_RIGID_REDUCE_CHUNK_SIZE;
+		const uint32_t N_slots = N_chunks + N_RB;
 		const uint32_t N_sharedBytes = 6u * N_BLOCK_SIZE * static_cast<uint32_t>(sizeof(float));
 
-		K_ReduceRigidParticleForces<<<N_GRID_SIZE, N_BLOCK_SIZE, N_sharedBytes, stream>>>(
+		K_ReduceRigidParticleForceChunks<<<N_chunks, N_BLOCK_SIZE, N_sharedBytes, stream>>>(
 			particleOffsetsR_ByBody,
 			particleLocalIdxsR_ByBody,
 			xPosRelR,
@@ -1573,11 +1662,23 @@ namespace GPU
 			a10RB, a11RB, a12RB,
 			a20RB, a21RB, a22RB,
 			N_RB,
-			N_R,
+			N_slots,
+			reducePartials);
+		GPU::CheckLastKernel("K_ReduceRigidParticleForceChunks()");
+
+		K_FinalizeRigidParticleForces<<<(N_RB + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			particleOffsetsR_ByBody,
+			reducePartials,
+			N_RB,
+			N_slots,
 			xForceRB, yForceRB, zForceRB,
 			xTorqueRB, yTorqueRB, zTorqueRB);
+		GPU::CheckLastKernel("K_FinalizeRigidParticleForces()");
+	}
 
-		GPU::CheckLastKernel("K_ReduceRigidParticleForces()");
+	uint32_t RigidReducePartialCount(const uint32_t N_R, const uint32_t N_RB)
+	{
+		return 6u * ((N_R + N_RIGID_REDUCE_CHUNK_SIZE - 1u) / N_RIGID_REDUCE_CHUNK_SIZE + N_RB);
 	}
 
 	void Launch_PredictRigidBodies(
@@ -1878,29 +1979,35 @@ namespace GPU
 	}
 
 	void Launch_RigidContactRelaxation(
-		const uint32_t* particleOffsetsR_ByBody,
-		const uint32_t* particleLocalIdxsR_ByBody,
 		const uint32_t* bodyIdR,
 		const float* massInvRB,
 		const uint64_t* offsetsBR,
 		const uint32_t* indicesBR,
 		const float* diagElemContactB,
+		const uint32_t N_R,
 		const uint32_t N_RB,
 		const uint32_t N_B,
 		cudaStream_t stream,
 		// destinations
 		float* jacobiOmegaContactR,
 		float* jacobiOmegaContactB,
+		uint32_t* N_contactsR_ByBody,
 		uint32_t* N_contactsB_ByBody,
 		unsigned long long* N_contacts)
 	{
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		GPU::MemsetZero(N_contacts, 1, stream);
-		if (N_RB > 0)
+		if (N_RB > 0 && N_R > 0)
 		{
-			K_RigidContactRelaxationR<<<N_RB, N_BLOCK_SIZE, 0, stream>>>(
-				particleOffsetsR_ByBody, particleLocalIdxsR_ByBody, N_RB,
-				jacobiOmegaContactR, N_contacts);
+			const uint32_t N_GRID_SIZE_R = (N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+			GPU::MemsetZero(N_contactsR_ByBody, N_RB, stream);
+			K_CountRigidContactsR<<<N_GRID_SIZE_R, N_BLOCK_SIZE, 0, stream>>>(
+				bodyIdR, jacobiOmegaContactR, N_R,
+				N_contactsR_ByBody, N_contacts);
+			GPU::CheckLastKernel("K_CountRigidContactsR()");
+			K_RigidContactRelaxationR<<<N_GRID_SIZE_R, N_BLOCK_SIZE, 0, stream>>>(
+				bodyIdR, N_contactsR_ByBody, N_R,
+				jacobiOmegaContactR);
 			GPU::CheckLastKernel("K_RigidContactRelaxationR()");
 		}
 		if (N_B == 0) { return; }

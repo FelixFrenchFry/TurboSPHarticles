@@ -1223,6 +1223,7 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.offsetsBR));
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.indicesBR));
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.sortKeysBR));
+		Add(usage, MemUsageOf_DeviceBuffer(d_N_contactsR_ByBody_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_N_contactsB_ByBody_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_N_rigidContacts_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_rigidContactDensityErrorPartials_));
@@ -1231,6 +1232,7 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_idRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_particleOffsetsR_ByBody_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_particleLocalIdxsR_ByBody_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_rigidReducePartials_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_rigidParticleCountRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_xCMRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_yCMRB_));
@@ -1625,7 +1627,9 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 	reserve(d_xTorqueContactRB_, N_RB_);
 	reserve(d_yTorqueContactRB_, N_RB_);
 	reserve(d_zTorqueContactRB_, N_RB_);
+	reserve(d_N_contactsR_ByBody_, N_RB_);
 	reserve(d_N_contactsB_ByBody_, N_RB_);
+	EnsureRigidReducePartialsCapacity(N_R_);
 	reserve(d_N_rigidContacts_, 1);
 	reserve(d_rigidContactDensityErrorPartials_, GPU::RigidContactDensityErrorPartialCount(N_R_, N_contactB));
 	reserve(d_rigidContactDensityErrorSum_, 1);
@@ -1672,16 +1676,15 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 		d_jacobiOmegaContactR_.Data(), d_jacobiOmegaContactB_.Data(),
 		d_rigidContactErrorFlags_.Data());
 	GPU::Launch_RigidContactRelaxation(
-		d_particleOffsetsR_ByBody_.Data(),
-		d_particleLocalIdxsR_ByBody_.Data(),
 		d_bodyIdR_.Data(), d_massInvRB_.Data(),
 		contactStorage.offsetsBR.Data(), contactStorage.indicesBR.Data(),
 		d_diagElemContactB_.Data(),
+		N_R_,
 		N_RB_,
 		N_contactB,
 		stream_,
 		d_jacobiOmegaContactR_.Data(), d_jacobiOmegaContactB_.Data(),
-		d_N_contactsB_ByBody_.Data(), d_N_rigidContacts_.Data());
+		d_N_contactsR_ByBody_.Data(), d_N_contactsB_ByBody_.Data(), d_N_rigidContacts_.Data());
 
 	// source motion includes external and fluid forces, but no contact forces
 	PredictRigidBodies(params.timeStep);
@@ -1736,6 +1739,7 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 			d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
 			d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
 			N_RB_, N_R_, stream_,
+			d_rigidReducePartials_.Data(),
 			d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
 			d_xTorqueContactRB_.Data(), d_yTorqueContactRB_.Data(), d_zTorqueContactRB_.Data());
 		GPU::Launch_RigidContactParticleVelocities(
@@ -1850,6 +1854,7 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 			d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
 			d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
 			N_RB_, N_R_, stream_,
+			d_rigidReducePartials_.Data(),
 			d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
 			d_xTorqueContactRB_.Data(), d_yTorqueContactRB_.Data(), d_zTorqueContactRB_.Data());
 	}
@@ -2118,6 +2123,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			// reduce rigid particle forces into body force and torque, and predict rigid body states
 			if (!distributedStep)
 			{
+				EnsureRigidReducePartialsCapacity(N_R_);
 				GPU::Launch_ReduceRigidParticleForces(
 					d_particleOffsetsR_ByBody_.Data(),
 					d_particleLocalIdxsR_ByBody_.Data(),
@@ -2130,7 +2136,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 					d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
 					d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
 					d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
-					N_RB_, N_workR, stream_,
+					N_RB_, N_R_, stream_,
+					d_rigidReducePartials_.Data(),
 					d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
 					d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());
 				PredictRigidBodies(params.timeStep);
@@ -2421,6 +2428,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 					d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
 					d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());
 			}
+			EnsureRigidReducePartialsCapacity(N_R_);
 			GPU::Launch_ReduceRigidParticleForces(
 				d_particleOffsetsR_ByBody_.Data(),
 				d_particleLocalIdxsR_ByBody_.Data(),
@@ -2433,7 +2441,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
 				d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
 				d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
-				N_RB_, N_workR, stream_,
+				N_RB_, N_R_, stream_,
+				d_rigidReducePartials_.Data(),
 				d_xForceRB_.Data(), d_yForceRB_.Data(), d_zForceRB_.Data(),
 				d_xTorqueRB_.Data(), d_yTorqueRB_.Data(), d_zTorqueRB_.Data());
 			EndStageBench(Bench::BenchOp::Rigid_ForceAccumulation);

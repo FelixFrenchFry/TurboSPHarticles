@@ -11,6 +11,9 @@ namespace GPU
 {
 	constexpr float RIGID_CONTACT_VOLUME_FACTOR = 0.7f;
 
+	// by-body index list positions summed by one block of the per-body reductions
+	constexpr uint32_t N_RIGID_REDUCE_CHUNK_SIZE = 4096u;
+
 	struct RigidContactReport
 	{
 		uint32_t N_solverIters = 0;
@@ -113,6 +116,7 @@ namespace GPU
 		// destinations
 		float* xForceR, float* yForceR, float* zForceR);
 
+	// sums each body's particle forces over fixed chunks of the by-body index lists, adding the chunk partials in chunk order
 	void Launch_ReduceRigidParticleForces(
 		const uint32_t* particleOffsetsR_ByBody,
 		const uint32_t* particleLocalIdxsR_ByBody,
@@ -128,9 +132,13 @@ namespace GPU
 		uint32_t N_RB,
 		uint32_t N_R,
 		cudaStream_t stream,
+		float* reducePartials,
 		// destinations
 		float* xForceRB, float* yForceRB, float* zForceRB,
 		float* xTorqueRB, float* yTorqueRB, float* zTorqueRB);
+
+	// number of floats in the chunk partials of the per-body reductions
+	uint32_t RigidReducePartialCount(uint32_t N_R, uint32_t N_RB);
 
 	void Launch_PredictRigidBodies(
 		const float* xVelRB, const float* yVelRB, const float* zVelRB,
@@ -251,19 +259,19 @@ namespace GPU
 		uint32_t* errorFlags);
 
 	void Launch_RigidContactRelaxation(
-		const uint32_t* particleOffsetsR_ByBody,
-		const uint32_t* particleLocalIdxsR_ByBody,
 		const uint32_t* bodyIdR,
 		const float* massInvRB,
 		const uint64_t* offsetsBR,
 		const uint32_t* indicesBR,
 		const float* diagElemContactB,
+		uint32_t N_R,
 		uint32_t N_RB,
 		uint32_t N_B,
 		cudaStream_t stream,
 		// destinations
 		float* jacobiOmegaContactR,
 		float* jacobiOmegaContactB,
+		uint32_t* N_contactsR_ByBody,
 		uint32_t* N_contactsB_ByBody,
 		unsigned long long* N_contacts);
 

@@ -409,6 +409,7 @@ namespace Sim
 		DeviceBuffer<float> d_xTorqueContactRB_, d_yTorqueContactRB_, d_zTorqueContactRB_;
 		RigidBoundaryContactNeighborDeviceStorage rigidBoundaryContactNeighbors_;
 		GPU::RigidContactReport rigidContactReport_;
+		DeviceBuffer<uint32_t> d_N_contactsR_ByBody_;
 		DeviceBuffer<uint32_t> d_N_contactsB_ByBody_;
 		DeviceBuffer<unsigned long long> d_N_rigidContacts_;
 		DeviceBuffer<double> d_rigidContactDensityErrorPartials_;
@@ -419,6 +420,7 @@ namespace Sim
 		DeviceBuffer<uint32_t> d_idRB_;
 		DeviceBuffer<uint32_t> d_particleOffsetsR_ByBody_;
 		DeviceBuffer<uint32_t> d_particleLocalIdxsR_ByBody_;
+		DeviceBuffer<float> d_rigidReducePartials_;
 		DeviceBuffer<uint32_t> d_rigidParticleCountRB_;
 
 		// body state (in world frame)
@@ -886,6 +888,12 @@ namespace Sim
 			d_iBodyInv00RB_.Resize(N_RB_); d_iBodyInv01RB_.Resize(N_RB_); d_iBodyInv02RB_.Resize(N_RB_);
 			d_iBodyInv10RB_.Resize(N_RB_); d_iBodyInv11RB_.Resize(N_RB_); d_iBodyInv12RB_.Resize(N_RB_);
 			d_iBodyInv20RB_.Resize(N_RB_); d_iBodyInv21RB_.Resize(N_RB_); d_iBodyInv22RB_.Resize(N_RB_);
+		}
+
+		void EnsureRigidReducePartialsCapacity(const uint32_t N_workR)
+		{
+			const uint64_t N_partials = GPU::RigidReducePartialCount(N_workR, N_RB_);
+			if (d_rigidReducePartials_.Size() < N_partials) { d_rigidReducePartials_.Resize(N_partials); }
 		}
 
 		// turns temporary count-query output into compressed SELL32 metadata

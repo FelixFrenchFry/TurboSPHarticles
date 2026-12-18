@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <gtest/gtest.h>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -731,6 +732,122 @@ namespace
 			EXPECT_NEAR(frictionGPU.xVel[bodyIdx], frictionCPU.xVel[bodyIdx], 1e-3f);
 		}
 	}
+
+	// bodies that span, end at or share the fixed chunks of the by-body index lists get their exact force and torque sums
+	// (empty bodies keep their loads, the small dyadic values make every sum exact in any order)
+	TEST_F(DistributedBackendGpuTests, ReducesRigidParticleForcesAcrossChunks)
+	{
+		static constexpr std::array<uint32_t, 7> particleCounts{ 5000, 0, 300, 2892, 1, 9000, 0 };
+		constexpr uint32_t N_RB = static_cast<uint32_t>(particleCounts.size());
+		std::vector<uint32_t> particleOffsetsR_ByBody(N_RB + 1, 0);
+		for (uint32_t bodyIdx = 0; bodyIdx < N_RB; bodyIdx++)
+		{
+			particleOffsetsR_ByBody[bodyIdx + 1] = particleOffsetsR_ByBody[bodyIdx] + particleCounts[bodyIdx];
+		}
+		const uint32_t N_R = particleOffsetsR_ByBody[N_RB];
+		ASSERT_EQ(particleOffsetsR_ByBody[4], 2 * GPU::N_RIGID_REDUCE_CHUNK_SIZE);
+		ASSERT_GT(N_R, 4 * GPU::N_RIGID_REDUCE_CHUNK_SIZE);
+
+		// the lists name the local particles in a scrambled order
+		std::vector<uint32_t> particleLocalIdxsR_ByBody(N_R);
+		std::array<std::vector<float>, 3> posRelR, forceR;
+		for (uint32_t axis = 0; axis < 3; axis++) { posRelR[axis].resize(N_R); forceR[axis].resize(N_R); }
+		for (uint32_t i = 0; i < N_R; i++)
+		{
+			particleLocalIdxsR_ByBody[i] = static_cast<uint32_t>((7919ull * i) % N_R);
+			posRelR[0][i] = 0.25f * static_cast<float>(i % 17) - 2.0f;
+			posRelR[1][i] = 0.25f * static_cast<float>(i % 13) - 1.5f;
+			posRelR[2][i] = 0.25f * static_cast<float>(i % 11) - 1.25f;
+			forceR[0][i] = static_cast<float>(i % 7) - 3.0f;
+			forceR[1][i] = static_cast<float>(i % 5) - 2.0f;
+			forceR[2][i] = static_cast<float>(i % 3) - 1.0f;
+		}
+
+		// every body turns its particles by one of three signed axis permutations, row-major
+		static constexpr float rotations[3][9] = {
+			{ 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f },
+			{ 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f },
+			{ 0.0f, -1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f } };
+		std::array<std::vector<float>, 9> aRB;
+		for (uint32_t k = 0; k < 9; k++)
+		{
+			aRB[k].resize(N_RB);
+			for (uint32_t bodyIdx = 0; bodyIdx < N_RB; bodyIdx++) { aRB[k][bodyIdx] = rotations[bodyIdx % 3][k]; }
+		}
+
+		// the reduction adds to loads that are already there, in the order force x, y, z, torque x, y, z
+		std::array<std::vector<float>, 6> loadsRB;
+		std::array<std::vector<double>, 6> expected;
+		for (uint32_t k = 0; k < 6; k++)
+		{
+			loadsRB[k].resize(N_RB);
+			for (uint32_t bodyIdx = 0; bodyIdx < N_RB; bodyIdx++) { loadsRB[k][bodyIdx] = static_cast<float>(k + 1 + bodyIdx); }
+			expected[k].assign(loadsRB[k].begin(), loadsRB[k].end());
+		}
+		for (uint32_t bodyIdx = 0; bodyIdx < N_RB; bodyIdx++)
+		{
+			const float* a = rotations[bodyIdx % 3];
+			for (uint32_t k = particleOffsetsR_ByBody[bodyIdx]; k < particleOffsetsR_ByBody[bodyIdx + 1]; k++)
+			{
+				const uint32_t i = particleLocalIdxsR_ByBody[k];
+				const double l[3] = { posRelR[0][i], posRelR[1][i], posRelR[2][i] };
+				const double f[3] = { forceR[0][i], forceR[1][i], forceR[2][i] };
+				const double r[3] = {
+					a[0] * l[0] + a[1] * l[1] + a[2] * l[2],
+					a[3] * l[0] + a[4] * l[1] + a[5] * l[2],
+					a[6] * l[0] + a[7] * l[1] + a[8] * l[2] };
+				expected[0][bodyIdx] += f[0];
+				expected[1][bodyIdx] += f[1];
+				expected[2][bodyIdx] += f[2];
+				expected[3][bodyIdx] += r[1] * f[2] - r[2] * f[1];
+				expected[4][bodyIdx] += r[2] * f[0] - r[0] * f[2];
+				expected[5][bodyIdx] += r[0] * f[1] - r[1] * f[0];
+			}
+		}
+
+		// a partial slot that is read without being written turns its body's sums into NaN
+		const std::vector<float> partials(GPU::RigidReducePartialCount(N_R, N_RB), std::numeric_limits<float>::quiet_NaN());
+
+		const cudaStream_t stream = nullptr;
+		const auto upload = [stream]<typename T>(const std::vector<T>& values, Sim::DeviceBuffer<T>& d_values)
+		{
+			d_values.Resize(values.size());
+			GPU::Copy_HostToDevice(d_values.Data(), values.data(), values.size(), stream);
+		};
+		Sim::DeviceBuffer<uint32_t> d_particleOffsetsR_ByBody, d_particleLocalIdxsR_ByBody;
+		Sim::DeviceBuffer<float> d_partials;
+		std::array<Sim::DeviceBuffer<float>, 3> d_posRelR, d_forceR;
+		std::array<Sim::DeviceBuffer<float>, 9> d_aRB;
+		std::array<Sim::DeviceBuffer<float>, 6> d_loadsRB;
+		upload(particleOffsetsR_ByBody, d_particleOffsetsR_ByBody);
+		upload(particleLocalIdxsR_ByBody, d_particleLocalIdxsR_ByBody);
+		upload(partials, d_partials);
+		for (uint32_t axis = 0; axis < 3; axis++) { upload(posRelR[axis], d_posRelR[axis]); upload(forceR[axis], d_forceR[axis]); }
+		for (uint32_t k = 0; k < 9; k++) { upload(aRB[k], d_aRB[k]); }
+		for (uint32_t k = 0; k < 6; k++) { upload(loadsRB[k], d_loadsRB[k]); }
+
+		GPU::Launch_ReduceRigidParticleForces(
+			d_particleOffsetsR_ByBody.Data(),
+			d_particleLocalIdxsR_ByBody.Data(),
+			d_posRelR[0].Data(), d_posRelR[1].Data(), d_posRelR[2].Data(),
+			d_forceR[0].Data(), d_forceR[1].Data(), d_forceR[2].Data(),
+			d_aRB[0].Data(), d_aRB[1].Data(), d_aRB[2].Data(),
+			d_aRB[3].Data(), d_aRB[4].Data(), d_aRB[5].Data(),
+			d_aRB[6].Data(), d_aRB[7].Data(), d_aRB[8].Data(),
+			N_RB, N_R, stream,
+			d_partials.Data(),
+			d_loadsRB[0].Data(), d_loadsRB[1].Data(), d_loadsRB[2].Data(),
+			d_loadsRB[3].Data(), d_loadsRB[4].Data(), d_loadsRB[5].Data());
+		for (uint32_t k = 0; k < 6; k++) { GPU::Copy_DeviceToHost(loadsRB[k].data(), d_loadsRB[k].Data(), N_RB, stream); }
+		GPU::StreamSync(stream);
+
+		for (uint32_t bodyIdx = 0; bodyIdx < N_RB; bodyIdx++)
+		{
+			SCOPED_TRACE(bodyIdx);
+			for (uint32_t k = 0; k < 6; k++) { EXPECT_EQ(loadsRB[k][bodyIdx], static_cast<float>(expected[k][bodyIdx])) << "load " << k; }
+		}
+	}
+
 	// with every particle owned, the finalized partial reproduces the record, which matches the CPU backend
 	TEST_F(DistributedBackendGpuTests, FinalizesStatisticsPartialLikeRecordAndCpu)
 	{
