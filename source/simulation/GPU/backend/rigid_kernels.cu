@@ -1275,6 +1275,104 @@ namespace GPU
 		pressureContact[i] = fmaxf(0.0f, pressure);
 	}
 
+	// pressure force of the pair (i, j) as its normal load, 0 without one
+	__device__ __forceinline__
+	float RigidContactPairNormalLoad(
+		const uint32_t i, const uint32_t j, const bool boundary,
+		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
+		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ volR,
+		const float* __restrict__ volB,
+		const float* __restrict__ densityContactR,
+		const float* __restrict__ densityContactB,
+		const float* __restrict__ pressureContactR,
+		const float* __restrict__ pressureContactB,
+		const RigidBoundaryContactNeighbors& contactNeighbors,
+		const float particleSizeInvF,
+		const float kernelRadiusSqu,
+		const float cubicSplineAlpha,
+		float& dx, float& dy, float& dz)
+	{
+		const uint32_t nbrLocalIdx = boundary ? contactNeighbors.localIdxsB[j] : j;
+		dx = xPosR[i] - (boundary ? xPosB[nbrLocalIdx] : xPosR[j]);
+		dy = yPosR[i] - (boundary ? yPosB[nbrLocalIdx] : yPosR[j]);
+		dz = zPosR[i] - (boundary ? zPosB[nbrLocalIdx] : zPosR[j]);
+		float xkg, ykg, zkg;
+		const float weight = ContactKernel(dx, dy, dz, particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, xkg, ykg, zkg);
+		if (!(weight > 0.0f)) { return 0.0f; }
+		const float rhoI = densityContactR[i];
+		const float rhoJ = boundary ? densityContactB[j] : densityContactR[j];
+		const float pi = pressureContactR[i] / (rhoI * rhoI);
+		const float pj = (boundary ? pressureContactB[j] : pressureContactR[j]) / (rhoJ * rhoJ);
+		const float neighborVolume = RIGID_CONTACT_VOLUME_FACTOR * (boundary ? volB[nbrLocalIdx] : volR[j]);
+		const float normalForce = RIGID_CONTACT_VOLUME_FACTOR * volR[i] * neighborVolume * (pi + pj)
+			* sqrtf(xkg * xkg + ykg * ykg + zkg * zkg);
+		return normalForce > 0.0f ? normalForce : 0.0f;
+	}
+
+	__global__
+	void K_RigidContactPairLoads(
+		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
+		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ volR,
+		const float* __restrict__ volB,
+		const float* __restrict__ densityContactR,
+		const float* __restrict__ densityContactB,
+		const float* __restrict__ pressureContactR,
+		const float* __restrict__ pressureContactB,
+		const float* __restrict__ jacobiOmegaContactR,
+		const RigidBoundaryContactNeighbors contactNeighbors,
+		const float particleSizeInvF,
+		const float kernelRadiusSqu,
+		const float cubicSplineAlpha,
+		const uint32_t N_R,
+		// destinations
+		float* __restrict__ loadR)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_R) { return; }
+
+		float load = 0.0f;
+		if (jacobiOmegaContactR[i] > 0.0f)
+		{
+			ForEachContactNeighbor(false, i, contactNeighbors,
+				[&](const uint32_t j, const bool boundary)
+				{
+					float dx, dy, dz;
+					load += RigidContactPairNormalLoad(i, j, boundary, xPosR, yPosR, zPosR, xPosB, yPosB, zPosB,
+						volR, volB, densityContactR, densityContactB, pressureContactR, pressureContactB,
+						contactNeighbors, particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, dx, dy, dz);
+				});
+		}
+		loadR[i] = load;
+	}
+
+	// sums the particle loads of each body in a fixed order, one block per body
+	__global__
+	void K_SumRigidContactLoadsByBody(
+		const uint32_t* __restrict__ particleOffsetsR_ByBody,
+		const uint32_t* __restrict__ particleLocalIdxsR_ByBody,
+		const float* __restrict__ loadR,
+		// destinations
+		float* __restrict__ loadRB)
+	{
+		__shared__ float partial[N_DEFAULT_BLOCK_SIZE];
+		const uint32_t bodyIdx = blockIdx.x;
+		float sum = 0.0f;
+		for (uint32_t k = particleOffsetsR_ByBody[bodyIdx] + threadIdx.x; k < particleOffsetsR_ByBody[bodyIdx + 1]; k += blockDim.x)
+		{
+			sum += loadR[particleLocalIdxsR_ByBody[k]];
+		}
+		partial[threadIdx.x] = sum;
+		__syncthreads();
+		for (uint32_t stride = blockDim.x / 2; stride > 0; stride /= 2)
+		{
+			if (threadIdx.x < stride) { partial[threadIdx.x] += partial[threadIdx.x + stride]; }
+			__syncthreads();
+		}
+		if (threadIdx.x == 0) { loadRB[bodyIdx] = partial[0]; }
+	}
+
 	__global__
 	void K_RigidContactFrictionForces(
 		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
@@ -1287,13 +1385,11 @@ namespace GPU
 		const float* __restrict__ pressureContactB,
 		const float* __restrict__ xVelPredR, const float* __restrict__ yVelPredR, const float* __restrict__ zVelPredR,
 		const float* __restrict__ xVelContactR, const float* __restrict__ yVelContactR, const float* __restrict__ zVelContactR,
-		const float* __restrict__ xPosRelWorldR, const float* __restrict__ yPosRelWorldR, const float* __restrict__ zPosRelWorldR,
 		const uint32_t* __restrict__ bodyIdR,
 		const float* __restrict__ massInvRB,
-		const float* __restrict__ iWorldInv00RB, const float* __restrict__ iWorldInv01RB, const float* __restrict__ iWorldInv02RB,
-		const float* __restrict__ iWorldInv10RB, const float* __restrict__ iWorldInv11RB, const float* __restrict__ iWorldInv12RB,
-		const float* __restrict__ iWorldInv20RB, const float* __restrict__ iWorldInv21RB, const float* __restrict__ iWorldInv22RB,
 		const float* __restrict__ jacobiOmegaContactR,
+		const float* __restrict__ xForceContactRB, const float* __restrict__ yForceContactRB, const float* __restrict__ zForceContactRB,
+		const float* __restrict__ loadRB,
 		const RigidBoundaryContactNeighbors contactNeighbors,
 		const float particleSizeInvF,
 		const float kernelRadiusSqu,
@@ -1307,46 +1403,28 @@ namespace GPU
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_R) { return; }
 
-		// inverse effective mass of a rigid particle's body at the particle along a unit direction
-		const auto massInvAlong = [&](const uint32_t k, const float ex, const float ey, const float ez)
-		{
-			const uint32_t b = bodyIdR[k];
-			const float rx = xPosRelWorldR[k], ry = yPosRelWorldR[k], rz = zPosRelWorldR[k];
-			const float tx = ry * ez - rz * ey, ty = rz * ex - rx * ez, tz = rx * ey - ry * ex;
-			const float wx = iWorldInv00RB[b] * tx + iWorldInv01RB[b] * ty + iWorldInv02RB[b] * tz;
-			const float wy = iWorldInv10RB[b] * tx + iWorldInv11RB[b] * ty + iWorldInv12RB[b] * tz;
-			const float wz = iWorldInv20RB[b] * tx + iWorldInv21RB[b] * ty + iWorldInv22RB[b] * tz;
-			return massInvRB[b] + tx * wx + ty * wy + tz * wz;
-		};
-
 		float fx = 0.0f, fy = 0.0f, fz = 0.0f;
-		if (jacobiOmegaContactR[i] > 0.0f && massInvRB[bodyIdR[i]] > 0.0f)
+		const uint32_t bodyIdx = bodyIdR[i];
+		if (jacobiOmegaContactR[i] > 0.0f && massInvRB[bodyIdx] > 0.0f && loadRB[bodyIdx] > 0.0f)
 		{
-			const float pi = pressureContactR[i] / (densityContactR[i] * densityContactR[i]);
-			const float volRest = RIGID_CONTACT_VOLUME_FACTOR * volR[i];
+			// contact plane normal along the body's summed contact force, else along the pair
+			const float bx = xForceContactRB[bodyIdx], by = yForceContactRB[bodyIdx], bz = zForceContactRB[bodyIdx];
+			const float bodyForce = sqrtf(bx * bx + by * by + bz * bz);
 			ForEachContactNeighbor(false, i, contactNeighbors,
 				[&](const uint32_t j, const bool boundary)
 				{
-					const uint32_t nbrLocalIdx = boundary ? contactNeighbors.localIdxsB[j] : j;
-					const float dx = xPosR[i] - (boundary ? xPosB[nbrLocalIdx] : xPosR[j]);
-					const float dy = yPosR[i] - (boundary ? yPosB[nbrLocalIdx] : yPosR[j]);
-					const float dz = zPosR[i] - (boundary ? zPosB[nbrLocalIdx] : zPosR[j]);
-					float xkg, ykg, zkg;
-					const float weight = ContactKernel(dx, dy, dz,
-						particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, xkg, ykg, zkg);
-					if (!(weight > 0.0f)) { return; }
-
-					// take the pressure force of the pair as its normal load
-					const float rho = boundary ? densityContactB[j] : densityContactR[j];
-					const float pj = (boundary ? pressureContactB[j] : pressureContactR[j]) / (rho * rho);
-					const float neighborVolume = RIGID_CONTACT_VOLUME_FACTOR * (boundary ? volB[nbrLocalIdx] : volR[j]);
-					const float normalForce = volRest * neighborVolume * (pi + pj) * sqrtf(xkg * xkg + ykg * ykg + zkg * zkg);
+					float dx, dy, dz;
+					const float normalForce = RigidContactPairNormalLoad(i, j, boundary, xPosR, yPosR, zPosR, xPosB, yPosB, zPosB,
+						volR, volB, densityContactR, densityContactB, pressureContactR, pressureContactB,
+						contactNeighbors, particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, dx, dy, dz);
 					const float dist = sqrtf(dx * dx + dy * dy + dz * dz);
 					if (!(normalForce > 0.0f) || !(dist > 0.0f)) { return; }
 
 					// project the velocity relative to the neighbor onto the contact plane
 					// (boundary particles rest)
-					const float nx = dx / dist, ny = dy / dist, nz = dz / dist;
+					const float nx = bodyForce > 0.0f ? bx / bodyForce : dx / dist;
+					const float ny = bodyForce > 0.0f ? by / bodyForce : dy / dist;
+					const float nz = bodyForce > 0.0f ? bz / bodyForce : dz / dist;
 					const float vx = xVelPredR[i] + xVelContactR[i] - (boundary ? 0.0f : xVelPredR[j] + xVelContactR[j]);
 					const float vy = yVelPredR[i] + yVelContactR[i] - (boundary ? 0.0f : yVelPredR[j] + yVelContactR[j]);
 					const float vz = zVelPredR[i] + zVelContactR[i] - (boundary ? 0.0f : zVelPredR[j] + zVelContactR[j]);
@@ -1356,19 +1434,16 @@ namespace GPU
 					if (!(vt > 0.0f)) { return; }
 					const float ex = vtx / vt, ey = vty / vt, ez = vtz / vt;
 
-					// split the particle's share 1 / contact particles of its body by the neighbor's part of its contact density
-					// (a movable neighbor limits the share to its own, adds the inverse effective mass of its body)
-					float share = 2.0f * jacobiOmegaContactR[i] * neighborVolume * weight
-						/ (densityContactR[i] - RIGID_CONTACT_VOLUME_FACTOR);
-					float massInvT = massInvAlong(i, ex, ey, ez);
-					if (!boundary && massInvRB[bodyIdR[j]] > 0.0f)
-					{
-						share = fminf(share, 2.0f * jacobiOmegaContactR[j] * volRest * weight
-							/ (densityContactR[j] - RIGID_CONTACT_VOLUME_FACTOR));
-						massInvT += massInvAlong(j, ex, ey, ez);
-					}
+					// split the sliding by the pair's part of the summed normal load of its more mobile body
+					// (a movable neighbor adds the inverse mass of its body, both sides pick the same body)
+					const uint32_t nbrBodyIdx = boundary ? bodyIdx : bodyIdR[j];
+					const bool neighborMoreMobile = !boundary && (massInvRB[nbrBodyIdx] > massInvRB[bodyIdx] ||
+						(massInvRB[nbrBodyIdx] == massInvRB[bodyIdx] && nbrBodyIdx < bodyIdx));
+					const float share = normalForce / loadRB[neighborMoreMobile ? nbrBodyIdx : bodyIdx];
+					float massInvT = massInvRB[bodyIdx];
+					if (!boundary && massInvRB[nbrBodyIdx] > 0.0f) { massInvT += massInvRB[nbrBodyIdx]; }
 
-					// cap the force where it stops the pair's share of the relative tangential velocity
+					// cap the force where it stops the pair's share of the relative sliding
 					// (both sides of a pair compute the same force size)
 					const float force = fminf(frictionCoeff * normalForce, share * vt / (timeStep * massInvT));
 					fx -= force * ex; fy -= force * ey; fz -= force * ez;
@@ -2073,13 +2148,12 @@ namespace GPU
 		const float* pressureContactB,
 		const float* xVelPredR, const float* yVelPredR, const float* zVelPredR,
 		const float* xVelContactR, const float* yVelContactR, const float* zVelContactR,
-		const float* xPosRelWorldR, const float* yPosRelWorldR, const float* zPosRelWorldR,
 		const uint32_t* bodyIdR,
 		const float* massInvRB,
-		const float* iWorldInv00RB, const float* iWorldInv01RB, const float* iWorldInv02RB,
-		const float* iWorldInv10RB, const float* iWorldInv11RB, const float* iWorldInv12RB,
-		const float* iWorldInv20RB, const float* iWorldInv21RB, const float* iWorldInv22RB,
 		const float* jacobiOmegaContactR,
+		const uint32_t* particleOffsetsR_ByBody,
+		const uint32_t* particleLocalIdxsR_ByBody,
+		const float* xForceContactRB, const float* yForceContactRB, const float* zForceContactRB,
 		const RigidBoundaryContactNeighbors& contactNeighbors,
 		const float particleSizeInvF,
 		const float kernelRadiusSqu,
@@ -2087,24 +2161,37 @@ namespace GPU
 		const float frictionCoeff,
 		const float timeStep,
 		const uint32_t N_R,
+		const uint32_t N_RB,
 		cudaStream_t stream,
 		// destinations
+		float* loadRB,
 		float* xForceContactR, float* yForceContactR, float* zForceContactR)
 	{
-		if (N_R == 0) { return; }
+		if (N_R == 0 || N_RB == 0) { return; }
 
+		// summed pair normal loads of each body, the friction output holds the per-particle sums meanwhile
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		K_RigidContactPairLoads<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			xPosR, yPosR, zPosR, xPosB, yPosB, zPosB, volR, volB,
+			densityContactR, densityContactB, pressureContactR, pressureContactB,
+			jacobiOmegaContactR, contactNeighbors,
+			particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, N_R,
+			xForceContactR);
+		GPU::CheckLastKernel("K_RigidContactPairLoads()");
+		K_SumRigidContactLoadsByBody<<<N_RB, N_BLOCK_SIZE, 0, stream>>>(
+			particleOffsetsR_ByBody, particleLocalIdxsR_ByBody, xForceContactR,
+			loadRB);
+		GPU::CheckLastKernel("K_SumRigidContactLoadsByBody()");
+
 		K_RigidContactFrictionForces<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosR, yPosR, zPosR, xPosB, yPosB, zPosB, volR, volB,
 			densityContactR, densityContactB, pressureContactR, pressureContactB,
 			xVelPredR, yVelPredR, zVelPredR,
 			xVelContactR, yVelContactR, zVelContactR,
-			xPosRelWorldR, yPosRelWorldR, zPosRelWorldR,
 			bodyIdR, massInvRB,
-			iWorldInv00RB, iWorldInv01RB, iWorldInv02RB,
-			iWorldInv10RB, iWorldInv11RB, iWorldInv12RB,
-			iWorldInv20RB, iWorldInv21RB, iWorldInv22RB,
 			jacobiOmegaContactR,
+			xForceContactRB, yForceContactRB, zForceContactRB,
+			loadRB,
 			contactNeighbors,
 			particleSizeInvF, kernelRadiusSqu, cubicSplineAlpha, frictionCoeff, timeStep, N_R,
 			xForceContactR, yForceContactR, zForceContactR);
