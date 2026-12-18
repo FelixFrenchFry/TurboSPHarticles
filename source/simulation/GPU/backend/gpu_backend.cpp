@@ -1215,7 +1215,6 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_xTorqueContactRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_yTorqueContactRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_zTorqueContactRB_));
-		Add(usage, MemUsageOf_DeviceBuffer(d_contactLoadRB_));
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.countsB));
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.contactIdxsB));
 		Add(usage, MemUsageOf_DeviceBuffer(rigidBoundaryContactNeighbors_.localIdxsB));
@@ -1820,7 +1819,6 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 	// add the friction forces of the final contact pressures to the contact loads
 	if (params.rigidContactFriction > 0.0f)
 	{
-		d_contactLoadRB_.Resize(N_RB_);
 		GPU::Launch_RigidContactFrictionForces(
 			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
 			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
@@ -1829,20 +1827,19 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 			d_pressureContactR_.Data(), d_pressureContactB_.Data(),
 			d_xVelPredR_.Data(), d_yVelPredR_.Data(), d_zVelPredR_.Data(),
 			d_xVelContactR_.Data(), d_yVelContactR_.Data(), d_zVelContactR_.Data(),
+			d_xPosRelWorldR_.Data(), d_yPosRelWorldR_.Data(), d_zPosRelWorldR_.Data(),
 			d_bodyIdR_.Data(),
 			d_massInvRB_.Data(),
+			d_iWorldInv00RB_.Data(), d_iWorldInv01RB_.Data(), d_iWorldInv02RB_.Data(),
+			d_iWorldInv10RB_.Data(), d_iWorldInv11RB_.Data(), d_iWorldInv12RB_.Data(),
+			d_iWorldInv20RB_.Data(), d_iWorldInv21RB_.Data(), d_iWorldInv22RB_.Data(),
 			d_jacobiOmegaContactR_.Data(),
-			d_particleOffsetsR_ByBody_.Data(),
-			d_particleLocalIdxsR_ByBody_.Data(),
-			d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
 			contactNeighbors,
 			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
 			params.rigidContactFriction,
 			params.timeStep,
 			N_R_,
-			N_RB_,
 			stream_,
-			d_contactLoadRB_.Data(),
 			d_xForceContactR_.Data(), d_yForceContactR_.Data(), d_zForceContactR_.Data());
 		GPU::Launch_ReduceRigidParticleForces(
 			d_particleOffsetsR_ByBody_.Data(),

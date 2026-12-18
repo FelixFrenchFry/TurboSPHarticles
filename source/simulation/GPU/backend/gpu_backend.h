@@ -407,7 +407,6 @@ namespace Sim
 		DeviceBuffer<float> d_iWorldInv20RB_, d_iWorldInv21RB_, d_iWorldInv22RB_;
 		DeviceBuffer<float> d_xForceContactRB_, d_yForceContactRB_, d_zForceContactRB_;
 		DeviceBuffer<float> d_xTorqueContactRB_, d_yTorqueContactRB_, d_zTorqueContactRB_;
-		DeviceBuffer<float> d_contactLoadRB_; // summed pair normal loads of each body for the friction cap
 		RigidBoundaryContactNeighborDeviceStorage rigidBoundaryContactNeighbors_;
 		GPU::RigidContactReport rigidContactReport_;
 		DeviceBuffer<uint32_t> d_N_contactsB_ByBody_;

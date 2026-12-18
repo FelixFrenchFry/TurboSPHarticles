@@ -249,7 +249,7 @@ namespace CPU
 		float* RESTRICT pressureContact);
 
 	// computes Coulomb friction forces of rigid particles per contact pair, from the pair's pressure force
-	// (both sides of a pair get the same force size, capped where it stops their load share of the relative sliding)
+	// (both sides of a pair get the same force size, capped where it stops their share of the relative tangential velocity)
 	void RigidContactFrictionForces(
 		const float* RESTRICT xPosR,
 		const float* RESTRICT yPosR,
@@ -269,13 +269,21 @@ namespace CPU
 		const float* RESTRICT xVelContactR,
 		const float* RESTRICT yVelContactR,
 		const float* RESTRICT zVelContactR,
+		const float* RESTRICT xPosRelWorldR,
+		const float* RESTRICT yPosRelWorldR,
+		const float* RESTRICT zPosRelWorldR,
 		const uint32_t* RESTRICT bodyIdR,
 		const float* RESTRICT massInvRB,
+		const float* RESTRICT iWorldInv00RB,
+		const float* RESTRICT iWorldInv01RB,
+		const float* RESTRICT iWorldInv02RB,
+		const float* RESTRICT iWorldInv10RB,
+		const float* RESTRICT iWorldInv11RB,
+		const float* RESTRICT iWorldInv12RB,
+		const float* RESTRICT iWorldInv20RB,
+		const float* RESTRICT iWorldInv21RB,
+		const float* RESTRICT iWorldInv22RB,
 		const float* RESTRICT jacobiOmegaContactR,
-		const float* RESTRICT xForceContactRB,
-		const float* RESTRICT yForceContactRB,
-		const float* RESTRICT zForceContactRB,
-		const uint32_t N_RB,
 		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
 		const RigidBoundaryContactNeighbors& contactNeighbors,
 		const float particleSizeInvF,
