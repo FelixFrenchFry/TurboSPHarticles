@@ -62,7 +62,7 @@ namespace Export
 		return *reinterpret_cast<const uint8_t*>(&x) == 0x04u;
 	}
 
-	static_assert(sizeof(BinHeaderSnap) == 72);
+	static_assert(sizeof(BinHeaderSnap) == 80);
 
 	static void EnsureStreamOk(const std::ios& s, const char* what, const std::string& path)
 	{
