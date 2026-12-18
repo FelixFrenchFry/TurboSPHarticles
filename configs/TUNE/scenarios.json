@@ -1,0 +1,21 @@
+{
+  "scenarios": {
+    "BoundaryRigidMeshes": {
+      "type": "BoundaryRigidMeshes",
+      "container": {"origin": [0.0, 0.0, 0.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 10.0, "vLen": 4.0, "wLen": 10.0},
+      "fluid": [
+        {"origin": [0.0, 0.0, 0.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 2.5, "vLen": 3.0, "wLen": 10.0},
+        {"origin": [2.5, 0.0, 0.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 2.5, "vLen": 1.25, "wLen": 10.0},
+        {"origin": [5.0, 0.0, 4.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 2.5, "vLen": 1.25, "wLen": 2.0},
+        {"origin": [7.5, 0.0, 0.0], "uDir": [1.0, 0.0, 0.0], "vDir": [0.0, 1.0, 0.0], "wDir": [0.0, 0.0, 1.0], "uLen": 2.5, "vLen": 0.5, "wLen": 10.0}
+      ],
+      "boundaryBodies": [
+        {"model": "TileSlope", "modelTargetExtent": 3.99, "boundaryMesh": {"centerOfPosition": [6.25, 1.0, 2.0], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}},
+        {"model": "TileSlope", "modelTargetExtent": 3.99, "boundaryMesh": {"centerOfPosition": [6.25, 1.0, 8.0], "yawDeg": 0.0, "pitchDeg": 0.0, "rollDeg": 0.0}}
+      ],
+      "rigidBodies": [
+        {"model": "EverGiven", "modelTargetExtent": 4.0, "rigidBody": {"centerOfPosition": [2.815854, 1.535271, 6.421136], "yawDeg": 90.0, "pitchDeg": 0.0, "rollDeg": 0.0}, "rigidDensity": 500.0, "rigidInitVel": [0.0, 0.0, 0.0], "rigidInitOmega": [0.0, 0.0, 0.0]}
+      ]
+    }
+  }
+}

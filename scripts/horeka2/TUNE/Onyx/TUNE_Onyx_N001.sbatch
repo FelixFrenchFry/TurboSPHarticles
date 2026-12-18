@@ -12,10 +12,8 @@
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
 
-# node layout tuning runs one fixed dam break scene per rank layout x run mode, fluid length x height x length in particles
-profile="horeka2/SS"
-sceneLength=1000
-sceneHeight=250
+# node layout tuning runs one 10 m SS tile of 125M F with ~7.3M B and one ship of ~0.7M R per rank layout x run mode
+profile="TUNE"
 maxSteps=200
 halo=0
 
@@ -50,7 +48,7 @@ echo "allocated nodes      = $SLURM_JOB_NODELIST ($SLURM_NNODES nodes)"
 echo "ranks per node       = ${ranksPerNodeList[*]} ($coresPerNode cores per node)"
 echo "run modes            = ${runModes[*]}"
 echo "config profile       = $profile"
-echo "scene                = length $sceneLength, height $sceneHeight, $maxSteps steps, halo mode $halo"
+echo "scene                = one SS tile, $maxSteps steps, halo mode $halo"
 echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
 echo "working directory    = $(pwd)"
 echo ""
@@ -79,14 +77,6 @@ uptime
 ulimit -l -s -n
 echo ""
 
-n=$sceneLength
-h=$sceneHeight
-length=$(awk -v n="$n" 'BEGIN { printf "%.2f", n * 0.01 }')
-height=$(awk -v h="$h" 'BEGIN { printf "%.2f", h * 0.01 }')
-tankLength=$(awk -v n="$n" 'BEGIN { printf "%.2f", 2 * n * 0.01 }')
-tankHeight=$(awk -v h="$h" 'BEGIN { printf "%.2f", 2 * h * 0.01 }')
-origin="[$(awk -v n="$n" 'BEGIN { printf "%.2f", -n * 0.01 }'),0.0,$(awk -v n="$n" 'BEGIN { printf "%.2f", -0.5 * n * 0.01 }')]"
-
 # run (rank layouts outermost, run modes innermost)
 rcAll=0
 for ranksPerNode in "${ranksPerNodeList[@]}"; do
@@ -102,7 +92,7 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 		cpusPerRank=$(( coresPerRank * threadsPerCore ))
 		exportDir=$(printf "TUNE_Onyx_N%03d_R%03d_%s" "$SLURM_NNODES" "$N_ranks" "$runMode")
 
-		echo "--- [ run $exportDir: $ranksPerNode ranks/node x $coresPerRank cores x $threadsPerCore threads, cpu binding $cpuBind, fluid $length x $height x $length m, tank $tankLength x $tankHeight x $length m ] ---"
+		echo "--- [ run $exportDir: $ranksPerNode ranks/node x $coresPerRank cores x $threadsPerCore threads, cpu binding $cpuBind ] ---"
 		echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 		srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
 			--threads-per-core="$threadsPerCore" --distribution=block:block --cpu-bind=verbose,"$cpuBind" --mpi=pmix --time=30 \
@@ -112,14 +102,6 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 			--sim maxThreadsSim="$cpusPerRank" \
 			--sim distHaloMode="$halo" \
 			--sim exportDir="$exportDir" \
-			--scene BreakingDam.fluid.origin="$origin" \
-			--scene BreakingDam.fluid.uLen="$length" \
-			--scene BreakingDam.fluid.vLen="$height" \
-			--scene BreakingDam.fluid.wLen="$length" \
-			--scene BreakingDam.container.origin="$origin" \
-			--scene BreakingDam.container.uLen="$tankLength" \
-			--scene BreakingDam.container.vLen="$tankHeight" \
-			--scene BreakingDam.container.wLen="$length" \
 			"$@"
 		rc=$?
 		echo "run exit code        = $rc"
