@@ -487,15 +487,15 @@ namespace
 		const auto bytes = std::vector<uint8_t>(
 			std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
 
-		// 72 header bytes, 60 rigid particle bytes, then 12 center and 36 orientation bytes per body
-		ASSERT_EQ(bytes.size(), 228u);
-		EXPECT_EQ(bytes[64], 2u);
+		// 80 header bytes, 60 rigid particle bytes, then 12 center and 36 orientation bytes per body
+		ASSERT_EQ(bytes.size(), 236u);
+		EXPECT_EQ(bytes[72], 2u);
 		std::vector<uint8_t> expected;
 		AppendField(expected, std::vector<float>{ 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f });
 		AppendField(expected, std::vector<float>{
 			10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f, 16.0f, 17.0f, 18.0f,
 			20.0f, 21.0f, 22.0f, 23.0f, 24.0f, 25.0f, 26.0f, 27.0f, 28.0f });
-		EXPECT_EQ(std::vector<uint8_t>(bytes.begin() + 132, bytes.end()), expected);
+		EXPECT_EQ(std::vector<uint8_t>(bytes.begin() + 140, bytes.end()), expected);
 	}
 
 	// population offsets follow the wire widths without allocating any particle arrays
