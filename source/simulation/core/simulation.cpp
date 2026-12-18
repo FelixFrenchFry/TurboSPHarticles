@@ -548,8 +548,9 @@ void SimulationMgr::WriteExportSnapshot(const SimParams& params)
 	auto& expSnap = exportSnapScratch_;
 	simBackend_->PackExportSnapshot(expSnap, simParams_, !exportBoundaryWritten_, meshIdBeginB_);
 
-	// the non-distributed path owns every fluid particle, so the ranks are not exported
+	// the non-distributed path owns every fluid and rigid particle, so the ranks are not exported
 	expSnap.rankF.clear();
+	expSnap.rankR.clear();
 
 	// write export snapshot to files
 	serializationMgr_.SaveExportSnapshot(expSnap, exportSnapshotDir_, !exportBoundaryWritten_);

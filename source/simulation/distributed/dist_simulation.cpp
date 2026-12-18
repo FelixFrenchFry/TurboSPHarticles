@@ -251,6 +251,7 @@ namespace
 		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.yPosR));
 		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.zPosR));
 		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.volR));
+		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.rankR));
 		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.xCMRB));
 		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.yCMRB));
 		Mem::Add(usage, Mem::MemUsageOf_Vector(snap.zCMRB));
@@ -1900,7 +1901,7 @@ bool DistSimulationMgr::WriteExportSnapshot(const Sim::SimParams& params)
 			"Failed to pack distributed snapshot: unknown error.");
 	}
 
-	// tag every exported fluid particle with its owning rank
+	// tag every exported fluid and rigid particle with its owning rank
 	if (mpiContext_.Rank() > std::numeric_limits<uint16_t>::max())
 	{
 		SPDLOG_ERROR(
@@ -1911,6 +1912,7 @@ bool DistSimulationMgr::WriteExportSnapshot(const Sim::SimParams& params)
 	else
 	{
 		expSnap.rankF.assign(expSnap.N_F, static_cast<uint16_t>(mpiContext_.Rank()));
+		expSnap.rankR.assign(expSnap.N_R, static_cast<uint16_t>(mpiContext_.Rank()));
 	}
 	if (!mpiContext_.AllTrue(writeOk))
 	{

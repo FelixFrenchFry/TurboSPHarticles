@@ -22,38 +22,41 @@ namespace
 		const auto offsets = Export::ComputeExportSnapshotOffsets(info);
 		const auto boundary = Export::ComputeStaticBoundaryOffsets(info);
 
-		EXPECT_EQ(offsets.posF, 72u);
-		EXPECT_EQ(offsets.vF, 72u);
-		EXPECT_EQ(offsets.rankF, 72u);
-		EXPECT_EQ(offsets.posR, 72u);
-		EXPECT_EQ(offsets.volR, 72u);
-		EXPECT_EQ(offsets.bodyIdR, 72u);
-		EXPECT_EQ(offsets.cmRB, 72u);
-		EXPECT_EQ(offsets.aRB, 72u);
-		EXPECT_EQ(offsets.totalBytes, 72u);
-		EXPECT_EQ(boundary.posB, 72u);
-		EXPECT_EQ(boundary.volB, 72u);
-		EXPECT_EQ(boundary.isMeshB, 72u);
-		EXPECT_EQ(boundary.totalBytes, 72u);
+		EXPECT_EQ(offsets.posF, 80u);
+		EXPECT_EQ(offsets.vF, 80u);
+		EXPECT_EQ(offsets.rankF, 80u);
+		EXPECT_EQ(offsets.posR, 80u);
+		EXPECT_EQ(offsets.volR, 80u);
+		EXPECT_EQ(offsets.bodyIdR, 80u);
+		EXPECT_EQ(offsets.rankR, 80u);
+		EXPECT_EQ(offsets.cmRB, 80u);
+		EXPECT_EQ(offsets.aRB, 80u);
+		EXPECT_EQ(offsets.totalBytes, 80u);
+		EXPECT_EQ(boundary.posB, 80u);
+		EXPECT_EQ(boundary.volB, 80u);
+		EXPECT_EQ(boundary.isMeshB, 80u);
+		EXPECT_EQ(boundary.totalBytes, 80u);
 	}
 
-	// packs two fluid particles, two rank IDs, and three rigid particles in wire order
+	// packs two fluid particles, three rigid particles, and their rank IDs in wire order
 	TEST(SnapshotFormatTests, ComputesMixedPopulationOffsets)
 	{
 		Export::ExportSnapshotBinInfo info;
 		info.N_F = 2;
 		info.N_rankF = 2;
 		info.N_R = 3;
+		info.N_rankR = 3;
 
 		const auto offsets = Export::ComputeExportSnapshotOffsets(info);
 
-		EXPECT_EQ(offsets.posF, 72u);
-		EXPECT_EQ(offsets.vF, 96u);
-		EXPECT_EQ(offsets.rankF, 104u);
-		EXPECT_EQ(offsets.posR, 108u);
-		EXPECT_EQ(offsets.volR, 144u);
-		EXPECT_EQ(offsets.bodyIdR, 156u);
-		EXPECT_EQ(offsets.totalBytes, 168u);
+		EXPECT_EQ(offsets.posF, 80u);
+		EXPECT_EQ(offsets.vF, 104u);
+		EXPECT_EQ(offsets.rankF, 112u);
+		EXPECT_EQ(offsets.posR, 116u);
+		EXPECT_EQ(offsets.volR, 152u);
+		EXPECT_EQ(offsets.bodyIdR, 164u);
+		EXPECT_EQ(offsets.rankR, 176u);
+		EXPECT_EQ(offsets.totalBytes, 182u);
 	}
 
 	// omitting rank IDs moves the rigid fields directly after the fluid fields
@@ -65,10 +68,10 @@ namespace
 
 		const auto offsets = Export::ComputeExportSnapshotOffsets(info);
 
-		EXPECT_EQ(offsets.posR, 104u);
-		EXPECT_EQ(offsets.volR, 140u);
-		EXPECT_EQ(offsets.bodyIdR, 152u);
-		EXPECT_EQ(offsets.totalBytes, 164u);
+		EXPECT_EQ(offsets.posR, 112u);
+		EXPECT_EQ(offsets.volR, 148u);
+		EXPECT_EQ(offsets.bodyIdR, 160u);
+		EXPECT_EQ(offsets.totalBytes, 172u);
 	}
 
 	// places the body centers of mass and row-major orientations after the rigid particle fields
@@ -80,12 +83,12 @@ namespace
 
 		const auto offsets = Export::ComputeExportSnapshotOffsets(info);
 
-		EXPECT_EQ(offsets.posR, 72u);
-		EXPECT_EQ(offsets.volR, 108u);
-		EXPECT_EQ(offsets.bodyIdR, 120u);
-		EXPECT_EQ(offsets.cmRB, 132u);
-		EXPECT_EQ(offsets.aRB, 156u);
-		EXPECT_EQ(offsets.totalBytes, 228u);
+		EXPECT_EQ(offsets.posR, 80u);
+		EXPECT_EQ(offsets.volR, 116u);
+		EXPECT_EQ(offsets.bodyIdR, 128u);
+		EXPECT_EQ(offsets.cmRB, 140u);
+		EXPECT_EQ(offsets.aRB, 164u);
+		EXPECT_EQ(offsets.totalBytes, 236u);
 	}
 
 	// packs boundary positions, volumes, and one-byte mesh flags without gaps
@@ -96,10 +99,10 @@ namespace
 
 		const auto offsets = Export::ComputeStaticBoundaryOffsets(info);
 
-		EXPECT_EQ(offsets.posB, 72u);
-		EXPECT_EQ(offsets.volB, 132u);
-		EXPECT_EQ(offsets.isMeshB, 152u);
-		EXPECT_EQ(offsets.totalBytes, 157u);
+		EXPECT_EQ(offsets.posB, 80u);
+		EXPECT_EQ(offsets.volB, 140u);
+		EXPECT_EQ(offsets.isMeshB, 160u);
+		EXPECT_EQ(offsets.totalBytes, 165u);
 	}
 
 	// retains offsets above 4 GiB without allocating particle arrays
@@ -110,9 +113,9 @@ namespace
 
 		const auto offsets = Export::ComputeExportSnapshotOffsets(info);
 
-		EXPECT_EQ(offsets.vF, 3'221'225'544ull);
-		EXPECT_EQ(offsets.posR, 4'294'967'368ull);
-		EXPECT_EQ(offsets.totalBytes, 4'294'967'368ull);
+		EXPECT_EQ(offsets.vF, 3'221'225'552ull);
+		EXPECT_EQ(offsets.posR, 4'294'967'376ull);
+		EXPECT_EQ(offsets.totalBytes, 4'294'967'376ull);
 	}
 
 	// rejects counts whose individual fields overflow the byte-size representation

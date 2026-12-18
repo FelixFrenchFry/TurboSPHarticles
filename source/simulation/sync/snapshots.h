@@ -63,6 +63,7 @@ namespace Sync
 		std::vector<float> yPosR;
 		std::vector<float> zPosR;
 		std::vector<float> volR;
+		std::vector<uint16_t> rankR; // owner rank, empty outside the distributed path
 
 		// data for rigid body pose export, indexed by bodyIdR
 		uint32_t N_RB;

@@ -52,7 +52,8 @@ bool Dist::SaveDistributedExportSnapshot(
 			ValidateArrays(exportSnap.N_F, exportSnap.xPosF, exportSnap.yPosF, exportSnap.zPosF, exportSnap.velMagF);
 			ValidateArrays(exportSnap.N_B, exportSnap.xPosB, exportSnap.yPosB, exportSnap.zPosB, exportSnap.volB);
 			ValidateArrays(exportSnap.N_R, exportSnap.xPosR, exportSnap.yPosR, exportSnap.zPosR, exportSnap.volR);
-			if (exportSnap.rankF.size() != exportSnap.N_F || exportSnap.bodyIdR.size() != exportSnap.N_R ||
+			if (exportSnap.rankF.size() != exportSnap.N_F || exportSnap.rankR.size() != exportSnap.N_R ||
+				exportSnap.bodyIdR.size() != exportSnap.N_R ||
 				exportSnap.isMeshB.size() != exportSnap.N_B || (!includeB && exportSnap.N_B != 0))
 			{
 				throw std::runtime_error("Inconsistent local snapshot rank, body or boundary counts.");
@@ -110,11 +111,11 @@ bool Dist::SaveDistributedExportSnapshot(
 			info.time = exportSnap.simTime;
 			info.N_F = info.N_rankF = layout.N_total[0];
 			info.N_B = layout.N_total[1];
-			info.N_R = layout.N_total[2];
+			info.N_R = info.N_rankR = layout.N_total[2];
 			info.N_RB = exportSnap.N_RB;
 			header = Export::MakeExportSnapshotHeader(info);
 			off = Export::ComputeExportSnapshotOffsets(info);
-			info.N_F = info.N_R = info.N_rankF = info.N_RB = 0;
+			info.N_F = info.N_R = info.N_rankF = info.N_rankR = info.N_RB = 0;
 			boundaryHeader = Export::MakeExportSnapshotHeader(info);
 			boundaryOff = Export::ComputeStaticBoundaryOffsets(info);
 			const auto maxOffset = static_cast<uint64_t>(std::numeric_limits<MPI_Offset>::max());
@@ -155,6 +156,7 @@ bool Dist::SaveDistributedExportSnapshot(
 		off.posR += layout.beginIdx[2] * 12;
 		off.volR += layout.beginIdx[2] * 4;
 		off.bodyIdR += layout.beginIdx[2] * 4;
+		off.rankR += layout.beginIdx[2] * 2;
 		boundaryOff.posB += layout.beginIdx[1] * 12;
 		boundaryOff.volB += layout.beginIdx[1] * 4;
 		boundaryOff.isMeshB += layout.beginIdx[1];
@@ -236,6 +238,7 @@ bool Dist::SaveDistributedExportSnapshot(
 				WriteXyz(file, exportSnap.xPosR, exportSnap.yPosR, exportSnap.zPosR, off.posR, layout.N_max[2]);
 				WriteValues(file, exportSnap.volR, off.volR, layout.N_max[2]);
 				WriteValues(file, exportSnap.bodyIdR, off.bodyIdR, layout.N_max[2]);
+				WriteValues(file, exportSnap.rankR, off.rankR, layout.N_max[2]);
 				WriteXyz(file,
 					mpiContext.IsRoot() ? exportSnap.xCMRB : noValues,
 					mpiContext.IsRoot() ? exportSnap.yCMRB : noValues,

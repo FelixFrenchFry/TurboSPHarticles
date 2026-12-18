@@ -320,6 +320,7 @@ namespace Export
 		off.posR = AppendField(info.N_R, 3 * sizeof(float));
 		off.volR = AppendField(info.N_R, sizeof(float));
 		off.bodyIdR = AppendField(info.N_R, sizeof(uint32_t));
+		off.rankR = AppendField(info.N_rankR, sizeof(uint16_t));
 		off.cmRB = AppendField(info.N_RB, 3 * sizeof(float));
 		off.aRB = AppendField(info.N_RB, 9 * sizeof(float));
 		off.totalBytes = offset;
@@ -384,6 +385,7 @@ namespace Export
 		hdr.N_B = info.N_B;
 		hdr.N_R = info.N_R;
 		hdr.N_rankF = info.N_rankF;
+		hdr.N_rankR = info.N_rankR;
 		hdr.N_RB = info.N_RB;
 
 		return hdr;
@@ -457,8 +459,10 @@ namespace Export
 		info.N_B = hdr.N_B;
 		info.N_R = hdr.N_R;
 		info.N_rankF = hdr.N_rankF;
+		info.N_rankR = hdr.N_rankR;
 		info.N_RB = hdr.N_RB;
 		if (info.N_rankF != 0 && info.N_rankF != info.N_F) { return false; }
+		if (info.N_rankR != 0 && info.N_rankR != info.N_R) { return false; }
 
 		// validate the complete payload before using its offsets
 		std::error_code ec;
@@ -496,9 +500,10 @@ namespace Export
 		info.N_B = hdr.N_B;
 		info.N_R = hdr.N_R;
 		info.N_rankF = hdr.N_rankF;
+		info.N_rankR = hdr.N_rankR;
 		info.N_RB = hdr.N_RB;
 		// the boundary file carries no fluid or rigid arrays
-		if (info.N_F != 0 || info.N_R != 0 || info.N_rankF != 0 || info.N_RB != 0) { return false; }
+		if (info.N_F != 0 || info.N_R != 0 || info.N_rankF != 0 || info.N_rankR != 0 || info.N_RB != 0) { return false; }
 
 		std::error_code ec;
 		const uint64_t N_fileBytes = std::filesystem::file_size(path, ec);
@@ -681,6 +686,12 @@ namespace Export
 			"Float", 4, off.volR, info.fileName);
 		WriteScalarAttribute(ofs, "bodyIdR", info.N_R,
 			"UInt", 4, off.bodyIdR, info.fileName);
+
+		// non-distributed runs own every particle, so the ranks carry no information there
+		if (info.N_rankR > 0)
+		{
+			WriteScalarAttribute(ofs, "rankR", info.N_R, "UShort", 2, off.rankR, info.fileName);
+		}
 		ofs << "      </Grid>\n";
 	}
 
@@ -1372,6 +1383,7 @@ namespace Export
 		assert(snap.zPosB.size() == N_B_size);
 		assert(snap.volB.size() == N_B_size);
 		assert(snap.bodyIdR.size() == N_R_size);
+		assert(snap.rankR.empty() || snap.rankR.size() == N_R_size);
 		assert(snap.xPosR.size() == N_R_size);
 		assert(snap.yPosR.size() == N_R_size);
 		assert(snap.zPosR.size() == N_R_size);
@@ -1409,7 +1421,7 @@ namespace Export
 
 			// arrays are written in the same order as referenced by the XDMF file:
 			// posF (XYZ triples), velMagF, rankF (only in distributed runs)
-			// posR (XYZ triples), volR, bodyIdR
+			// posR (XYZ triples), volR, bodyIdR, rankR (only in distributed runs)
 			// cmRB (XYZ triples), aRB (row-major 3x3 per body)
 			// (boundary arrays live in the shared static boundary file)
 
@@ -1421,6 +1433,7 @@ namespace Export
 			info.N_B = N_B_size;
 			info.N_R = N_R_size;
 			info.N_rankF = snap.rankF.size();
+			info.N_rankR = snap.rankR.size();
 			info.N_RB = snap.N_RB;
 			const BinHeaderSnap hdr = MakeExportSnapshotHeader(info);
 
@@ -1434,6 +1447,7 @@ namespace Export
 			WriteXyz(ofs, snap.xPosR, snap.yPosR, snap.zPosR);
 			WriteVec(ofs, snap.volR);
 			WriteVec(ofs, snap.bodyIdR);
+			WriteVec(ofs, snap.rankR);
 
 			WriteXyz(ofs, snap.xCMRB, snap.yCMRB, snap.zCMRB);
 			WriteVec(ofs, InterleaveRigidBodyOrientations(snap));
@@ -1561,7 +1575,7 @@ namespace Export
 		ExportSnapshotBinInfo boundaryInfo{};
 		const bool firstFrame = distributedExportSnapshotInfos_.empty();
 		if (!TryReadExportSnapshotBinInfo(dirPath / binFileName, info) ||
-			info.step != step || info.time != time || info.N_rankF != info.N_F ||
+			info.step != step || info.time != time || info.N_rankF != info.N_F || info.N_rankR != info.N_R ||
 			info.N_F != layout.N_total[0] || info.N_B != layout.N_total[1] || info.N_R != layout.N_total[2])
 		{
 			throw std::runtime_error("Missing or invalid distributed snapshot '" + (dirPath / binFileName).string() + "'.");
@@ -1668,6 +1682,7 @@ namespace Export
 		assert(snap.zPosB.size() == N_B_size);
 		assert(snap.volB.size() == N_B_size);
 		assert(snap.bodyIdR.size() == N_R_size);
+		assert(snap.rankR.empty() || snap.rankR.size() == N_R_size);
 		assert(snap.xPosR.size() == N_R_size);
 		assert(snap.yPosR.size() == N_R_size);
 		assert(snap.zPosR.size() == N_R_size);

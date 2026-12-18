@@ -23,6 +23,7 @@ namespace Export
 		uint64_t N_B = 0;
 		uint64_t N_R = 0;
 		uint64_t N_rankF = 0;
+		uint64_t N_rankR = 0;
 		uint64_t N_RB = 0;
 	};
 
@@ -38,11 +39,12 @@ namespace Export
 		uint64_t N_B;
 		uint64_t N_R;
 		uint64_t N_rankF;
+		uint64_t N_rankR;
 		uint64_t N_RB;
 	};
 	#pragma pack(pop)
 
-	static_assert(sizeof(BinHeaderSnap) == 72);
+	static_assert(sizeof(BinHeaderSnap) == 80);
 
 	struct ExportSnapshotOffsets
 	{
@@ -53,6 +55,7 @@ namespace Export
 		uint64_t posR = 0;
 		uint64_t volR = 0;
 		uint64_t bodyIdR = 0;
+		uint64_t rankR = 0;
 
 		uint64_t cmRB = 0;
 		uint64_t aRB = 0;
