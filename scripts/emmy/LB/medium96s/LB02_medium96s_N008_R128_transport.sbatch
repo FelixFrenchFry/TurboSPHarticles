@@ -8,7 +8,7 @@
 #SBATCH --threads-per-core=2
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=01:30:00
+#SBATCH --time=00:20:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
@@ -21,7 +21,7 @@ trigger=Periodic
 weightModel=ComputeHeur
 
 # transports: psm2 (pml cm + mtl psm2), ofi (pml cm + mtl ofi on the libfabric psm2 provider), tcp (pml ob1 + btl tcp over ib0)
-transports=(psm2 ofi tcp)
+transports=(psm2)
 
 ranksPerNode=16
 coresPerNode=96

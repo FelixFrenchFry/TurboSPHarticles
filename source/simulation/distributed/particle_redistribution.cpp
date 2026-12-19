@@ -383,10 +383,10 @@ void ParticleRedistributionMgr::ExchangePayloads(
 		mpiContext.ISendBytesChunked(segment.fields.data(), segment.fields.size(), dstRank, tagBase + 3, requests);
 	};
 
-	// post receives before matching sends
-	for (int srcRank = 0; srcRank != N_ranks; srcRank++)
+	// post receives before matching sends, receives rotate upward from the next rank
+	for (int i = 1; i < N_ranks; i++)
 	{
-		if (srcRank == rank) { continue; }
+		const int srcRank = (rank + i) % N_ranks;
 
 		queueIRecvSegment(
 			distParticleBackend.GetFluidRedistributionRecvSegment(static_cast<uint32_t>(srcRank)),
@@ -408,10 +408,10 @@ void ParticleRedistributionMgr::ExchangePayloads(
 			srcRank, PARTICLE_REDISTRIBUTION_TAG_HALO_RIGID);
 	}
 
-	// post sends for all six payload lanes
-	for (int dstRank = 0; dstRank != N_ranks; dstRank++)
+	// post sends for all six payload lanes, sends rotate downward from the previous rank
+	for (int i = 1; i < N_ranks; i++)
 	{
-		if (dstRank == rank) { continue; }
+		const int dstRank = (rank - i + N_ranks) % N_ranks;
 
 		queueISendSegment(
 			distParticleBackend.GetFluidRedistributionSendSegment(static_cast<uint32_t>(2 * dstRank)),
