@@ -2,6 +2,7 @@
 
 // external
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -553,10 +554,22 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 	Sync::RigidConstView particlesR{};
 	bool localOk = true;
 
+	// adds the wall time since the previous lap to one phase
+	auto lapStart = std::chrono::steady_clock::now();
+	const auto Lap = [&lapStart](uint64_t& phaseNs)
+	{
+		const auto lapEnd = std::chrono::steady_clock::now();
+		phaseNs += static_cast<uint64_t>(
+			std::chrono::duration_cast<std::chrono::nanoseconds>(lapEnd - lapStart).count());
+		lapStart = lapEnd;
+	};
+
 	// ensure explicit agreement between ranks independently of local work
 	const auto AllRanksTrue = [&](const bool value)
 	{
-		return mpiContext.AllTrue(value);
+		const bool allTrue = mpiContext.AllTrue(value);
+		Lap(redistStats_.agreementNs);
+		return allTrue;
 	};
 
 	// build exchange routes through the backend, which routes and gathers the particles itself
@@ -590,6 +603,7 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		if (failMsg) { *failMsg = ex.what(); }
 		localOk = false;
 	}
+	Lap(redistStats_.routePackNs);
 
 	// no rank may enter the count exchange while another rank failed validation
 	if (!AllRanksTrue(localOk)) { return false; }
@@ -600,6 +614,7 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		mpiContext.SparseAllToAllInts(
 			sendCounts_, recvCounts_,
 			PARTICLE_REDISTRIBUTION_LANE_COUNT);
+		Lap(redistStats_.countExchangeNs);
 		localOk = PrepareReceiveBuffers(distParticleBackend, rank, N_ranks, failMsg);
 	}
 	catch (const std::exception& ex)
@@ -607,12 +622,14 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		if (failMsg) { *failMsg = ex.what(); }
 		localOk = false;
 	}
+	Lap(redistStats_.rebuildNs);
 	if (!AllRanksTrue(localOk)) { return false; }
 
 	// transfer migration and halo payloads together
 	{
 		ExchangePayloads(distParticleBackend, redistributeParticlesB, rank, N_ranks, mpiContext);
 	}
+	Lap(redistStats_.payloadExchangeNs);
 
 	// prepare the matching metadata of the retained and appended particles
 	const uint64_t ownBucket = static_cast<uint64_t>(rank);
@@ -671,6 +688,7 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		if (failMsg) { *failMsg = ex.what(); }
 		localOk = false;
 	}
+	Lap(redistStats_.rebuildNs);
 	if (!AllRanksTrue(localOk)) { return false; }
 
 	// publish matching metadata only after every backend mutation succeeded

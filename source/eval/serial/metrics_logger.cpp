@@ -314,7 +314,12 @@ namespace Export
 								<< record.N_sentHaloB << ','
 								<< record.N_recvHaloB << ','
 								<< record.N_sentHaloR << ','
-								<< record.N_recvHaloR
+								<< record.N_recvHaloR << ','
+								<< record.redistRoutePackNs / 1000 << ','
+								<< record.redistCountExchangeNs / 1000 << ','
+								<< record.redistPayloadExchangeNs / 1000 << ','
+								<< record.redistRebuildNs / 1000 << ','
+								<< record.redistAgreementNs / 1000
 								<< '\n';
 		distParticleMetricsCsv_.flush();
 
@@ -688,7 +693,8 @@ namespace Export
 			<< "simStep,simTime,"
 			<< "ownedF,outerF,haloF,ownedB,haloB,ownedR,haloR,"
 			<< "sentMigratedF,recvMigratedF,sentMigratedB,recvMigratedB,sentMigratedR,recvMigratedR,"
-			<< "sentHaloF,recvHaloF,sentHaloB,recvHaloB,sentHaloR,recvHaloR\n";
+			<< "sentHaloF,recvHaloF,sentHaloB,recvHaloB,sentHaloR,recvHaloR,"
+			<< "redistRoutePackUs,redistCountExchangeUs,redistPayloadExchangeUs,redistRebuildUs,redistAgreementUs\n";
 	}
 
 	void LoggingMgr::WriteStatisticsMetricsHeader()

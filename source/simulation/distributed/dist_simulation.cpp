@@ -2120,6 +2120,11 @@ void DistSimulationMgr::AppendLatestDistParticleMetricsLog() const
 	record.N_recvHaloB = redistributionStats.N_recvHaloB;
 	record.N_sentHaloR = redistributionStats.N_sentHaloR;
 	record.N_recvHaloR = redistributionStats.N_recvHaloR;
+	record.redistRoutePackNs = redistributionStats.routePackNs;
+	record.redistCountExchangeNs = redistributionStats.countExchangeNs;
+	record.redistPayloadExchangeNs = redistributionStats.payloadExchangeNs;
+	record.redistRebuildNs = redistributionStats.rebuildNs;
+	record.redistAgreementNs = redistributionStats.agreementNs;
 
 	loggingMgr_.AppendDistParticleRecord(record);
 }

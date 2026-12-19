@@ -70,6 +70,12 @@ namespace Export
 		uint64_t N_recvHaloB = 0;
 		uint64_t N_sentHaloR = 0;
 		uint64_t N_recvHaloR = 0;
+
+		uint64_t redistRoutePackNs = 0;
+		uint64_t redistCountExchangeNs = 0;
+		uint64_t redistPayloadExchangeNs = 0;
+		uint64_t redistRebuildNs = 0;
+		uint64_t redistAgreementNs = 0;
 	};
 
 	class LoggingMgr
