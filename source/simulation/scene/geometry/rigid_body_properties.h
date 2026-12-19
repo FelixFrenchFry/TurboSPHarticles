@@ -27,7 +27,9 @@ namespace Scene
 
 		RigidBodyPhysicalProperties Compute(
 			const TriangleSurfaceMesh& mesh,
-			float density) const;
+			float density,
+			const glm::vec3& inertiaScale = glm::vec3{ 1.0f },
+			const glm::mat3& sourceToCanonical = glm::mat3{ 1.0f }) const;
 	};
 
 } // namespace Scene

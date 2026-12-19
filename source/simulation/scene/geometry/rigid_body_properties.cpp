@@ -71,6 +71,44 @@ namespace
 		return result;
 	}
 
+	glm::dmat3 ScaleInertia(
+		const glm::dmat3& inertia,
+		const glm::dvec3& inertiaScale,
+		const glm::dmat3& sourceToCanonical)
+	{
+		if (!IsFinite(inertiaScale) ||
+			inertiaScale.x <= 0.0 ||
+			inertiaScale.y <= 0.0 ||
+			inertiaScale.z <= 0.0)
+		{
+			throw std::runtime_error(
+				"Rigid body inertiaScale values must be finite and positive.");
+		}
+
+		// apply sqrt(scale) on both sides in canonical axes, keeping the mesh frame
+		glm::dmat3 sqrtScale{ 0.0 };
+		for (uint32_t axis = 0; axis < 3; axis++)
+		{
+			sqrtScale[axis][axis] = std::sqrt(inertiaScale[axis]);
+		}
+		const glm::dmat3 transform =
+			glm::transpose(sourceToCanonical) * sqrtScale * sourceToCanonical;
+		const glm::dmat3 scaled = transform * inertia * glm::transpose(transform);
+
+		// check the principal moment triangle inequalities on the central second moment
+		const double halfTrace = 0.5 * (scaled[0][0] + scaled[1][1] + scaled[2][2]);
+		const glm::dmat3 centralSecondMoment = glm::dmat3{ halfTrace } - scaled;
+		if (!(centralSecondMoment[0][0] > 0.0 &&
+			centralSecondMoment[0][0] * centralSecondMoment[1][1] >
+			centralSecondMoment[0][1] * centralSecondMoment[1][0] &&
+			glm::determinant(centralSecondMoment) > 0.0))
+		{
+			throw std::runtime_error(
+				"Rigid body inertiaScale violates the principal moment triangle inequalities.");
+		}
+		return scaled;
+	}
+
 	void AddEdge(
 		std::map<EdgeKey, EdgeData>& edges,
 		const uint32_t a,
@@ -99,7 +137,9 @@ namespace Scene
 {
 	RigidBodyPhysicalProperties RigidBodyPropertyComputer::Compute(
 		const TriangleSurfaceMesh& mesh,
-		const float density) const
+		const float density,
+		const glm::vec3& inertiaScale,
+		const glm::mat3& sourceToCanonical) const
 	{
 		// validate mesh inputs and rigid body density
 		if (mesh.vertices.empty() || mesh.triangles.empty())
@@ -265,6 +305,11 @@ namespace Scene
 			}
 		}
 		inertia *= static_cast<double>(density);
+		if (inertiaScale != glm::vec3{ 1.0f })
+		{
+			inertia = ScaleInertia(inertia,
+				glm::dvec3(inertiaScale), glm::dmat3(sourceToCanonical));
+		}
 
 		// derive and validate the physical properties in double precision
 		const double volume = signedVolume;
@@ -303,6 +348,18 @@ namespace Scene
 			!IsFinite(bodyInertiaInvFloat))
 		{
 			throw std::runtime_error("Rigid mesh physical properties exceed float limits.");
+		}
+
+		// initial angular momentum recovers the inertia from this float matrix
+		if (inertiaScale != glm::vec3{ 1.0f })
+		{
+			const float determinant = glm::determinant(bodyInertiaInvFloat);
+			if (!std::isfinite(determinant) || determinant <= 0.0f ||
+				!IsFinite(glm::inverse(bodyInertiaInvFloat)))
+			{
+				throw std::runtime_error(
+					"Rigid body inertiaScale exceeds float limits for initial angular momentum.");
+			}
 		}
 
 		RigidBodyPhysicalProperties properties;

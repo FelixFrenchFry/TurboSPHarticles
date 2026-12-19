@@ -35,6 +35,7 @@ namespace Scene
 		float modelTargetExtent; // target length of the largest local bounding box extent
 		glm::mat3 modelSourceToCanonical{ 1.0f }; // local to canonical body orientation
 		glm::vec3 modelCenterOfMassOffset{ 0.0f }; // canonical offset relative to target extent
+		glm::vec3 modelInertiaScale{ 1.0f }; // inertia factors around canonical X, Y, Z (roll, yaw, pitch)
 
 		// initial rigid body pose
 		glm::vec3 rigidBodyCenterOfPosition; // world position of the volume centroid
@@ -111,9 +112,10 @@ namespace Scene
 		ScaleToTargetExtent(mesh, cfg.modelTargetExtent);
 
 		RigidBodyPropertyComputer propertyComputer;
-		properties = propertyComputer.Compute(mesh, cfg.rigidDensity);
+		properties = propertyComputer.Compute(mesh, cfg.rigidDensity,
+			cfg.modelInertiaScale, cfg.modelSourceToCanonical);
 
-		// keep the mesh-derived centroidal inertia as the effective body inertia
+		// the center offset leaves the effective centroidal inertia unchanged
 		const glm::vec3 centerOfMassOffset =
 			glm::transpose(cfg.modelSourceToCanonical) *
 			(cfg.modelCenterOfMassOffset * cfg.modelTargetExtent);
@@ -321,6 +323,7 @@ namespace Scene
 		cfg.modelFile = model["file"].get<std::string>();
 		cfg.modelSourceToCanonical = glm::mat3{ 1.0f };
 		cfg.modelCenterOfMassOffset = glm::vec3{ 0.0f };
+		cfg.modelInertiaScale = glm::vec3{ 1.0f };
 
 		if (auto it = model.find("sourceToCanonical"); it != model.end())
 		{
@@ -401,6 +404,19 @@ namespace Scene
 					throw std::runtime_error(
 						scenarioName + " rigid model '" + cfg.modelName +
 						"' centerOfMassOffset values must be finite.");
+				}
+			}
+
+			if (it->contains("inertiaScale"))
+			{
+				const std::string context =
+					scenarioName + " rigid model '" + cfg.modelName + "'.massProperties";
+				cfg.modelInertiaScale = ReadScenarioVector<3>(*it, "inertiaScale", context);
+				if (cfg.modelInertiaScale.x <= 0.0f ||
+					cfg.modelInertiaScale.y <= 0.0f ||
+					cfg.modelInertiaScale.z <= 0.0f)
+				{
+					throw std::runtime_error(context + ".inertiaScale values must be positive.");
 				}
 			}
 		}

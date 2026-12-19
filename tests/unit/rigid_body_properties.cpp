@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <random>
 #include <stdexcept>
 #include <utility>
@@ -13,6 +14,7 @@
 // internal
 #include "source/simulation/CPU/backend/rigid_solver.h"
 #include "source/simulation/scene/geometry/rigid_body_properties.h"
+#include "source/simulation/scene/rigid_mesh_helpers.h"
 #include "source/simulation/sync/state_sim.h"
 
 
@@ -102,6 +104,86 @@ namespace
 		EXPECT_FLOAT_EQ(actual.mass, 1.0f);
 		ExpectCenterNear(actual.centerOfMass, glm::vec3{ 0.25f });
 		ExpectInverseInertiaNear(actual.bodyInertiaInv, TetrahedronInverseInertia());
+	}
+
+	// a quarter turn maps canonical roll to mesh Y and yaw to mesh X
+	TEST(RigidBodyPropertyTests, ScalesInertiaAlongCanonicalModelAxes)
+	{
+		nlohmann::json catalog;
+		auto& model = catalog["models"]["Box"];
+		model["file"] = "box.obj";
+		model["sourceToCanonical"] = {
+			{ "uDir", { 0, 1, 0 } }, { "vDir", { -1, 0, 0 } }, { "wDir", { 0, 0, 1 } } };
+		model["massProperties"]["inertiaScale"] = { 1.5, 1.0, 1.2 };
+		Scene::RigidMeshEntryConfig cfg{};
+		cfg.modelName = "Box";
+		ASSERT_TRUE(Scene::TryResolveRigidMeshModelFromCatalog(catalog, cfg, "test"));
+
+		const Scene::RigidBodyPropertyComputer computer;
+		const auto actual = computer.Compute(MakeBoxMesh(), 3.0f, cfg.modelInertiaScale, cfg.modelSourceToCanonical);
+		const glm::mat3 expected{
+			1.0f / 624.0f, 0.0f, 0.0f,
+			0.0f, 1.0f / 720.0f, 0.0f,
+			0.0f, 0.0f, 1.0f / 288.0f };
+		ExpectInverseInertiaNear(actual.bodyInertiaInv, expected);
+
+		model.erase("massProperties");
+		ASSERT_TRUE(Scene::TryResolveRigidMeshModelFromCatalog(catalog, cfg, "test"));
+		EXPECT_EQ(cfg.modelInertiaScale, glm::vec3{ 1.0f });
+	}
+
+	// scaling X inertia by 1.44 scales each coupled X term by 1.2
+	TEST(RigidBodyPropertyTests, ScalesCoupledTermsWithoutChangingMassOrCenter)
+	{
+		const Scene::RigidBodyPropertyComputer computer;
+		const auto actual = computer.Compute(MakeTetrahedronMesh(), 6.0f, { 1.44f, 1.0f, 1.0f });
+		const glm::mat3 expected{
+			14.0f / 1.44f, -2.0f / 1.2f, -2.0f / 1.2f,
+			-2.0f / 1.2f, 14.0f, -2.0f,
+			-2.0f / 1.2f, -2.0f, 14.0f };
+
+		EXPECT_FLOAT_EQ(actual.volume, 1.0f / 6.0f);
+		EXPECT_FLOAT_EQ(actual.mass, 1.0f);
+		ExpectCenterNear(actual.centerOfMass, glm::vec3{ 0.25f });
+		ExpectInverseInertiaNear(actual.bodyInertiaInv, expected);
+	}
+
+	// the catalog accepts exactly three finite positive numbers
+	TEST(RigidBodyPropertyTests, RejectsInvalidCatalogInertiaScale)
+	{
+		nlohmann::json catalog;
+		auto& model = catalog["models"]["Box"];
+		model["file"] = "box.obj";
+		Scene::RigidMeshEntryConfig cfg{};
+		cfg.modelName = "Box";
+		const std::vector<nlohmann::json> invalid{
+			2, { 1, 2 }, { 1, 1, 1, 1 }, { 1, "2", 1 }, { 0, 1, 1 },
+			{ 1, -1, 1 }, { 1, 1, std::numeric_limits<float>::infinity() } };
+		for (const auto& scale : invalid)
+		{
+			SCOPED_TRACE(scale.dump());
+			model["massProperties"]["inertiaScale"] = scale;
+			EXPECT_THROW(Scene::TryResolveRigidMeshModelFromCatalog(catalog, cfg, "test"), std::runtime_error);
+		}
+	}
+
+	// no solid body has a principal moment larger than the sum of the other two
+	TEST(RigidBodyPropertyTests, RejectsImpossiblePrincipalMoments)
+	{
+		const Scene::RigidBodyPropertyComputer computer;
+		EXPECT_THROW(computer.Compute(MakeBoxMesh(), 3.0f, { 2.0f, 1.0f, 1.0f }), std::runtime_error);
+		// the tetrahedron still passes a diagonal-only triangle check
+		EXPECT_THROW(computer.Compute(MakeTetrahedronMesh(), 6.0f, { 1.8f, 1.0f, 1.0f }), std::runtime_error);
+	}
+
+	// finite factors can still overflow or underflow the float determinant at initialization
+	TEST(RigidBodyPropertyTests, RejectsUnrepresentableInertiaScales)
+	{
+		const Scene::RigidBodyPropertyComputer computer;
+		for (const float scale : { 1e-20f, 1e20f })
+		{
+			EXPECT_THROW(computer.Compute(MakeBoxMesh(), 3.0f, glm::vec3{ scale }), std::runtime_error);
+		}
 	}
 
 	// translating the mesh moves its center while preserving inertia about that center
