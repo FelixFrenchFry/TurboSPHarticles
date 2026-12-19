@@ -84,10 +84,10 @@
         "centerOfMassOffset": [0.0, -0.1, 0.0]
       },
       "metadata": {
-        "vertexCount": 374898,
-        "triangleCount": 769464,
-        "sourceExtent": [96.000469116, 17.523108482, 14.39339161],
-        "enclosedVolume": 14325.41936013314,
+        "vertexCount": 67569,
+        "triangleCount": 147926,
+        "sourceExtent": [96.0, 18.173125968, 14.298944842],
+        "enclosedVolume": 14332.562474733195,
         "watertight": true
       }
     },
@@ -97,10 +97,44 @@
         "centerOfMassOffset": [0.0, -0.1, 0.0]
       },
       "metadata": {
-        "vertexCount": 339726,
-        "triangleCount": 696772,
-        "sourceExtent": [96.000347733, 17.523108482, 14.39339161],
-        "enclosedVolume": 10137.880469809916,
+        "vertexCount": 62855,
+        "triangleCount": 138498,
+        "sourceExtent": [96.0, 18.173125968, 14.298944842],
+        "enclosedVolume": 9061.635286183886,
+        "watertight": true
+      }
+    },
+    "EverGivenClearDeck": {
+      "file": "evergreen_ever_given_clear_deck.obj",
+      "massProperties": {
+        "centerOfMassOffset": [0.0, -0.1, 0.0],
+        "inertiaScale": [5.0, 1.2, 1.2]
+      },
+      "metadata": {
+        "vertexCount": 30752,
+        "triangleCount": 62004,
+        "sourceExtent": [96.0, 18.173125968, 14.298944842],
+        "enclosedVolume": 9030.228749024885,
+        "watertight": true
+      }
+    },
+    "CargoContainer": {
+      "file": "cargo_container.obj",
+      "metadata": {
+        "vertexCount": 8,
+        "triangleCount": 12,
+        "sourceExtent": [12.19, 2.9, 2.44],
+        "enclosedVolume": 86.25643999999998,
+        "watertight": true
+      }
+    },
+    "WavePaddle": {
+      "file": "wave_paddle.obj",
+      "metadata": {
+        "vertexCount": 8,
+        "triangleCount": 12,
+        "sourceExtent": [1.26, 0.18, 0.036],
+        "enclosedVolume": 0.008164800000000002,
         "watertight": true
       }
     },

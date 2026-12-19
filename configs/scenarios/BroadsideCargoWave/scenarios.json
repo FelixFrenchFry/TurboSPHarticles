@@ -1,0 +1,94 @@
+{
+  "scenarios": {
+    "RigidMeshes": {
+      "type": "RigidMeshes",
+      "container": {
+        "origin": [ 0.0, 0.0, 1.10 ],
+        "uDir": [ 1.0, 0.0, 0.0 ],
+        "vDir": [ 0.0, 1.0, 0.0 ],
+        "wDir": [ 0.0, 0.0, 1.0 ],
+        "uLen": 5.2,
+        "vLen": 1.6,
+        "wLen": 2.70
+      },
+      "fluid": {
+        "origin": [ 0.0, 0.0, 1.56 ],
+        "uDir": [ 1.0, 0.0, 0.0 ],
+        "vDir": [ 0.0, 1.0, 0.0 ],
+        "wDir": [ 0.0, 0.0, 1.0 ],
+        "uLen": 5.2,
+        "vLen": 0.36,
+        "wLen": 2.24
+      },
+      "rigidBodies": [
+        {
+          "model": "EverGivenClearDeck",
+          "modelTargetExtent": 4.0,
+          "rigidBody": {
+            "centerOfPosition": [ 2.68, 0.596, 2.72 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 450.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "CargoContainer",
+          "modelTargetExtent": 0.12192,
+          "rigidBody": {
+            "centerOfPosition": [ 2.3056, 0.777, 2.7945 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 1500.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "CargoContainer",
+          "modelTargetExtent": 0.12192,
+          "rigidBody": {
+            "centerOfPosition": [ 2.7554, 0.777, 2.8443 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 1500.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "CargoContainer",
+          "modelTargetExtent": 0.12192,
+          "rigidBody": {
+            "centerOfPosition": [ 3.7355, 0.777, 2.844 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 1500.0,
+          "rigidInitVel": [ 0.0, 0.0, 0.0 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ]
+        },
+        {
+          "model": "WavePaddle",
+          "modelTargetExtent": 5.18,
+          "rigidBody": {
+            "centerOfPosition": [ 2.6, 0.402, 1.46 ],
+            "yawDeg": 0.0,
+            "pitchDeg": 0.0,
+            "rollDeg": 0.0
+          },
+          "rigidDensity": 1000.0,
+          "rigidInitVel": [ 0.0, 0.0, 1.15 ],
+          "rigidInitOmega": [ 0.0, 0.0, 0.0 ],
+          "rigidKinematic": true,
+          "rigidKinematicStopTime": 1.30
+        }
+      ]
+    }
+  }
+}
