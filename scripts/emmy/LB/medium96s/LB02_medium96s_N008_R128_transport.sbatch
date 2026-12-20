@@ -1,6 +1,6 @@
 #!/bin/bash -x
 #NHR-NORD Emmy P3 medium96s
-#SBATCH --job-name=LB02T_medium96s_N008_R128
+#SBATCH --job-name=LB02P_medium96s_N008_R128
 #SBATCH --partition=medium96s
 #SBATCH --nodes=8
 #SBATCH --ntasks-per-node=16
@@ -8,24 +8,27 @@
 #SBATCH --threads-per-core=2
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=00:20:00
+#SBATCH --time=00:50:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
 
-# MPI transport A/B of the LB02 redistribution stalls, 500 steps per transport without exports
+# PSM2 variants of the LB02 redistribution stalls, 500 steps per variant without exports
 profile="horeka2/LB02"
 maxSteps=500
 halo=0
 trigger=Periodic
 weightModel=ComputeHeur
 
-# transports: psm2 (pml cm + mtl psm2), ofi (pml cm + mtl ofi on the libfabric psm2 provider), tcp (pml ob1 + btl tcp over ib0)
-transports=(psm2)
+# variants on pml cm + mtl psm2: control (defaults), errchk (10 ms retransmit timer), notid (no expected-receive DMA), threads11 (one free hardware thread per rank)
+variants=(control errchk notid threads11)
 
 ranksPerNode=16
 coresPerNode=96
 threadsPerCore=2
+
+# hfi1 counters of receive overflows, TID exhaustion, link-level drops and replays
+hfiCounters="RcvOverflow RxTIDFullEr RxTIDInvalid RxCtxEgrS DcDroppedPkt DcRxReplay DcTxReplay"
 
 # modules
 module purge
@@ -54,7 +57,7 @@ echo "max steps            = $maxSteps"
 echo "halo mode            = $halo"
 echo "trigger              = $trigger"
 echo "weight model         = $weightModel"
-echo "transports           = ${transports[*]}"
+echo "variants             = ${variants[*]}"
 echo "start time           = $(date '+%Y-%m-%d %H:%M:%S')"
 echo "working directory    = $(pwd)"
 echo ""
@@ -72,56 +75,58 @@ git --no-optional-locks status --porcelain --untracked-files=no | head -20
 ls -l --time-style=full-iso ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed
 env | grep -E "^(OMP_|TBB_|UCX_|OMPI_MCA_|PMIX_MCA_|FI_|PSM2_)" | sort
 grep -H . /sys/class/infiniband/*/ports/*/{state,rate,link_layer}
+grep -H . /sys/module/hfi1/parameters/{krcvqs,rcvhdrcnt,eager_buffer_size,num_sdma,num_user_contexts} 2>/dev/null
 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 cat /sys/kernel/mm/transparent_hugepage/enabled
 uptime
 ulimit -l -s -n
 echo ""
 
-# the module environment without transport overrides
-baseMtl="$OMPI_MCA_mtl"
-baseBtl="$OMPI_MCA_btl"
-baseBtlTcpIf="$OMPI_MCA_btl_tcp_if_include"
+# prints the hfi1 counters of every node, one line per node and counter
+PrintHfiCounters()
+{
+	srun --nodes="$SLURM_NNODES" --ntasks="$SLURM_NNODES" --ntasks-per-node=1 --cpus-per-task=1 --time=2 bash -c '
+		for c in '"$hfiCounters"'; do
+			f=/sys/class/infiniband/hfi1_0/hw_counters/$c
+			if [ -r "$f" ]; then echo "hfi $(hostname -s) $c $(cat "$f")"; else echo "hfi $(hostname -s) $c unreadable"; fi
+		done' | sort
+}
 
 # run
 N_ranks=$(( SLURM_NNODES * ranksPerNode ))
 cpusPerRank=$(( coresPerNode / ranksPerNode * threadsPerCore ))
 rcAll=0
-for transport in "${transports[@]}"; do
-	unset OMPI_MCA_pml FI_PROVIDER
-	export OMPI_MCA_mtl="$baseMtl"
-	export OMPI_MCA_btl="$baseBtl"
-	export OMPI_MCA_btl_tcp_if_include="$baseBtlTcpIf"
-	case "$transport" in
-		psm2)
-			export OMPI_MCA_pml=cm
-			export OMPI_MCA_mtl=psm2
-			runMinutes=20
+for variant in "${variants[@]}"; do
+	unset PSM2_ERRCHK_TIMEOUT PSM2_TID
+	export OMPI_MCA_pml=cm
+	export OMPI_MCA_mtl=psm2
+	threadsSim="$cpusPerRank"
+	case "$variant" in
+		control)
 			;;
-		ofi)
-			export OMPI_MCA_pml=cm
-			export OMPI_MCA_mtl=ofi
-			export FI_PROVIDER=psm2
-			runMinutes=20
+		errchk)
+			export PSM2_ERRCHK_TIMEOUT=10:40:2
 			;;
-		tcp)
-			export OMPI_MCA_pml=ob1
-			export OMPI_MCA_btl=self,sm,tcp
-			export OMPI_MCA_btl_tcp_if_include=ib0
-			runMinutes=45
+		notid)
+			export PSM2_TID=0
+			;;
+		threads11)
+			threadsSim=$(( cpusPerRank - 1 ))
 			;;
 	esac
 
-	exportDir=$(printf "LB02T_medium96s_N%03d_R%03d_H%d_%s_%s_%s" "$SLURM_NNODES" "$N_ranks" "$halo" "$trigger" "$weightModel" "$transport")
+	exportDir=$(printf "LB02P_medium96s_N%03d_R%03d_H%d_%s_%s_%s" "$SLURM_NNODES" "$N_ranks" "$halo" "$trigger" "$weightModel" "$variant")
 
-	echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, transport $transport ] ---"
-	env | grep -E "^(OMPI_MCA_|FI_)" | sort
+	echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, $threadsSim sim threads, variant $variant ] ---"
+	env | grep -E "^(OMPI_MCA_|FI_|PSM2_)" | sort
+	echo "--- [ hfi1 counters before $variant ] ---"
+	PrintHfiCounters
 	echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 	srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
-		--threads-per-core="$threadsPerCore" --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time="$runMinutes" \
+		--threads-per-core="$threadsPerCore" --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=15 \
 		./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
 		-p "$profile" \
-		--sim maxThreadsSim="$cpusPerRank" \
+		--sim maxThreadsSim="$threadsSim" \
 		--sim distHaloMode="$halo" \
 		--sim loadBalanceTrigger="$trigger" \
 		--sim loadBalanceWeightModel="$weightModel" \
@@ -131,6 +136,8 @@ for transport in "${transports[@]}"; do
 		"$@"
 	rc=$?
 	echo "run exit code        = $rc"
+	echo "--- [ hfi1 counters after $variant ] ---"
+	PrintHfiCounters
 	echo ""
 	if [ "$rc" -ne 0 ]; then rcAll=$rc; fi
 done
