@@ -40,8 +40,8 @@ namespace Dist
 		// neighbor counts of the owned particles, from the last neighbor search
 		OwnedNeighborCountSums ownedNbrCounts{};
 
-		// backend step time minus the halo field exchange, previous step
-		uint64_t computeTimeNs = 0;
+		// distributed step time minus the time blocked in MPI, previous step
+		uint64_t workTimeNs = 0;
 
 		// particle redistribution time, previous step
 		uint64_t redistributionTimeNs = 0;
@@ -56,8 +56,8 @@ namespace Dist
 		double maxLoad = 0.0;
 		double relativeImbalance = 0.0;
 
-		// mean rank compute time of the previous step, plus the averaged rebalance cost (zero before the first one)
-		double meanComputeTimeNs = 0.0;
+		// mean rank work time of the previous step, plus the averaged rebalance cost (zero before the first one)
+		double meanWorkTimeNs = 0.0;
 		double rebalanceCostNs = 0.0;
 	};
 
@@ -202,14 +202,14 @@ namespace Dist
 		std::unique_ptr<IRebalanceTrigger> rebalanceTrigger_{ nullptr };
 		ParticleTypeWeights weights_ = MEMORY_PARTICLE_WEIGHTS_CPU;
 
-		// cut feedback state, this rank's compute time summed since the last rebalance plus every rank's mean of it
-		// (the first sample after a rebalance still belongs to the old layout, the benchmarks are one step old)
+		// cut feedback state, this rank's work time summed since the last rebalance plus every rank's mean of it
+		// (the two samples after a rebalance hold the old layout's last step, then the migration into the new layout)
 		bool cutFeedback_ = false;
-		double computeTimeSinceRebalanceNs_ = 0.0;
-		double computeTimeSquaresSinceRebalance_ = 0.0;
-		uint32_t N_computeTimeSamples_ = 0;
-		std::vector<double> meanComputeTimeNs_ByRank_;
-		std::vector<double> meanComputeTimeErrorNs_ByRank_;
+		double workTimeSinceRebalanceNs_ = 0.0;
+		double workTimeSquaresSinceRebalance_ = 0.0;
+		uint32_t N_workTimeSamples_ = 0;
+		std::vector<double> meanWorkTimeNs_ByRank_;
+		std::vector<double> meanWorkTimeErrorNs_ByRank_;
 
 		// memory limit state, the memory this rank's node may use, this rank's latest load plus every rank's sample
 		bool memoryLimit_ = false;

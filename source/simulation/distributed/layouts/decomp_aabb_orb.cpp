@@ -440,8 +440,8 @@ void Decomp_AABB_Orb::Repartition(
 
 bool Decomp_AABB_Orb::RepartitionByLevels(
 	const LevelProfileFn& levelProfile,
-	const std::span<const double> computeTimeNs_ByRank,
-	const std::span<const double> computeTimeErrorNs_ByRank,
+	const std::span<const double> workTimeNs_ByRank,
+	const std::span<const double> workTimeErrorNs_ByRank,
 	const std::span<const RankMemorySample> memory_ByRank)
 {
 	if (orbLayout_.RankCount() == 0)
@@ -487,10 +487,10 @@ bool Decomp_AABB_Orb::RepartitionByLevels(
 	std::vector<double> shareStep_ByNode = shareStep_ByNode_;
 	std::vector<int8_t> lastGapSign_ByNode = lastGapSign_ByNode_;
 
-	// each cut moves its lower weight share toward the one that equalizes the mean compute time per rank of its sides
-	if (computeTimeNs_ByRank.size() == static_cast<uint64_t>(orbLayout_.RankCount()))
+	// each cut moves its lower weight share toward the one that equalizes the mean work time per rank of its sides
+	if (workTimeNs_ByRank.size() == static_cast<uint64_t>(orbLayout_.RankCount()))
 	{
-		const bool hasErrors = computeTimeErrorNs_ByRank.size() == computeTimeNs_ByRank.size();
+		const bool hasErrors = workTimeErrorNs_ByRank.size() == workTimeNs_ByRank.size();
 		for (uint64_t nodeIdx = 0; nodeIdx != N_nodes; nodeIdx++)
 		{
 			const AABBOrbNode& node = nodes[nodeIdx];
@@ -501,14 +501,14 @@ bool Decomp_AABB_Orb::RepartitionByLevels(
 			double lowerTime = 0.0, upperTime = 0.0, lowerVariance = 0.0, upperVariance = 0.0;
 			for (int rank = node.rankBegin; rank != rankMid; rank++)
 			{
-				const double error = hasErrors ? computeTimeErrorNs_ByRank[rank] : 0.0;
-				lowerTime += computeTimeNs_ByRank[rank];
+				const double error = hasErrors ? workTimeErrorNs_ByRank[rank] : 0.0;
+				lowerTime += workTimeNs_ByRank[rank];
 				lowerVariance += error * error;
 			}
 			for (int rank = rankMid; rank != node.rankEnd; rank++)
 			{
-				const double error = hasErrors ? computeTimeErrorNs_ByRank[rank] : 0.0;
-				upperTime += computeTimeNs_ByRank[rank];
+				const double error = hasErrors ? workTimeErrorNs_ByRank[rank] : 0.0;
+				upperTime += workTimeNs_ByRank[rank];
 				upperVariance += error * error;
 			}
 			lowerTime /= N_lowerRanks;
@@ -627,7 +627,7 @@ bool Decomp_AABB_Orb::RepartitionByLevels(
 		}
 
 		// a cut held back by memory keeps that share as its correction
-		if (computeTimeNs_ByRank.size() == static_cast<uint64_t>(N_ranks)) { lowerShareScale_ByNode = splitShareScale_ByNode; }
+		if (workTimeNs_ByRank.size() == static_cast<uint64_t>(N_ranks)) { lowerShareScale_ByNode = splitShareScale_ByNode; }
 	}
 
 	std::vector<int32_t> slot_ByNode(N_nodes, -1);

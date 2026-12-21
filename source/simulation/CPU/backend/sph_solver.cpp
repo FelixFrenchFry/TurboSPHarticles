@@ -2,6 +2,7 @@
 
 // external
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -669,8 +670,11 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 			// make every rank use the same global convergence criterion
 			benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 			benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
+			const auto mpiBegin = std::chrono::steady_clock::now();
 			const PressureSolveErrorSums errorSums =
 				sync.GlobalizePressureSolveErrorSums(localErrorSums);
+			benchmarksTracker_.AddTimingSample(Bench::BenchOp::Dist_RankMpi, static_cast<uint64_t>(
+				std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - mpiBegin).count()));
 			benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
 			benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
 			const double N_globalF_inv = 1.0 / static_cast<double>(N_globalF);

@@ -113,16 +113,16 @@ namespace Dist
 
 		// re-derives the rank subdomains by recursive bisection one tree level at a time, placing each cut
 		// on histograms over its own node (false for strategies without levels, which take the profile instead)
-		// (optional compute times move each cut's share toward its slower side, optional memory samples then hold it in budget)
+		// (optional work times move each cut's share toward its slower side, optional memory samples then hold it in budget)
 		virtual bool RepartitionByLevels(
 			const LevelProfileFn& levelProfile,
-			std::span<const double> computeTimeNs_ByRank,
-			std::span<const double> computeTimeErrorNs_ByRank,
+			std::span<const double> workTimeNs_ByRank,
+			std::span<const double> workTimeErrorNs_ByRank,
 			std::span<const RankMemorySample> memory_ByRank)
 		{
 			(void)levelProfile;
-			(void)computeTimeNs_ByRank;
-			(void)computeTimeErrorNs_ByRank;
+			(void)workTimeNs_ByRank;
+			(void)workTimeErrorNs_ByRank;
 			(void)memory_ByRank;
 			return false;
 		}

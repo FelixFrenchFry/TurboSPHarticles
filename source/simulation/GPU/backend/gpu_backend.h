@@ -6,6 +6,7 @@
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -605,6 +606,8 @@ namespace Sim
 		// device time stamps around the inner kernels launched during the pending solver sync exchange
 		cudaEvent_t solverSyncInnerBegin_ = nullptr;
 		cudaEvent_t solverSyncInnerEnd_ = nullptr;
+		// host time at which the idle device starts the inner kernels
+		std::chrono::steady_clock::time_point solverSyncInnerBeginHost_{};
 
 		// device time stamps of the stages of a serial simulation step, the first one at the begin of the first stage
 		static constexpr uint32_t N_MAX_STAGE_BENCH_EVENTS = 16;
@@ -646,6 +649,9 @@ namespace Sim
 		// pinned host copy of the error sums, read back while the next pressure acceleration runs
 		PressureSolveErrorSums* h_pressureSolveErrorSums_ = nullptr;
 		cudaEvent_t errorSumsReadback_ = nullptr;
+		// device time stamps around the outer pressure acceleration that runs during the error reduction
+		cudaEvent_t errorReductionOuterBegin_ = nullptr;
+		cudaEvent_t errorReductionOuterEnd_ = nullptr;
 		// pinned host copy of the device sums behind the contact report
 		struct RigidContactReadback
 		{

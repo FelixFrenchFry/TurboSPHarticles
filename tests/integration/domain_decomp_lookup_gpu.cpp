@@ -953,7 +953,7 @@ namespace
 	{
 		return Dist::LoadBalanceSnapshot{
 			.relativeImbalance = relativeImbalance,
-			.meanComputeTimeNs = 100.0,
+			.meanWorkTimeNs = 100.0,
 			.rebalanceCostNs = rebalanceCostNs
 		};
 	}
@@ -1018,7 +1018,7 @@ namespace
 		EXPECT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 0.0), 100), 6u);
 	}
 
-	// steps without measured compute times never fire, even without a cooldown
+	// steps without measured work times never fire, even without a cooldown
 	TEST(LoadBalanceTriggerTests, CostBenefitWaitsForMeasuredTimes)
 	{
 		Dist::CostBenefitTrigger trigger(0, 0);
@@ -1073,7 +1073,7 @@ namespace
 		EXPECT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 0.0), 100), 50u);
 	}
 
-	// the force steps cover steps without measured compute times, which never fire on their own
+	// the force steps cover steps without measured work times, which never fire on their own
 	TEST(LoadBalanceTriggerTests, CostBenefitForcesARebalanceWithoutMeasuredTimes)
 	{
 		Dist::CostBenefitTrigger trigger(0, 40);

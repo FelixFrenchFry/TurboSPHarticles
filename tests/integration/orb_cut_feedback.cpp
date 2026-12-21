@@ -62,7 +62,7 @@ namespace
 		ASSERT_TRUE(repartitioned);
 	}
 
-	// owned particles per rank, plus the compute time per rank when particles left of x = 2 cost twice as much
+	// owned particles per rank, plus the work time per rank when particles left of x = 2 cost twice as much
 	std::vector<double> OwnedCounts(const Dist::IDomainDecomp& decomp, const Lattice& lattice, const int N_ranks, std::vector<double>* times = nullptr)
 	{
 		std::vector<double> counts(N_ranks, 0.0);

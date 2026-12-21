@@ -69,6 +69,8 @@ SimBackend_GPU::SimBackend_GPU(
 	GPU::Check(cudaEventCreate(&solverSyncInnerBegin_), "cudaEventCreate()");
 	GPU::Check(cudaEventCreate(&solverSyncInnerEnd_), "cudaEventCreate()");
 	GPU::Check(cudaEventCreateWithFlags(&errorSumsReadback_, cudaEventDisableTiming), "cudaEventCreateWithFlags()");
+	GPU::Check(cudaEventCreate(&errorReductionOuterBegin_), "cudaEventCreate()");
+	GPU::Check(cudaEventCreate(&errorReductionOuterEnd_), "cudaEventCreate()");
 	GPU::Check(cudaMallocHost(&h_pressureSolveErrorSums_, 2 * sizeof(PressureSolveErrorSums)), "cudaMallocHost()");
 	GPU::Check(cudaMallocHost(&h_rigidContactReadback_, sizeof(RigidContactReadback)), "cudaMallocHost()");
 	for (cudaEvent_t& ev : stageBenchEvents_)
@@ -102,6 +104,8 @@ SimBackend_GPU::~SimBackend_GPU()
 	if (solverSyncInnerBegin_) { GPU::Check(cudaEventDestroy(solverSyncInnerBegin_), "cudaEventDestroy()"); }
 	if (solverSyncInnerEnd_) { GPU::Check(cudaEventDestroy(solverSyncInnerEnd_), "cudaEventDestroy()"); }
 	if (errorSumsReadback_) { GPU::Check(cudaEventDestroy(errorSumsReadback_), "cudaEventDestroy()"); }
+	if (errorReductionOuterBegin_) { GPU::Check(cudaEventDestroy(errorReductionOuterBegin_), "cudaEventDestroy()"); }
+	if (errorReductionOuterEnd_) { GPU::Check(cudaEventDestroy(errorReductionOuterEnd_), "cudaEventDestroy()"); }
 	if (h_pressureSolveErrorSums_) { GPU::Check(cudaFreeHost(h_pressureSolveErrorSums_), "cudaFreeHost()"); }
 	if (h_rigidContactReadback_) { GPU::Check(cudaFreeHost(h_rigidContactReadback_), "cudaFreeHost()"); }
 	if (stream_)
@@ -2472,10 +2476,13 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 				// the next iteration or the finalize starts with the outer pressure acceleration
 				if (!computeFirstHaloLayerPressAcc)
 				{
+					if (distributedStep) { GPU::Check(cudaEventRecord(errorReductionOuterBegin_, stream_), "cudaEventRecord()"); }
 					computePressureAcceleration(outerChunkIdxs, N_outerChunks, N_workF, nullptr);
+					if (distributedStep) { GPU::Check(cudaEventRecord(errorReductionOuterEnd_, stream_), "cudaEventRecord()"); }
 					outerPressAccQueued = true;
 				}
 				GPU::Check(cudaEventSynchronize(errorSumsReadback_), "cudaEventSynchronize()");
+				const auto outerBeginHost = std::chrono::steady_clock::now();
 				if (readRigidContactReport) { ReadRigidContactReport(params); }
 				errorSums = h_pressureSolveErrorSums_[0];
 
@@ -2488,8 +2495,38 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 					// make every rank use the same global convergence criterion
 					benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
 					benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
+					// an outer pressure acceleration already done before the reduction has no overlap with it
+					bool outerRunsAtMpiBegin = false;
+					if (outerPressAccQueued)
+					{
+						const cudaError_t outerState = cudaEventQuery(errorReductionOuterEnd_);
+						if (outerState != cudaErrorNotReady) { GPU::Check(outerState, "cudaEventQuery()"); }
+						outerRunsAtMpiBegin = outerState == cudaErrorNotReady;
+					}
+					const auto mpiBegin = std::chrono::steady_clock::now();
 					errorSums = distributedFluidSolverSync_->GlobalizePressureSolveErrorSums(errorSums);
+					const auto mpiEnd = std::chrono::steady_clock::now();
 					benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
+
+					// time blocked in MPI, minus the outer pressure acceleration running under it
+					auto outerEndHost = outerBeginHost;
+					if (outerRunsAtMpiBegin)
+					{
+						const cudaError_t outerState = cudaEventQuery(errorReductionOuterEnd_);
+						if (outerState == cudaErrorNotReady) { outerEndHost = mpiEnd; }
+						else
+						{
+							GPU::Check(outerState, "cudaEventQuery()");
+							float outerMs = 0.0f;
+							GPU::Check(cudaEventElapsedTime(&outerMs, errorReductionOuterBegin_, errorReductionOuterEnd_),
+								"cudaEventElapsedTime()");
+							outerEndHost += std::chrono::nanoseconds(static_cast<int64_t>(std::max(0.0, static_cast<double>(outerMs) * 1e6)));
+						}
+					}
+					const auto overlap = std::max(std::chrono::steady_clock::duration::zero(),
+						std::min(mpiEnd, outerEndHost) - std::max(mpiBegin, outerBeginHost));
+					benchmarksTracker_.AddTimingSample(Bench::BenchOp::Dist_RankMpi, static_cast<uint64_t>(
+						std::chrono::duration_cast<std::chrono::nanoseconds>(mpiEnd - mpiBegin - overlap).count()));
 					benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
 					const double N_globalF_inv = 1.0 / static_cast<double>(N_globalF);
 					avgRelDensityErrorF_raw_ = static_cast<float>(errorSums.raw * N_globalF_inv);

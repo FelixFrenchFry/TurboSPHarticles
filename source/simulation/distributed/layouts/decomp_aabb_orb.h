@@ -35,8 +35,8 @@ namespace Dist
 			std::span<const double> loadByRank) override;
 		bool RepartitionByLevels(
 			const LevelProfileFn& levelProfile,
-			std::span<const double> computeTimeNs_ByRank,
-			std::span<const double> computeTimeErrorNs_ByRank,
+			std::span<const double> workTimeNs_ByRank,
+			std::span<const double> workTimeErrorNs_ByRank,
 			std::span<const RankMemorySample> memory_ByRank) override;
 		void FillLookupData(DomainDecompLookupData& data) const override;
 
@@ -65,7 +65,7 @@ namespace Dist
 		static constexpr double CUT_SIDE_SHARE_MIN = 0.1;
 
 		AABBOrbLayout orbLayout_;
-		// share corrections of the cuts, moved by the measured compute times
+		// share corrections of the cuts, moved by the measured work times
 		std::vector<double> lowerShareScale_ByNode_; // scale of the lower weight share over its rank share
 		std::vector<double> shareStep_ByNode_;
 		std::vector<int8_t> lastGapSign_ByNode_; // sign of the last time gap, lower minus upper side

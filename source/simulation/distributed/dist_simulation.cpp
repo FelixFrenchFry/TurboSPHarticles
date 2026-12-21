@@ -2322,8 +2322,8 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 	if (!loadBalanceMgr_.Enabled()) { return true; }
 
 	// (measurements are one step old, since the record is finalized after load balancing)
-	const uint64_t backendStepNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_RankBackendStep);
-	const uint64_t haloFieldExchangeNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_HaloFieldExchange);
+	const uint64_t rankStepNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_RankStep);
+	const uint64_t rankMpiNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_RankMpi);
 	const uint64_t redistributionNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_ParticleRedistribution);
 
 	// the neighbor counts of the last neighbor search
@@ -2352,7 +2352,7 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 		.N_haloB = particleStateB_.N_halo,
 		.N_haloR = particleStateR_.N_halo,
 		.ownedNbrCounts = ownedNbrCounts,
-		.computeTimeNs = backendStepNs > haloFieldExchangeNs ? backendStepNs - haloFieldExchangeNs : 0,
+		.workTimeNs = rankStepNs > rankMpiNs ? rankStepNs - rankMpiNs : 0,
 		.redistributionTimeNs = redistributionNs
 	};
 	std::string failMsg{};
@@ -2394,6 +2394,11 @@ bool DistSimulationMgr::ExecuteDistributedStep(const Sim::SimParams& params)
 	// agrees on them, while rank-local results are reduced before the next collective runs
 	bool localOk = true;
 
+	// MPI waits of the step, minus the ones inside the backend step, which the backend adds itself
+	const uint64_t stepWaitBeginNs = mpiContext_.WaitNs();
+	uint64_t backendWaitNs = 0;
+	benchmarksTracker_->StartBench(Bench::BenchOp::Dist_RankStep);
+
 	try
 	{
 		MarkTrace(Trace::TraceStage::Dist_ParticleRedistribution);
@@ -2413,6 +2418,7 @@ bool DistSimulationMgr::ExecuteDistributedStep(const Sim::SimParams& params)
 		if (!PrepareRankLocalBackendStep()) { return false; }
 
 		MarkTrace(Trace::TraceStage::Dist_RankBackendStep);
+		const uint64_t backendWaitBeginNs = mpiContext_.WaitNs();
 		benchmarksTracker_->StartBench(Bench::BenchOp::Dist_RankBackendStep);
 		try
 		{
@@ -2429,6 +2435,7 @@ bool DistSimulationMgr::ExecuteDistributedStep(const Sim::SimParams& params)
 				"Failed rank-local backend solver step: unknown error.");
 		}
 		benchmarksTracker_->StopBench(Bench::BenchOp::Dist_RankBackendStep);
+		backendWaitNs = mpiContext_.WaitNs() - backendWaitBeginNs;
 		MarkTrace(Trace::TraceStage::Dist_RankBackendStepComplete);
 
 		benchmarksTracker_->StartBench(Bench::BenchOp::Dist_Misc);
@@ -2451,7 +2458,11 @@ bool DistSimulationMgr::ExecuteDistributedStep(const Sim::SimParams& params)
 		mpiContext_.Abort("Failed distributed step: unknown error.");
 	}
 
-	return mpiContext_.AllTrue(localOk);
+	const bool stepOk = mpiContext_.AllTrue(localOk);
+	benchmarksTracker_->StopBench(Bench::BenchOp::Dist_RankStep);
+	benchmarksTracker_->AddTimingSample(
+		Bench::BenchOp::Dist_RankMpi, mpiContext_.WaitNs() - stepWaitBeginNs - backendWaitNs);
+	return stepOk;
 }
 
 bool DistSimulationMgr::RedistributeRankLocalParticles(

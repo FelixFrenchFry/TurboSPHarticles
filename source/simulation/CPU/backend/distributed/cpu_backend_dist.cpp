@@ -1319,7 +1319,12 @@ void SimBackend_CPU::BeginFluidFieldSync(
 void SimBackend_CPU::EndFluidFieldSync()
 {
 	benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
+	const auto mpiBegin = std::chrono::steady_clock::now();
 	distributedFluidSolverSync_->EndFluidHaloExchange();
+
+	// time blocked in MPI
+	benchmarksTracker_.AddTimingSample(Bench::BenchOp::Dist_RankMpi, static_cast<uint64_t>(
+		std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - mpiBegin).count()));
 
 	// every halo slot is owned by exactly one peer, so the writes are disjoint
 	const std::vector<uint32_t>& recvLocalIdxs =
@@ -1368,10 +1373,11 @@ void SimBackend_CPU::ComputeInnerFluidChunksWithSyncProgress(
 	{
 		if (distributedFluidSolverSync_->ProgressFluidHaloExchange()) { break; }
 	}
-	// the computation ran one thread short while polling, that share of the time counts as halo field exchange
+	// the computation ran one thread short while polling, that share counts as halo field exchange plus as time blocked in MPI
 	const uint64_t pollNs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 		std::chrono::steady_clock::now() - pollBegin).count());
 	benchmarksTracker_.AddTimingSample(Bench::BenchOp::Dist_HaloFieldExchange, pollNs / N_threads);
+	benchmarksTracker_.AddTimingSample(Bench::BenchOp::Dist_RankMpi, pollNs / N_threads);
 	computeGroup.wait();
 }
 

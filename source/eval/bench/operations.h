@@ -53,6 +53,8 @@ namespace Bench
 		Dist_LoadBalancing,                 // evaluation of rank loads, load balancing policy, and optional domain repartitioning
 		Dist_Misc,                          // sim step barriers, metadata validation, and rigid body sync, etc...
 		Dist_RankBackendStep,               // rank-local backend step time (OVERLAPS WITH THE OTHERS)
+		Dist_RankStep,                      // rank-local time of the whole distributed step (OVERLAPS WITH THE OTHERS)
+		Dist_RankMpi,                       // time blocked in MPI during the distributed step, minus device work running under it (OVERLAPS WITH THE OTHERS)
 
 		// totals
 		Total,                              // total time for one simulation step
@@ -192,6 +194,18 @@ namespace Bench
 				.op = BenchOp::Dist_RankBackendStep,
 				.name = "dist rank backend step",
 				.alias = "distRankBackendStep",
+				.unit = "ns"
+			},
+			{
+				.op = BenchOp::Dist_RankStep,
+				.name = "dist rank step",
+				.alias = "distRankStep",
+				.unit = "ns"
+			},
+			{
+				.op = BenchOp::Dist_RankMpi,
+				.name = "dist rank mpi",
+				.alias = "distRankMpi",
 				.unit = "ns"
 			},
 			{

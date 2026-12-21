@@ -677,7 +677,12 @@ void MpiContext::SparseAllToAllInts(
 			CheckMpiResult(
 				MPI_Test(&barrierRequest, &isBarrierDone, MPI_STATUS_IGNORE),
 				"MPI_Test(sparse all-to-all barrier)");
-			if (isBarrierDone) { return; }
+			if (isBarrierDone)
+			{
+				waitNs_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+					std::chrono::steady_clock::now() - exchangeStart).count());
+				return;
+			}
 		}
 		else
 		{
@@ -1041,7 +1046,12 @@ void MpiContext::Wait(
 				&complete,
 				waitStatuses_.data());
 			if (result != MPI_SUCCESS) { AbortFailedRequests(result, N_requests, opName); }
-			if (complete) { return; }
+			if (complete)
+			{
+				waitNs_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+					std::chrono::steady_clock::now() - waitStart).count());
+				return;
+			}
 			N_polls += 1;
 			if (N_polls % MPI_WAIT_CLOCK_CHECK_INTERVAL != 0) { continue; }
 

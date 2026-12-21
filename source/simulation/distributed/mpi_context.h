@@ -69,6 +69,9 @@ namespace Dist
 		// node of every rank, named by the lowest rank sharing it
 		const std::vector<int>& NodeId_ByRank() const { return nodeId_ByRank_; }
 
+		// time this rank spent completing MPI requests since construction, in nanoseconds
+		uint64_t WaitNs() const { return waitNs_; }
+
 		// collectives for MPI communication
 		void Barrier() const;
 		void BroadcastInt(int& value, int root = 0) const;
@@ -176,6 +179,8 @@ namespace Dist
 		bool ownsMpiLifetime_ = false;
 		// reused by timed waits, so request-status diagnostics do not allocate per exchange
 		mutable std::vector<MPI_Status> waitStatuses_;
+		// summed wall time of the completed waits
+		mutable uint64_t waitNs_ = 0;
 		// sparse all-to-all calls so far, alternating its tag, plus its reused send requests
 		mutable uint64_t N_sparseAllToAllCalls_ = 0;
 		mutable std::vector<MPI_Request> sparseSendRequests_;

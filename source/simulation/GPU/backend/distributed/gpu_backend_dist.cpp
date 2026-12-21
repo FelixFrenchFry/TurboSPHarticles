@@ -1515,6 +1515,7 @@ void SimBackend_GPU::BeginFluidFieldSync(
 	N_solverSyncPendingFields_ = N_fields;
 	solverSyncPendingHaloExtent_ = haloExtent;
 	GPU::Check(cudaEventRecord(solverSyncInnerBegin_, stream_), "cudaEventRecord()");
+	solverSyncInnerBeginHost_ = std::chrono::steady_clock::now();
 	benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
 }
 
@@ -1523,6 +1524,7 @@ void SimBackend_GPU::EndFluidFieldSync(const Bench::BenchOp innerOp)
 	const auto wallBegin = std::chrono::steady_clock::now();
 	GPU::Check(cudaEventRecord(solverSyncInnerEnd_, stream_), "cudaEventRecord()");
 	distributedFluidSolverSync_->EndFluidHaloExchange();
+	const auto mpiEnd = std::chrono::steady_clock::now();
 
 	// every halo slot is owned by exactly one peer, so the writes are disjoint
 	const uint8_t haloExtentIdx = Base::GetIdx(solverSyncPendingHaloExtent_);
@@ -1541,9 +1543,17 @@ void SimBackend_GPU::EndFluidFieldSync(const Bench::BenchOp innerOp)
 	GPU::Check(cudaEventElapsedTime(&innerMs, solverSyncInnerBegin_, solverSyncInnerEnd_), "cudaEventElapsedTime()");
 	const uint64_t wallNs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 		std::chrono::steady_clock::now() - wallBegin).count());
-	const uint64_t innerNs = std::min(wallNs, static_cast<uint64_t>(std::max(0.0, static_cast<double>(innerMs) * 1e6)));
+	const uint64_t innerDeviceNs = static_cast<uint64_t>(std::max(0.0, static_cast<double>(innerMs) * 1e6));
+	const uint64_t innerNs = std::min(wallNs, innerDeviceNs);
 	benchmarksTracker_.AddTimingSample(innerOp, innerNs);
 	benchmarksTracker_.AddTimingSample(Bench::BenchOp::Dist_HaloFieldExchange, wallNs - innerNs);
+
+	// time blocked in MPI, minus the inner kernels running under it
+	const auto innerEndHost = solverSyncInnerBeginHost_ + std::chrono::nanoseconds(innerDeviceNs);
+	const auto overlap = std::max(std::chrono::steady_clock::duration::zero(),
+		std::min(mpiEnd, innerEndHost) - std::max(wallBegin, solverSyncInnerBeginHost_));
+	benchmarksTracker_.AddTimingSample(Bench::BenchOp::Dist_RankMpi, static_cast<uint64_t>(
+		std::chrono::duration_cast<std::chrono::nanoseconds>(mpiEnd - wallBegin - overlap).count()));
 }
 
 void SimBackend_GPU::SynchronizeFluidParticleFlagsToHalos(

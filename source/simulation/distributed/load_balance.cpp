@@ -167,18 +167,18 @@ bool CostBenefitTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
 		return true;
 	}
 
-	// a step without a known imbalance growth or measured compute times has no lost time to weigh against a cost
-	if (!hasImbalanceGrowth || !(snapshot.meanComputeTimeNs > 0.0)) { return false; }
+	// a step without a known imbalance growth or measured work times has no lost time to weigh against a cost
+	if (!hasImbalanceGrowth || !(snapshot.meanWorkTimeNs > 0.0)) { return false; }
 
 	// imbalance growth costs its share of every mean step, steps below the baseline cancel lost time down to zero
-	const double lostStepTimeNs = imbalanceGrowth * snapshot.meanComputeTimeNs;
+	const double lostStepTimeNs = imbalanceGrowth * snapshot.meanWorkTimeNs;
 	lostTimeNs_ = std::max(lostTimeNs_ + lostStepTimeNs, 0.0);
 	N_lostTimeSteps_ = lostTimeNs_ > 0.0 ? N_lostTimeSteps_ + 1 : 0;
 
 	// one mean step stands in for the cost before the first measured rebalance
 	const double rebalanceCostNs = snapshot.rebalanceCostNs > 0.0
 		? snapshot.rebalanceCostNs
-		: snapshot.meanComputeTimeNs;
+		: snapshot.meanWorkTimeNs;
 
 	// the lost time covers the cost (Menon), or the latest step loses more than the cycle average with the cost (Boulmier)
 	const bool lostTimeCoversCost = lostTimeNs_ >= rebalanceCostNs;
@@ -245,9 +245,9 @@ bool LoadBalanceMgr::Configure(
 	memoryLimit_ = params.loadBalanceMemoryLimit && params.domainDecompMethod == Base::DomainDecompMethod::AABB_Orb;
 	memoryCapacityBytes_ = memoryLimit_ ? Mem::QueryMemoryCapacityBytes() : 0;
 	latestLocalLoad_ = 0.0;
-	computeTimeSinceRebalanceNs_ = 0.0;
-	computeTimeSquaresSinceRebalance_ = 0.0;
-	N_computeTimeSamples_ = 0;
+	workTimeSinceRebalanceNs_ = 0.0;
+	workTimeSquaresSinceRebalance_ = 0.0;
+	N_workTimeSamples_ = 0;
 	lastRebalanceNs_ = 0;
 	redistributionAvgNs_ = 0.0;
 	N_redistributionSamples_ = 0;
@@ -286,13 +286,14 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	if (failMsg) { failMsg->clear(); }
 	if (!Enabled()) { return true; }
 
-	// the cut feedback averages this rank's compute time over the steps of the current layout
-	if (cutFeedback_ && localSample.computeTimeNs > 0 && evaluationsUntilFollowUp_ != REBALANCE_FOLLOW_UP_EVALUATION)
+	// the cut feedback averages this rank's work time over the steps of the current layout,
+	// without the last step of the old layout or the step that migrates the particles into the new one
+	if (cutFeedback_ && localSample.workTimeNs > 0 && evaluationsUntilFollowUp_ == 0)
 	{
-		const double computeTimeNs = static_cast<double>(localSample.computeTimeNs);
-		computeTimeSinceRebalanceNs_ += computeTimeNs;
-		computeTimeSquaresSinceRebalance_ += computeTimeNs * computeTimeNs;
-		N_computeTimeSamples_ += 1;
+		const double workTimeNs = static_cast<double>(localSample.workTimeNs);
+		workTimeSinceRebalanceNs_ += workTimeNs;
+		workTimeSquaresSinceRebalance_ += workTimeNs * workTimeNs;
+		N_workTimeSamples_ += 1;
 	}
 
 	// evaluate and validate load of this rank
@@ -327,7 +328,7 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 	std::array<uint64_t, 2> sumValues
 	{
 		maxValues[0],
-		localSample.computeTimeNs
+		localSample.workTimeNs
 	};
 	mpiContext.AllReduceMaxSumUint64s(maxValues, sumValues);
 	if (maxValues[3] != 0)
@@ -377,7 +378,7 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 		.meanLoad = meanLoad,
 		.maxLoad = maxLoad,
 		.relativeImbalance = relativeImbalance,
-		.meanComputeTimeNs = static_cast<double>(sumValues[1]) / N_ranks,
+		.meanWorkTimeNs = static_cast<double>(sumValues[1]) / N_ranks,
 		.rebalanceCostNs = rebalanceCostAvgNs_
 	};
 
@@ -416,30 +417,30 @@ bool LoadBalanceMgr::Rebalance(
 		return ok;
 	};
 
-	// the cut feedback hands every rank's mean compute time of the current layout to the level repartition
-	std::span<const double> computeTimeNs_ByRank{};
-	std::span<const double> computeTimeErrorNs_ByRank{};
+	// the cut feedback hands every rank's mean work time of the current layout to the level repartition
+	std::span<const double> workTimeNs_ByRank{};
+	std::span<const double> workTimeErrorNs_ByRank{};
 	if (cutFeedback_)
 	{
 		// standard error of the mean from the step to step spread (a rank below two steps sends a zero mean)
-		const double N_times = static_cast<double>(N_computeTimeSamples_);
-		const double meanComputeTimeNs = N_times > 1.0 ? computeTimeSinceRebalanceNs_ / N_times : 0.0;
+		const double N_times = static_cast<double>(N_workTimeSamples_);
+		const double meanWorkTimeNs = N_times > 1.0 ? workTimeSinceRebalanceNs_ / N_times : 0.0;
 		const double variance = N_times > 1.0
-			? std::max(computeTimeSquaresSinceRebalance_ / N_times - meanComputeTimeNs * meanComputeTimeNs, 0.0) *
+			? std::max(workTimeSquaresSinceRebalance_ / N_times - meanWorkTimeNs * meanWorkTimeNs, 0.0) *
 				N_times / (N_times - 1.0)
 			: 0.0;
-		mpiContext.AllGatherDouble(meanComputeTimeNs, meanComputeTimeNs_ByRank_);
-		mpiContext.AllGatherDouble(N_times > 1.0 ? std::sqrt(variance / N_times) : 0.0, meanComputeTimeErrorNs_ByRank_);
+		mpiContext.AllGatherDouble(meanWorkTimeNs, meanWorkTimeNs_ByRank_);
+		mpiContext.AllGatherDouble(N_times > 1.0 ? std::sqrt(variance / N_times) : 0.0, meanWorkTimeErrorNs_ByRank_);
 
 		// the cuts stay uncorrected unless every rank timed two steps (identical on every rank)
-		if (std::ranges::all_of(meanComputeTimeNs_ByRank_, [](const double timeNs) { return timeNs > 0.0; }))
+		if (std::ranges::all_of(meanWorkTimeNs_ByRank_, [](const double timeNs) { return timeNs > 0.0; }))
 		{
-			computeTimeNs_ByRank = meanComputeTimeNs_ByRank_;
-			computeTimeErrorNs_ByRank = meanComputeTimeErrorNs_ByRank_;
+			workTimeNs_ByRank = meanWorkTimeNs_ByRank_;
+			workTimeErrorNs_ByRank = meanWorkTimeErrorNs_ByRank_;
 		}
-		computeTimeSinceRebalanceNs_ = 0.0;
-		computeTimeSquaresSinceRebalance_ = 0.0;
-		N_computeTimeSamples_ = 0;
+		workTimeSinceRebalanceNs_ = 0.0;
+		workTimeSquaresSinceRebalance_ = 0.0;
+		N_workTimeSamples_ = 0;
 	}
 
 	// ORB keeps every cut between whole memory pools within their budgets, a pool per compute node whose ranks
@@ -491,7 +492,7 @@ bool LoadBalanceMgr::Rebalance(
 				throw std::runtime_error("Load balancing level profile failed on a rank.");
 			}
 			mpiContext.AllReduceSumUint64s(weightBySlotAxisBin);
-		}, computeTimeNs_ByRank, computeTimeErrorNs_ByRank, memory_ByRank);
+		}, workTimeNs_ByRank, workTimeErrorNs_ByRank, memory_ByRank);
 		if (repartitionedByLevels)
 		{
 			if (!domainDecomp.IsValidForRankCount(mpiContext.Size()))
