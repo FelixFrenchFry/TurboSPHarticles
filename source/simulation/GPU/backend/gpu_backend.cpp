@@ -1781,10 +1781,13 @@ void SimBackend_GPU::FinishRigidContacts(const SimParams& params, const bool pre
 {
 	if (!hasRigidContacts_) { return; }
 
-	// friction sees the motion of the final body loads plus the velocity changes of the final contact loads
-	ComputeRigidContactLoads(params, false);
-	PredictRigidBodies(params.timeStep);
-	PredictRigidParticleVelocities();
+	// interlinked contact loads still hold fluid pressure forces of older contact pressures, friction needs the final ones
+	if (params.rigidCouplingMode == Base::RigidCouplingMode::Interlinked)
+	{
+		ComputeRigidContactLoads(params, false);
+		PredictRigidBodies(params.timeStep);
+		PredictRigidParticleVelocities();
+	}
 
 	const GPU::RigidBoundaryContactNeighbors contactNeighbors = ViewRigidBoundaryContactNeighbors();
 	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
