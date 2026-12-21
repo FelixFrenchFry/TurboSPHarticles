@@ -25,7 +25,7 @@ MAX_STEPS = 4000
 EXPORTS = 20
 
 # exported surface layer, a larger ratio flags more fluid particles as near the surface
-SURFACE_NBR_COUNT_RATIO = 0.75
+SURFACE_NBR_COUNT_RATIO = 0.67
 
 
 # --------------------------------------------------------------------------------------

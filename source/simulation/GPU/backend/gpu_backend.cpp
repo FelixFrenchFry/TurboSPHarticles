@@ -574,7 +574,16 @@ void SimBackend_GPU::PackLocalExportSnapshot(
 			for (uint32_t i = r.begin(); i != r.end(); i++)
 			{
 				nearSurfaceFlags[i] = static_cast<uint8_t>(IsNearSurfaceFluidParticle(
-					h_nbrCountFF[i], h_nbrCountFB[i], h_nbrCountFR[i], nbrCountThreshold));
+					i, h_nbrCountFF[i], h_nbrCountFB[i], h_nbrCountFR[i], nbrCountThreshold,
+					h_xPosF.data(), h_yPosF.data(), h_zPosF.data(),
+					[&](const uint32_t k) noexcept
+					{
+						return ReadCompressedSell32Neighbor(
+							h_nbrChunkOffsetsFF, h_nbrChunkBaseIdxFF, h_nbrChunkBaseIdx2FF,
+							h_nbrChunkFormatFF,
+							h_nbrListDelta16FF, h_nbrListAbs32FF,
+							i, k);
+					}));
 			}
 		},
 		tbb::auto_partitioner{});
@@ -583,6 +592,9 @@ void SimBackend_GPU::PackLocalExportSnapshot(
 		SynchronizeFluidParticleFlagsToHalos(
 			nearSurfaceFlags, simParams.distHaloMode, *distributedFluidSolverSync);
 	}
+
+	const float wideningRadius = SurfaceWideningRadiusRatio * simParams.particleSizeF;
+	const float wideningRadiusSqu = wideningRadius * wideningRadius;
 
 	auto& surfaceFlags = h_expSurfaceFlagsScratch_;
 	surfaceFlags.assign(N_F_, 0);
@@ -595,19 +607,17 @@ void SimBackend_GPU::PackLocalExportSnapshot(
 		{
 			for (uint32_t i = r.begin(); i != r.end(); i++)
 			{
-				bool wanted = nearSurfaceFlags[i] != 0;
-				const uint32_t N_FF = h_nbrCountFF[i];
-
-				for (uint32_t k = 0; k < N_FF && !wanted; k++)
-				{
-					wanted = nearSurfaceFlags[ReadCompressedSell32Neighbor(
-						h_nbrChunkOffsetsFF, h_nbrChunkBaseIdxFF, h_nbrChunkBaseIdx2FF,
-						h_nbrChunkFormatFF,
-						h_nbrListDelta16FF, h_nbrListAbs32FF,
-						i, k)] != 0;
-				}
-
-				surfaceFlags[i] = static_cast<uint8_t>(wanted);
+				surfaceFlags[i] = static_cast<uint8_t>(IsExportSurfaceFluidParticle(
+					i, h_nbrCountFF[i], nearSurfaceFlags.data(), wideningRadiusSqu,
+					h_xPosF.data(), h_yPosF.data(), h_zPosF.data(),
+					[&](const uint32_t k) noexcept
+					{
+						return ReadCompressedSell32Neighbor(
+							h_nbrChunkOffsetsFF, h_nbrChunkBaseIdxFF, h_nbrChunkBaseIdx2FF,
+							h_nbrChunkFormatFF,
+							h_nbrListDelta16FF, h_nbrListAbs32FF,
+							i, k);
+					}));
 			}
 		},
 		tbb::auto_partitioner{});

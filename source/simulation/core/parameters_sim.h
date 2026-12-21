@@ -167,8 +167,8 @@ namespace Sim
 		double checkpointTime   = 0.0;
 
 		// export surface classification
-		float surfaceNbrCountRatio = 0.75f; // near-surface neighborhood fill ratio
-		uint32_t surfaceNbrCountThreshold = 27; // fluid neighbor count derived from the ratio
+		float surfaceNbrCountRatio = 0.67f; // near-surface neighborhood fill ratio
+		uint32_t surfaceNbrCountThreshold = 24; // fluid neighbor count derived from the ratio
 
 		// misc
 		Base::ProgressReportMode progressReportMode =

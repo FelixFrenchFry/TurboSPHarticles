@@ -2,6 +2,7 @@
 #pragma once
 
 // external
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -115,15 +116,89 @@ namespace Sim
 		virtual uint64_t GetGlobalFluidParticleCount() const = 0;
 	};
 
-	// shared export surface criterion, so every backend classifies fluid particles identically
+	// squared cosine of the 45 degree half-angle of the export surface scan cone
+	inline constexpr float SurfaceScanConeCosSqu = 0.5f;
+	// reach of the export surface widening around near-surface particles, relative to the fluid particle size
+	inline constexpr float SurfaceWideningRadiusRatio = 1.5f;
+
+	// shared export surface criteria, so every backend classifies fluid particles identically
+	// (scan cone around the cover vector of Barecasco et al. 2013, nbrIdxFF(k) returns the k-th fluid neighbor)
+	template <typename NbrIdxFn>
 	inline bool IsNearSurfaceFluidParticle(
-		const uint32_t nbrCountFF,
+		const uint32_t i,
+		const uint32_t N_nbrsFF,
 		const uint32_t nbrCountFB,
 		const uint32_t nbrCountFR,
-		const uint32_t nbrCountThreshold) noexcept
+		const uint32_t nbrCountThreshold,
+		const float* xPosF, const float* yPosF, const float* zPosF,
+		const NbrIdxFn& nbrIdxFF) noexcept
 	{
-		// surface particle IF touching boundary OR rigid body OR low fluid neighbor count
-		return nbrCountFB > 0 || nbrCountFR > 0 || nbrCountFF < nbrCountThreshold;
+		// near-surface particle IF touching boundary OR rigid body OR low fluid neighbor count OR empty scan cone
+		if (nbrCountFB > 0 || nbrCountFR > 0 || N_nbrsFF < nbrCountThreshold) { return true; }
+
+		const float xPos = xPosF[i];
+		const float yPos = yPosF[i];
+		const float zPos = zPosF[i];
+
+		// cover vector sums the unit vectors pointing from the fluid neighbors to the particle
+		float xCover = 0.0f, yCover = 0.0f, zCover = 0.0f;
+		for (uint32_t k = 0; k < N_nbrsFF; k++)
+		{
+			const uint32_t j = nbrIdxFF(k);
+			const float xDiff = xPos - xPosF[j];
+			const float yDiff = yPos - yPosF[j];
+			const float zDiff = zPos - zPosF[j];
+			const float distSqu = xDiff * xDiff + yDiff * yDiff + zDiff * zDiff;
+			if (distSqu == 0.0f) { continue; }
+
+			const float distInv = 1.0f / std::sqrt(distSqu);
+			xCover += xDiff * distInv;
+			yCover += yDiff * distInv;
+			zCover += zDiff * distInv;
+		}
+
+		// a fully balanced neighborhood has no open side
+		const float coverSqu = xCover * xCover + yCover * yCover + zCover * zCover;
+		if (coverSqu == 0.0f) { return false; }
+
+		for (uint32_t k = 0; k < N_nbrsFF; k++)
+		{
+			const uint32_t j = nbrIdxFF(k);
+			const float xDiff = xPosF[j] - xPos;
+			const float yDiff = yPosF[j] - yPos;
+			const float zDiff = zPosF[j] - zPos;
+			const float distSqu = xDiff * xDiff + yDiff * yDiff + zDiff * zDiff;
+			const float dot = xDiff * xCover + yDiff * yCover + zDiff * zCover;
+			if (dot > 0.0f && dot * dot > SurfaceScanConeCosSqu * distSqu * coverSqu) { return false; }
+		}
+
+		return true;
+	}
+
+	template <typename NbrIdxFn>
+	inline bool IsExportSurfaceFluidParticle(
+		const uint32_t i,
+		const uint32_t N_nbrsFF,
+		const uint8_t* nearSurfaceFlags,
+		const float wideningRadiusSqu,
+		const float* xPosF, const float* yPosF, const float* zPosF,
+		const NbrIdxFn& nbrIdxFF) noexcept
+	{
+		// export surface particle IF near-surface OR any near-surface fluid neighbor within the widening radius
+		if (nearSurfaceFlags[i] != 0) { return true; }
+
+		for (uint32_t k = 0; k < N_nbrsFF; k++)
+		{
+			const uint32_t j = nbrIdxFF(k);
+			if (nearSurfaceFlags[j] == 0) { continue; }
+
+			const float xDiff = xPosF[j] - xPosF[i];
+			const float yDiff = yPosF[j] - yPosF[i];
+			const float zDiff = zPosF[j] - zPosF[i];
+			if (xDiff * xDiff + yDiff * yDiff + zDiff * zDiff <= wideningRadiusSqu) { return true; }
+		}
+
+		return false;
 	}
 
 	// fluid counts after the redistribution, the backend compacts through the moves of its latest routing

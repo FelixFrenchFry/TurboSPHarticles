@@ -2,7 +2,6 @@
 
 // external
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <glm/exponential.hpp>
 #include <glm/vec3.hpp>
@@ -476,7 +475,7 @@ void SimBackend_CPU::PackLocalExportSnapshot(
 		SynchronizeFluidParticleFlagsToHalos(
 			expNearSurfaceFlagsScratch_, simParams.distHaloMode, *distributedFluidSolverSync);
 	}
-	ClassifyExportSurfaceParticles(expNearSurfaceFlagsScratch_);
+	ClassifyExportSurfaceParticles(simParams, expNearSurfaceFlagsScratch_, N_packF);
 	const uint32_t N_surface = expSurfaceFlagsScratch_.empty() ? 0 : static_cast<uint32_t>(
 		std::count(expSurfaceFlagsScratch_.begin(), expSurfaceFlagsScratch_.begin() + N_packF, uint8_t{ 1 }));
 
@@ -534,12 +533,17 @@ bool SimBackend_CPU::FillFluidParticleNearSurfaceFlags(
 		{
 			for (uint32_t i = r.begin(); i != r.end(); i++)
 			{
-				nearSurfaceFlags[i] = static_cast<uint8_t>(
-					IsNearSurfaceFluidParticle(
-						neighborList_->CountFF(i),
-						neighborList_->CountFB(i),
-						neighborList_->CountFR(i),
-						nbrCountThreshold));
+				// the fluid neighbor list is decoded on its first read
+				const uint32_t* nbrFF = nullptr;
+
+				nearSurfaceFlags[i] = static_cast<uint8_t>(IsNearSurfaceFluidParticle(
+					i, neighborList_->CountFF(i), neighborList_->CountFB(i), neighborList_->CountFR(i), nbrCountThreshold,
+					xPosF_.data(), yPosF_.data(), zPosF_.data(),
+					[&](const uint32_t k) noexcept
+					{
+						if (nbrFF == nullptr) { nbrFF = neighborList_->FF(i).data; }
+						return nbrFF[k];
+					}));
 			}
 		},
 		tbb::auto_partitioner{});
@@ -548,7 +552,9 @@ bool SimBackend_CPU::FillFluidParticleNearSurfaceFlags(
 }
 
 void SimBackend_CPU::ClassifyExportSurfaceParticles(
-	const std::vector<uint8_t>& nearSurfaceFlags) const
+	const SimParams& simParams,
+	const std::vector<uint8_t>& nearSurfaceFlags,
+	const uint32_t N_packF) const
 {
 	if (!neighborList_ || nearSurfaceFlags.size() != N_F_)
 	{
@@ -556,36 +562,31 @@ void SimBackend_CPU::ClassifyExportSurfaceParticles(
 		return;
 	}
 
+	const float wideningRadius = SurfaceWideningRadiusRatio * simParams.particleSizeF;
+	const float wideningRadiusSqu = wideningRadius * wideningRadius;
+
 	auto& surfaceFlags = expSurfaceFlagsScratch_;
 	surfaceFlags.assign(N_F_, 0);
 
-	// only near-surface particles are traversed, each marking itself and its fluid neighbors
-	// (equivalent to checking every particle for near-surface neighbors, since FF is symmetric)
+	// each packed particle checks itself and its fluid neighbors for a near-surface particle
+	// (distributed halo particles carry near-surface flags, but no neighbor lists to mark from)
 	tbb::parallel_for(
-		tbb::blocked_range<uint32_t>(0, N_F_),
+		tbb::blocked_range<uint32_t>(0, N_packF),
 		[&](const tbb::blocked_range<uint32_t>& r)
 		{
-			// neighbors of different near-surface particles overlap, so the marks are
-			// written as relaxed atomic stores (plain byte stores, no synchronization)
-			const auto Mark = [&](const uint32_t i) noexcept
-			{
-				std::atomic_ref<uint8_t>{ surfaceFlags[i] }.store(1, std::memory_order_relaxed);
-			};
-
 			for (uint32_t i = r.begin(); i != r.end(); i++)
 			{
-				if (nearSurfaceFlags[i] == 0) { continue; }
+				// the fluid neighbor list is decoded on its first read
+				const uint32_t* nbrFF = nullptr;
 
-				Mark(i);
-
-				const NeighborSpan nbrListFF = neighborList_->FF(i);
-				const uint32_t* nbrFF = nbrListFF.data;
-				const uint32_t N_nbrsFF = nbrListFF.N;
-
-				for (uint32_t k = 0; k < N_nbrsFF; k++)
-				{
-					Mark(nbrFF[k]);
-				}
+				surfaceFlags[i] = static_cast<uint8_t>(IsExportSurfaceFluidParticle(
+					i, neighborList_->CountFF(i), nearSurfaceFlags.data(), wideningRadiusSqu,
+					xPosF_.data(), yPosF_.data(), zPosF_.data(),
+					[&](const uint32_t k) noexcept
+					{
+						if (nbrFF == nullptr) { nbrFF = neighborList_->FF(i).data; }
+						return nbrFF[k];
+					}));
 			}
 		},
 		tbb::auto_partitioner{});

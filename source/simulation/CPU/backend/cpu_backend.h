@@ -146,7 +146,7 @@ namespace Sim
 		bool ConfigureDistributedStep(
 			I_DistributedFluidSolverSync& distributedFluidSolverSync) override;
 
-		// classifies local fluid particles against the export near-surface threshold
+		// classifies local fluid particles against the export near-surface criterion
 		bool FillFluidParticleNearSurfaceFlags(
 			const SimParams& simParams,
 			std::vector<uint8_t>& nearSurfaceFlags) const;
@@ -236,7 +236,10 @@ namespace Sim
 			Base::DistHaloMode haloExtent,
 			I_DistributedFluidSolverSync& distributedFluidSolverSync) const;
 
-		void ClassifyExportSurfaceParticles(const std::vector<uint8_t>& nearSurfaceFlags) const;
+		void ClassifyExportSurfaceParticles(
+			const SimParams& simParams,
+			const std::vector<uint8_t>& nearSurfaceFlags,
+			uint32_t N_packF) const;
 
 		// packs local particles into an export snapshot, restricted to the owned particles if a solver sync is given
 		void PackLocalExportSnapshot(
