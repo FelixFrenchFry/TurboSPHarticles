@@ -2326,32 +2326,9 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 	const uint64_t rankMpiNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_RankMpi);
 	const uint64_t redistributionNs = benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Dist_ParticleRedistribution);
 
-	// the neighbor counts of the last neighbor search
-	OwnedNeighborCountSums ownedNbrCounts{};
-	try
-	{
-		distParticleBackend_->SumOwnedNeighborCounts(
-			loadBalanceMgr_.Weights(), particleStateF_.N_owned, particleStateR_.N_owned, ownedNbrCounts);
-	}
-	catch (const std::exception& ex)
-	{
-		mpiContext_.Abort(
-			"Failed to sum owned neighbor counts: " + std::string(ex.what()));
-	}
-	catch (...)
-	{
-		mpiContext_.Abort("Failed to sum owned neighbor counts: unknown error.");
-	}
 	const RankLoadSample localSample
 	{
 		.step = simStep_,
-		.N_ownedF = particleStateF_.N_owned,
-		.N_ownedB = particleStateB_.N_owned,
-		.N_ownedR = particleStateR_.N_owned,
-		.N_haloF = particleStateF_.N_halo,
-		.N_haloB = particleStateB_.N_halo,
-		.N_haloR = particleStateR_.N_halo,
-		.ownedNbrCounts = ownedNbrCounts,
 		.workTimeNs = rankStepNs > rankMpiNs ? rankStepNs - rankMpiNs : 0,
 		.redistributionTimeNs = redistributionNs
 	};

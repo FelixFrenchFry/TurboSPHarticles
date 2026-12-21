@@ -979,13 +979,35 @@ namespace
 		EXPECT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.15, 0.0), 100), 2u);
 	}
 
-	// the first step after a rebalance sets the baseline the growth is measured from
-	TEST(LoadBalanceTriggerTests, ImbalanceMeasuresGrowthFromTheFirstStepAfterARebalance)
+	// the first median after a rebalance sets the baseline the growth is measured from
+	TEST(LoadBalanceTriggerTests, ImbalanceMeasuresGrowthFromTheFirstMedianAfterARebalance)
 	{
 		Dist::ImbalanceTrigger trigger(0.125, 0, 0);
 		ASSERT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 0.0), 100), 3u);
 		ASSERT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 0.0), 1000), 0u);
 		EXPECT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.5, 0.0), 100), 2u);
+	}
+
+	// an outlier first step after a rebalance does not reach the baseline median
+	TEST(LoadBalanceTriggerTests, ImbalanceBaselineIgnoresAnOutlierFirstStep)
+	{
+		Dist::ImbalanceTrigger trigger(0.125, 0, 0);
+		ASSERT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 0.0), 100), 3u);
+		ASSERT_FALSE(trigger.ShouldRebalance(TimedSnapshot(1.0, 0.0)));
+		ASSERT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 0.0), 1000), 0u);
+		EXPECT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.5, 0.0), 100), 2u);
+	}
+
+	// steps with an unknown imbalance leave the growth alone, while the force steps still count them
+	TEST(LoadBalanceTriggerTests, ImbalanceSkipsStepsWithAnUnknownImbalance)
+	{
+		Dist::LoadBalanceSnapshot unknownSnapshot = TimedSnapshot(1.0, 0.0);
+		unknownSnapshot.isImbalanceKnown = false;
+		Dist::ImbalanceTrigger trigger(0.125, 0, 0);
+		ASSERT_EQ(StepsUntilRebalance(trigger, unknownSnapshot, 100), 0u);
+		EXPECT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 0.0), 100), 3u);
+		Dist::ImbalanceTrigger forcedTrigger(0.125, 0, 10);
+		EXPECT_EQ(StepsUntilRebalance(forcedTrigger, unknownSnapshot, 100), 10u);
 	}
 
 	// growth above the threshold fires on the first step after the cooldown
@@ -1042,12 +1064,12 @@ namespace
 		EXPECT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 500.0), 1000), 0u);
 	}
 
-	// growth above the baseline of the first step after a rebalance counts once the median sees it
+	// growth above the baseline of the first median after a rebalance counts once the median sees it
 	TEST(LoadBalanceTriggerTests, CostBenefitCountsGrowthAboveTheBaseline)
 	{
 		Dist::CostBenefitTrigger trigger(0, 0);
 		ASSERT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 500.0), 100), 22u);
-		ASSERT_FALSE(trigger.ShouldRebalance(TimedSnapshot(0.25, 500.0)));
+		ASSERT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 500.0), 3), 0u);
 		EXPECT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.5, 500.0), 100), 21u);
 	}
 
@@ -1108,7 +1130,7 @@ namespace
 	{
 		Dist::CostBenefitTrigger trigger(0, 0);
 		ASSERT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 500.0), 100), 22u);
-		ASSERT_FALSE(trigger.ShouldRebalance(TimedSnapshot(0.25, 500.0)));
+		ASSERT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.25, 500.0), 3), 0u);
 		ASSERT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.125, 500.0), 50), 0u);
 		EXPECT_EQ(StepsUntilRebalance(trigger, TimedSnapshot(0.5, 500.0), 100), 21u);
 	}

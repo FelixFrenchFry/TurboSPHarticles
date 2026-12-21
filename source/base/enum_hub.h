@@ -182,7 +182,7 @@ namespace Base
 		return "LoadBalanceTrigger::<unknown>";
 	}
 
-	// per-type particle weights of both the rank loads and the domain decomp walls
+	// per-type particle weights that place the domain decomp walls
 	enum class LoadBalanceWeightModel : uint8_t
 	{
 		MemoryHeur,         // 0 estimated memory per particle type

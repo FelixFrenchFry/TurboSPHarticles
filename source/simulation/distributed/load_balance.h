@@ -25,20 +25,10 @@ namespace Dist
 {
 	class MpiContext;
 
-	// rank-local load observations, weighted into the rank load by the load balance weight model
+	// rank-local time measurements read by the rebalance triggers
 	struct RankLoadSample
 	{
 		uint64_t step = 0;
-
-		uint32_t N_ownedF = 0;
-		uint32_t N_ownedB = 0;
-		uint32_t N_ownedR = 0;
-		uint32_t N_haloF = 0;
-		uint32_t N_haloB = 0;
-		uint32_t N_haloR = 0;
-
-		// neighbor counts of the owned particles, from the last neighbor search
-		OwnedNeighborCountSums ownedNbrCounts{};
 
 		// distributed step time minus the time blocked in MPI, previous step
 		uint64_t workTimeNs = 0;
@@ -52,9 +42,10 @@ namespace Dist
 	{
 		uint64_t step = 0;
 
-		double meanLoad = 0.0;
-		double maxLoad = 0.0;
+		// relative max/mean imbalance of the rank work times
+		// (unknown while the work times do not show the current layout yet)
 		double relativeImbalance = 0.0;
+		bool isImbalanceKnown = true;
 
 		// mean rank work time of the previous step, plus the averaged rebalance cost (zero before the first one)
 		double meanWorkTimeNs = 0.0;
@@ -87,7 +78,7 @@ namespace Dist
 	};
 
 	// imbalance growth since the last rebalance, the median of the latest three steps minus the
-	// imbalance of the first step after the rebalance (zero baseline before the first rebalance)
+	// first such median after the rebalance (zero baseline before the first rebalance)
 	class ImbalanceGrowthTracker
 	{
 	public:
@@ -101,7 +92,7 @@ namespace Dist
 		std::array<double, 3> latestImbalances_{}; // oldest first
 		uint32_t N_latestImbalances_ = 0;
 		double baselineImbalance_ = 0.0;
-		bool hasRebalanced_ = false;
+		bool hasBaseline_ = true;
 	};
 
 	// decides to rebalance outside the cooldown once the imbalance grew above the threshold since the last
@@ -174,7 +165,7 @@ namespace Dist
 			const Sim::SimParams& params,
 			std::string* failMsg = nullptr);
 
-		// [ rank-reduced ] reduces the weighted rank loads as integers, then every rank evaluates the trigger
+		// [ rank-reduced ] reduces the rank times as integers, then every rank evaluates the trigger
 		bool EvaluateRebalanceTrigger(
 			const RankLoadSample& localSample,
 			const MpiContext& mpiContext,
@@ -192,9 +183,6 @@ namespace Dist
 
 		bool Enabled() const { return rebalanceTrigger_ != nullptr; }
 
-		// particle weights of the configured weight model
-		const ParticleTypeWeights& Weights() const { return weights_; }
-
 		Mem::MemUsage GetScratchMemoryUsage() const;
 
 	private:
@@ -211,12 +199,11 @@ namespace Dist
 		std::vector<double> meanWorkTimeNs_ByRank_;
 		std::vector<double> meanWorkTimeErrorNs_ByRank_;
 
-		// memory limit state, the memory this rank's node may use, this rank's latest load plus every rank's sample
+		// memory limit state, the memory this rank's node may use plus every rank's sample
 		bool memoryLimit_ = false;
 		uint64_t memoryCapacityBytes_ = 0;
-		double latestLocalLoad_ = 0.0;
 		std::vector<double> memoryBytes_ByRank_;
-		std::vector<double> latestLoad_ByRank_;
+		std::vector<double> weightedLoad_ByRank_;
 		std::vector<double> poolBudgetBytes_ByRank_;
 
 		// wall time of the latest rebalance on this rank
@@ -231,8 +218,7 @@ namespace Dist
 		double rebalanceCostAvgNs_ = 0.0;
 		uint32_t N_rebalanceCostSamples_ = 0; // samples in the moving average
 
-		// mean load per rank (the repartitions only validate it), plus the reusable spatial particle profile
-		std::vector<double> loadByRank_;
+		// reusable spatial particle profile
 		DomainDecompRepartitionProfile repartitionProfile_;
 	};
 

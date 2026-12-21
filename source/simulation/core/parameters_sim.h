@@ -117,7 +117,7 @@ namespace Sim
 		uint32_t loadBalanceIntervalSteps = 50;
 		bool loadBalanceCutFeedback = true; // the ORB cuts move their weight share toward the side with the slower ranks
 		bool loadBalanceMemoryLimit = false; // the ORB cuts between whole compute nodes keep both sides in their memory budget
-		float loadBalanceThreshold = 0.05f; // relative max/mean imbalance growth since the last rebalance, Imbalance fires above it
+		float loadBalanceThreshold = 0.05f; // relative max/mean work time imbalance growth since the last rebalance, Imbalance fires above it
 
 		// surface sampling spacing
 		float surfaceSamplingMinDistanceRatioB = 0.8f; // minimum accepted sample spacing / particleSizeB

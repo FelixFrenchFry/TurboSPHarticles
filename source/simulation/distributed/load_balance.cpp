@@ -56,9 +56,6 @@ bool PeriodicTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
 
 bool ImbalanceGrowthTracker::Update(const double relativeImbalance, double& imbalanceGrowth)
 {
-	// the first step on the new layout sets the baseline
-	if (hasRebalanced_ && N_latestImbalances_ == 0) { baselineImbalance_ = relativeImbalance; }
-
 	latestImbalances_[0] = latestImbalances_[1];
 	latestImbalances_[1] = latestImbalances_[2];
 	latestImbalances_[2] = relativeImbalance;
@@ -69,6 +66,13 @@ bool ImbalanceGrowthTracker::Update(const double relativeImbalance, double& imba
 	const double medianImbalance = std::max(
 		std::min(latestImbalances_[0], latestImbalances_[1]),
 		std::min(std::max(latestImbalances_[0], latestImbalances_[1]), latestImbalances_[2]));
+
+	// the first median on the new layout sets the baseline
+	if (!hasBaseline_)
+	{
+		baselineImbalance_ = medianImbalance;
+		hasBaseline_ = true;
+	}
 	imbalanceGrowth = medianImbalance - baselineImbalance_;
 	return true;
 }
@@ -76,7 +80,7 @@ bool ImbalanceGrowthTracker::Update(const double relativeImbalance, double& imba
 void ImbalanceGrowthTracker::Restart()
 {
 	N_latestImbalances_ = 0;
-	hasRebalanced_ = true;
+	hasBaseline_ = false;
 }
 
 ImbalanceTrigger::ImbalanceTrigger(
@@ -109,7 +113,8 @@ bool ImbalanceTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
 	stepsSinceRebalance_ += 1;
 
 	double imbalanceGrowth = 0.0;
-	const bool hasImbalanceGrowth = imbalanceGrowthTracker_.Update(snapshot.relativeImbalance, imbalanceGrowth);
+	const bool hasImbalanceGrowth =
+		snapshot.isImbalanceKnown && imbalanceGrowthTracker_.Update(snapshot.relativeImbalance, imbalanceGrowth);
 
 	// the force steps without a rebalance force one, regardless of the imbalance growth
 	if (forceSteps_ > 0 && stepsSinceRebalance_ >= forceSteps_)
@@ -158,7 +163,8 @@ bool CostBenefitTrigger::ShouldRebalance(const LoadBalanceSnapshot& snapshot)
 	stepsSinceRebalance_ += 1;
 
 	double imbalanceGrowth = 0.0;
-	const bool hasImbalanceGrowth = imbalanceGrowthTracker_.Update(snapshot.relativeImbalance, imbalanceGrowth);
+	const bool hasImbalanceGrowth =
+		snapshot.isImbalanceKnown && imbalanceGrowthTracker_.Update(snapshot.relativeImbalance, imbalanceGrowth);
 
 	// the force steps without a rebalance force one, regardless of the lost time
 	if (forceSteps_ > 0 && stepsSinceRebalance_ >= forceSteps_)
@@ -244,7 +250,6 @@ bool LoadBalanceMgr::Configure(
 	cutFeedback_ = params.loadBalanceCutFeedback && params.domainDecompMethod == Base::DomainDecompMethod::AABB_Orb;
 	memoryLimit_ = params.loadBalanceMemoryLimit && params.domainDecompMethod == Base::DomainDecompMethod::AABB_Orb;
 	memoryCapacityBytes_ = memoryLimit_ ? Mem::QueryMemoryCapacityBytes() : 0;
-	latestLocalLoad_ = 0.0;
 	workTimeSinceRebalanceNs_ = 0.0;
 	workTimeSquaresSinceRebalance_ = 0.0;
 	N_workTimeSamples_ = 0;
@@ -296,54 +301,23 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 		N_workTimeSamples_ += 1;
 	}
 
-	// evaluate and validate load of this rank
-	bool localOk = true;
-	double localLoad = 0.0;
-	try
+	// integer times reduce exactly in any order, identical on every rank
+	std::array<uint64_t, 3> maxValues
 	{
-		// owned particles weighted like the repartition profile bins
-		localLoad = OwnedParticleWeight(
-			weights_, localSample.N_ownedF, localSample.N_ownedB, localSample.N_ownedR, localSample.ownedNbrCounts);
-		if (!std::isfinite(localLoad) || localLoad < 0.0)
-		{
-			throw std::runtime_error("Load balance weight model produced an invalid rank load.");
-		}
-		latestLocalLoad_ = localLoad;
-	}
-	catch (const std::exception& ex)
-	{
-		if (failMsg) { *failMsg = ex.what(); }
-		localOk = false;
-	}
-
-	// integer loads plus times reduce exactly in any order, identical on every rank
-	// (the last maximum flags a failed evaluation on any rank)
-	std::array<uint64_t, 4> maxValues
-	{
-		localOk ? static_cast<uint64_t>(std::llround(localLoad)) : 0,
 		lastRebalanceNs_,
 		localSample.redistributionTimeNs,
-		localOk ? 0u : 1u
-	};
-	std::array<uint64_t, 2> sumValues
-	{
-		maxValues[0],
 		localSample.workTimeNs
 	};
+	std::array<uint64_t, 1> sumValues{ localSample.workTimeNs };
 	mpiContext.AllReduceMaxSumUint64s(maxValues, sumValues);
-	if (maxValues[3] != 0)
-	{
-		if (failMsg && failMsg->empty())
-		{
-			*failMsg = "Load evaluation failed on another rank.";
-		}
-		return false;
-	}
+
+	// the work times show the current layout once both samples after a rebalance are past
+	const bool isCurrentLayoutSample = evaluationsUntilFollowUp_ == 0;
 
 	// the slowest rank's redistribution into a new layout adds its excess over the average redistribution to the rebalance cost
 	const bool isRebalanceFollowUp = evaluationsUntilFollowUp_ == 1;
 	if (evaluationsUntilFollowUp_ > 0) { evaluationsUntilFollowUp_ -= 1; }
-	const double redistributionNs = static_cast<double>(maxValues[2]);
+	const double redistributionNs = static_cast<double>(maxValues[1]);
 	if (isRebalanceFollowUp)
 	{
 		// plain mean over the first rebalances, until its weight falls to the moving one
@@ -351,7 +325,7 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 		const double rebalanceWeight =
 			std::max(REBALANCE_COST_AVERAGE_WEIGHT, 1.0 / static_cast<double>(N_rebalanceCostSamples_));
 		const double rebalanceCostNs =
-			static_cast<double>(maxValues[1]) + std::max(redistributionNs - redistributionAvgNs_, 0.0);
+			static_cast<double>(maxValues[0]) + std::max(redistributionNs - redistributionAvgNs_, 0.0);
 		rebalanceCostAvgNs_ += rebalanceWeight * (rebalanceCostNs - rebalanceCostAvgNs_);
 	}
 	else if (redistributionNs > 0.0)
@@ -363,22 +337,19 @@ bool LoadBalanceMgr::EvaluateRebalanceTrigger(
 		redistributionAvgNs_ += stepWeight * (redistributionNs - redistributionAvgNs_);
 	}
 
-	// build trigger inputs from the reduced loads plus times
-	const double N_ranks = static_cast<double>(mpiContext.Size());
-	const double meanLoad = static_cast<double>(sumValues[0]) / N_ranks;
-	const double maxLoad = static_cast<double>(maxValues[0]);
-	const double relativeImbalance = meanLoad > 0.0
-		? maxLoad / meanLoad - 1.0
+	// build trigger inputs from the reduced times
+	const double meanWorkTimeNs = static_cast<double>(sumValues[0]) / static_cast<double>(mpiContext.Size());
+	const double maxWorkTimeNs = static_cast<double>(maxValues[2]);
+	const double relativeImbalance = meanWorkTimeNs > 0.0
+		? maxWorkTimeNs / meanWorkTimeNs - 1.0
 		: 0.0;
-	loadByRank_.assign(static_cast<uint64_t>(mpiContext.Size()), meanLoad);
 
 	const LoadBalanceSnapshot snapshot
 	{
 		.step = localSample.step,
-		.meanLoad = meanLoad,
-		.maxLoad = maxLoad,
 		.relativeImbalance = relativeImbalance,
-		.meanWorkTimeNs = static_cast<double>(sumValues[1]) / N_ranks,
+		.isImbalanceKnown = isCurrentLayoutSample && meanWorkTimeNs > 0.0,
+		.meanWorkTimeNs = meanWorkTimeNs,
 		.rebalanceCostNs = rebalanceCostAvgNs_
 	};
 
@@ -404,7 +375,6 @@ bool LoadBalanceMgr::Rebalance(
 {
 	if (failMsg) { failMsg->clear(); }
 	bool localOk = true;
-	const std::vector<double>& loadByRank = loadByRank_;
 	const auto rebalanceStart = std::chrono::steady_clock::now();
 
 	// reduces the domain repartition result across ranks, recording the rebalance time
@@ -448,19 +418,31 @@ bool LoadBalanceMgr::Rebalance(
 	std::vector<RankMemorySample> memory_ByRank;
 	if (memoryLimit_)
 	{
+		// owned particles weighted like the repartition profile bins
+		OwnedNeighborCountSums ownedNbrCounts{};
+		try
+		{
+			distParticleBackend.SumOwnedNeighborCounts(weights_, N_ownedF, N_ownedR, ownedNbrCounts);
+		}
+		catch (const std::exception& ex)
+		{
+			mpiContext.Abort("Failed to sum owned neighbor counts: " + std::string(ex.what()));
+		}
+		const double weightedLoad = OwnedParticleWeight(weights_, N_ownedF, N_ownedB, N_ownedR, ownedNbrCounts);
+
 		const std::vector<int>& nodeId_ByRank = mpiContext.NodeId_ByRank();
 		const bool nodePools = mpiContext.LocalSize() == mpiContext.Size() || !NodeBeginRanksOf(nodeId_ByRank).empty();
 		const double poolBudgetBytes = MEMORY_BUDGET_SHARE * static_cast<double>(memoryCapacityBytes_) /
 			(nodePools ? 1.0 : static_cast<double>(mpiContext.LocalSize()));
 		mpiContext.AllGatherDouble(static_cast<double>(Mem::QueryProcessResidentBytes()), memoryBytes_ByRank_);
-		mpiContext.AllGatherDouble(latestLocalLoad_, latestLoad_ByRank_);
+		mpiContext.AllGatherDouble(weightedLoad, weightedLoad_ByRank_);
 		mpiContext.AllGatherDouble(poolBudgetBytes, poolBudgetBytes_ByRank_);
 		memory_ByRank.resize(memoryBytes_ByRank_.size());
 		for (int rank = 0; rank != mpiContext.Size(); rank++)
 		{
 			memory_ByRank[rank] = {
 				.memoryBytes = memoryBytes_ByRank_[rank],
-				.load = latestLoad_ByRank_[rank],
+				.load = weightedLoad_ByRank_[rank],
 				.poolId = nodePools ? nodeId_ByRank[rank] : rank,
 				.poolBudgetBytes = poolBudgetBytes_ByRank_[rank] };
 		}
@@ -530,6 +512,8 @@ bool LoadBalanceMgr::Rebalance(
 		mpiContext.AllReduceSumUint64s(profile.ownedWeightByUnitB);
 		mpiContext.AllReduceSumUint64s(profile.ownedWeightByUnitR);
 
+		// repartition only validates the rank loads
+		const std::vector<double> loadByRank(static_cast<uint64_t>(mpiContext.Size()), 1.0);
 		domainDecomp.Repartition(profile, loadByRank);
 		if (!domainDecomp.IsValidForRankCount(mpiContext.Size()))
 		{
@@ -550,7 +534,6 @@ Mem::MemUsage LoadBalanceMgr::GetScratchMemoryUsage() const
 {
 	Mem::MemUsage usage{};
 
-	Mem::Add(usage, Mem::MemUsageOf_Vector(loadByRank_));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(repartitionProfile_.ownedWeightByUnitF));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(repartitionProfile_.ownedWeightByUnitB));
 	Mem::Add(usage, Mem::MemUsageOf_Vector(repartitionProfile_.ownedWeightByUnitR));

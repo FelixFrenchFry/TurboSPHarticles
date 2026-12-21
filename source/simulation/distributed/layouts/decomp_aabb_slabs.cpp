@@ -106,7 +106,7 @@ void Decomp_AABB_Slabs::Repartition(
 			"does not match the current layout.");
 	}
 
-	// validate rank loads supplied to the trigger
+	// validate the rank load values
 	for (const double load : loadByRank)
 	{
 		if (!std::isfinite(load) || load < 0.0)
