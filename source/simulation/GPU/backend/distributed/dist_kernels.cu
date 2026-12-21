@@ -36,10 +36,18 @@ namespace GPU
 		const uint32_t N_moves,
 		// destinations (compacted in place)
 		uint64_t* __restrict__ idF,
-		float* __restrict__ xPosF, float* __restrict__ yPosF, float* __restrict__ zPosF,
-		float* __restrict__ xVelF, float* __restrict__ yVelF, float* __restrict__ zVelF,
-		float* __restrict__ xVelPredF, float* __restrict__ yVelPredF, float* __restrict__ zVelPredF,
-		float* __restrict__ xAccPressF, float* __restrict__ yAccPressF, float* __restrict__ zAccPressF,
+		float* __restrict__ xPosF,
+		float* __restrict__ yPosF,
+		float* __restrict__ zPosF,
+		float* __restrict__ xVelF,
+		float* __restrict__ yVelF,
+		float* __restrict__ zVelF,
+		float* __restrict__ xVelPredF,
+		float* __restrict__ yVelPredF,
+		float* __restrict__ zVelPredF,
+		float* __restrict__ xAccPressF,
+		float* __restrict__ yAccPressF,
+		float* __restrict__ zAccPressF,
 		float* __restrict__ sourceTermF,
 		float* __restrict__ diagElemF,
 		float* __restrict__ pressureF,
@@ -76,7 +84,9 @@ namespace GPU
 		const uint32_t N_moves,
 		// destinations (compacted in place)
 		uint64_t* __restrict__ idB,
-		float* __restrict__ xPosB, float* __restrict__ yPosB, float* __restrict__ zPosB,
+		float* __restrict__ xPosB,
+		float* __restrict__ yPosB,
+		float* __restrict__ zPosB,
 		float* __restrict__ volB,
 		float* __restrict__ psiB)
 	{
@@ -101,7 +111,9 @@ namespace GPU
 		// destinations (compacted in place)
 		uint64_t* __restrict__ idR,
 		uint32_t* __restrict__ bodyIdR,
-		float* __restrict__ xPosRelR, float* __restrict__ yPosRelR, float* __restrict__ zPosRelR,
+		float* __restrict__ xPosRelR,
+		float* __restrict__ yPosRelR,
+		float* __restrict__ zPosRelR,
 		float* __restrict__ volR,
 		float* __restrict__ psiR)
 	{
@@ -401,7 +413,9 @@ namespace GPU
 	__global__
 	void K_ClassifyOwnedParticleRoutes(
 		const DomainDecompLookupDevice domainDecomp,
-		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
+		const float* __restrict__ xPos,
+		const float* __restrict__ yPos,
+		const float* __restrict__ zPos,
 		const uint32_t N_owned,
 		const int rank,
 		const float ownedMinX, const float ownedMinY, const float ownedMinZ,
@@ -470,7 +484,9 @@ namespace GPU
 	__global__
 	void K_FillOwnedParticleHaloRoutes(
 		const DomainDecompLookupDevice domainDecomp,
-		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
+		const float* __restrict__ xPos,
+		const float* __restrict__ yPos,
+		const float* __restrict__ zPos,
 		const int* __restrict__ ownerRank_ByOwnedIdx,
 		const uint32_t* __restrict__ outerLocalIdxs,
 		const uint32_t N_outer,
@@ -593,7 +609,9 @@ namespace GPU
 
 	__global__
 	void K_AccumulateRepartitionProfile(
-		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
+		const float* __restrict__ xPos,
+		const float* __restrict__ yPos,
+		const float* __restrict__ zPos,
 		const uint32_t N,
 		const Dist::ParticleWeightView weights,
 		const float minX, const float minY, const float minZ,
@@ -632,7 +650,9 @@ namespace GPU
 
 	__global__
 	void K_AccumulateOrbLevelProfile(
-		const float* __restrict__ xPos, const float* __restrict__ yPos, const float* __restrict__ zPos,
+		const float* __restrict__ xPos,
+		const float* __restrict__ yPos,
+		const float* __restrict__ zPos,
 		const uint32_t N,
 		const Dist::DomainDecompLookupOrbNode* __restrict__ nodes,
 		const uint8_t* __restrict__ depth_ByNode,
@@ -698,8 +718,12 @@ namespace GPU
 		const uint32_t* __restrict__ segmentBegins,
 		const uint32_t N_segments,
 		const uint64_t* __restrict__ idF,
-		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
-		const float* __restrict__ xVelF, const float* __restrict__ yVelF, const float* __restrict__ zVelF,
+		const float* __restrict__ xPosF,
+		const float* __restrict__ yPosF,
+		const float* __restrict__ zPosF,
+		const float* __restrict__ xVelF,
+		const float* __restrict__ yVelF,
+		const float* __restrict__ zVelF,
 		const float* __restrict__ pressureF,
 		// destinations
 		uint64_t* __restrict__ ids,
@@ -733,8 +757,12 @@ namespace GPU
 		const uint32_t appendBegin,
 		// destinations
 		uint64_t* __restrict__ idF,
-		float* __restrict__ xPosF, float* __restrict__ yPosF, float* __restrict__ zPosF,
-		float* __restrict__ xVelF, float* __restrict__ yVelF, float* __restrict__ zVelF,
+		float* __restrict__ xPosF,
+		float* __restrict__ yPosF,
+		float* __restrict__ zPosF,
+		float* __restrict__ xVelF,
+		float* __restrict__ yVelF,
+		float* __restrict__ zVelF,
 		float* __restrict__ pressureF)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -758,7 +786,9 @@ namespace GPU
 		const uint32_t* __restrict__ segmentBegins,
 		const uint32_t N_segments,
 		const uint64_t* __restrict__ idB,
-		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ xPosB,
+		const float* __restrict__ yPosB,
+		const float* __restrict__ zPosB,
 		const float* __restrict__ volB,
 		const float* __restrict__ psiB,
 		// destinations
@@ -791,7 +821,9 @@ namespace GPU
 		const uint32_t appendBegin,
 		// destinations
 		uint64_t* __restrict__ idB,
-		float* __restrict__ xPosB, float* __restrict__ yPosB, float* __restrict__ zPosB,
+		float* __restrict__ xPosB,
+		float* __restrict__ yPosB,
+		float* __restrict__ zPosB,
 		float* __restrict__ volB,
 		float* __restrict__ psiB)
 	{
@@ -815,7 +847,9 @@ namespace GPU
 		const uint32_t N_segments,
 		const uint64_t* __restrict__ idR,
 		const uint32_t* __restrict__ bodyIdR,
-		const float* __restrict__ xPosRelR, const float* __restrict__ yPosRelR, const float* __restrict__ zPosRelR,
+		const float* __restrict__ xPosRelR,
+		const float* __restrict__ yPosRelR,
+		const float* __restrict__ zPosRelR,
 		const float* __restrict__ volR,
 		const float* __restrict__ psiR,
 		// destinations
@@ -850,7 +884,9 @@ namespace GPU
 		// destinations
 		uint64_t* __restrict__ idR,
 		uint32_t* __restrict__ bodyIdR,
-		float* __restrict__ xPosRelR, float* __restrict__ yPosRelR, float* __restrict__ zPosRelR,
+		float* __restrict__ xPosRelR,
+		float* __restrict__ yPosRelR,
+		float* __restrict__ zPosRelR,
 		float* __restrict__ volR,
 		float* __restrict__ psiR)
 	{
@@ -874,7 +910,9 @@ namespace GPU
 	__global__
 	void K_CountFluidSyncSendEntries(
 		const FluidSolverSyncListDevice syncList,
-		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
+		const float* __restrict__ xPosF,
+		const float* __restrict__ yPosF,
+		const float* __restrict__ zPosF,
 		const uint32_t N_ownedF,
 		// destinations
 		uint32_t* __restrict__ sendEntryCount_ByOwnedIdx)
@@ -917,7 +955,9 @@ namespace GPU
 	__global__
 	void K_FillFluidSyncSendEntries(
 		const FluidSolverSyncListDevice syncList,
-		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
+		const float* __restrict__ xPosF,
+		const float* __restrict__ yPosF,
+		const float* __restrict__ zPosF,
 		const uint64_t* __restrict__ idF,
 		const uint32_t* __restrict__ outerLocalIdxs,
 		const uint32_t N_outerF,
@@ -989,7 +1029,9 @@ namespace GPU
 	__global__
 	void K_CountFluidSyncRecvEntries(
 		const FluidSolverSyncListDevice syncList,
-		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
+		const float* __restrict__ xPosF,
+		const float* __restrict__ yPosF,
+		const float* __restrict__ zPosF,
 		const uint32_t N_ownedF,
 		const uint32_t N_haloF,
 		// destinations
@@ -1033,7 +1075,9 @@ namespace GPU
 	__global__
 	void K_FillFluidSyncRecvEntries(
 		const FluidSolverSyncListDevice syncList,
-		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
+		const float* __restrict__ xPosF,
+		const float* __restrict__ yPosF,
+		const float* __restrict__ zPosF,
 		const uint64_t* __restrict__ idF,
 		const uint32_t N_ownedF,
 		const uint32_t N_haloF,

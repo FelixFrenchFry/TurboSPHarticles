@@ -268,18 +268,30 @@ namespace GPU
 	__global__
 	void K_UpdateRigidParticles(
 		const uint32_t* __restrict__ bodyIdR,
-		const float* __restrict__ xPosRelR, const float* __restrict__ yPosRelR, const float* __restrict__ zPosRelR,
-		const float* __restrict__ xCMRB, const float* __restrict__ yCMRB, const float* __restrict__ zCMRB,
-		const float* __restrict__ xVelRB, const float* __restrict__ yVelRB, const float* __restrict__ zVelRB,
-		const float* __restrict__ xOmegaRB, const float* __restrict__ yOmegaRB, const float* __restrict__ zOmegaRB,
+		const float* __restrict__ xPosRelR,
+		const float* __restrict__ yPosRelR,
+		const float* __restrict__ zPosRelR,
+		const float* __restrict__ xCMRB,
+		const float* __restrict__ yCMRB,
+		const float* __restrict__ zCMRB,
+		const float* __restrict__ xVelRB,
+		const float* __restrict__ yVelRB,
+		const float* __restrict__ zVelRB,
+		const float* __restrict__ xOmegaRB,
+		const float* __restrict__ yOmegaRB,
+		const float* __restrict__ zOmegaRB,
 		const float* __restrict__ a00RB, const float* __restrict__ a01RB, const float* __restrict__ a02RB,
 		const float* __restrict__ a10RB, const float* __restrict__ a11RB, const float* __restrict__ a12RB,
 		const float* __restrict__ a20RB, const float* __restrict__ a21RB, const float* __restrict__ a22RB,
 		const bool predicted,
 		const uint32_t N_R, const uint32_t N_RB,
 		// destinations
-		float* __restrict__ xPosR, float* __restrict__ yPosR, float* __restrict__ zPosR,
-		float* __restrict__ xVelR, float* __restrict__ yVelR, float* __restrict__ zVelR)
+		float* __restrict__ xPosR,
+		float* __restrict__ yPosR,
+		float* __restrict__ zPosR,
+		float* __restrict__ xVelR,
+		float* __restrict__ yVelR,
+		float* __restrict__ zVelR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_R) { return; }
@@ -314,13 +326,19 @@ namespace GPU
 		const float* __restrict__ massRB,
 		const float* __restrict__ massInvRB,
 		const float xGravity, const float yGravity, const float zGravity,
-		const float* __restrict__ xVelRB, const float* __restrict__ yVelRB, const float* __restrict__ zVelRB,
+		const float* __restrict__ xVelRB,
+		const float* __restrict__ yVelRB,
+		const float* __restrict__ zVelRB,
 		const uint32_t* __restrict__ thrustAxisRB, const float* __restrict__ targetVelRB, const float* __restrict__ maxThrustAccelRB,
 		const bool addThrust, const float timeStep,
 		const uint32_t N_RB,
 		// destinations
-		float* __restrict__ xForceRB, float* __restrict__ yForceRB, float* __restrict__ zForceRB,
-		float* __restrict__ xTorqueRB, float* __restrict__ yTorqueRB, float* __restrict__ zTorqueRB)
+		float* __restrict__ xForceRB,
+		float* __restrict__ yForceRB,
+		float* __restrict__ zForceRB,
+		float* __restrict__ xTorqueRB,
+		float* __restrict__ yTorqueRB,
+		float* __restrict__ zTorqueRB)
 	{
 		const uint32_t bodyIdx = blockIdx.x * blockDim.x + threadIdx.x;
 		if (bodyIdx >= N_RB) { return; }
@@ -352,10 +370,18 @@ namespace GPU
 
 	__global__
 	void K_AccumulateRigidParticleNonPressureForces(
-		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
-		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
-		const float* __restrict__ xVelF, const float* __restrict__ yVelF, const float* __restrict__ zVelF,
-		const float* __restrict__ xVelR, const float* __restrict__ yVelR, const float* __restrict__ zVelR,
+		const float* __restrict__ xPosF,
+		const float* __restrict__ yPosF,
+		const float* __restrict__ zPosF,
+		const float* __restrict__ xPosR,
+		const float* __restrict__ yPosR,
+		const float* __restrict__ zPosR,
+		const float* __restrict__ xVelF,
+		const float* __restrict__ yVelF,
+		const float* __restrict__ zVelF,
+		const float* __restrict__ xVelR,
+		const float* __restrict__ yVelR,
+		const float* __restrict__ zVelR,
 		const float* __restrict__ volR,
 		const uint16_t* __restrict__ nbrCountRF,
 		const uint64_t* __restrict__ nbrChunkOffsetsRF,
@@ -371,7 +397,9 @@ namespace GPU
 		const float viscosityB,
 		const uint32_t N_R,
 		// destinations
-		float* __restrict__ xForceR, float* __restrict__ yForceR, float* __restrict__ zForceR)
+		float* __restrict__ xForceR,
+		float* __restrict__ yForceR,
+		float* __restrict__ zForceR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_R) { return; }
@@ -424,8 +452,12 @@ namespace GPU
 
 	__global__
 	void K_AccumulateRigidParticlePressureForces(
-		const float* __restrict__ xPosF, const float* __restrict__ yPosF, const float* __restrict__ zPosF,
-		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
+		const float* __restrict__ xPosF,
+		const float* __restrict__ yPosF,
+		const float* __restrict__ zPosF,
+		const float* __restrict__ xPosR,
+		const float* __restrict__ yPosR,
+		const float* __restrict__ zPosR,
 		const float* __restrict__ pressureF,
 		const float* __restrict__ psiR,
 		const uint16_t* __restrict__ nbrCountRF,
@@ -442,7 +474,9 @@ namespace GPU
 		const float pressGamma,
 		const uint32_t N_R,
 		// destinations
-		float* __restrict__ xForceR, float* __restrict__ yForceR, float* __restrict__ zForceR)
+		float* __restrict__ xForceR,
+		float* __restrict__ yForceR,
+		float* __restrict__ zForceR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_R) { return; }
@@ -629,8 +663,12 @@ namespace GPU
 		const uint32_t N_RB,
 		const uint32_t N_slots,
 		// destinations
-		float* __restrict__ xForceRB, float* __restrict__ yForceRB, float* __restrict__ zForceRB,
-		float* __restrict__ xTorqueRB, float* __restrict__ yTorqueRB, float* __restrict__ zTorqueRB)
+		float* __restrict__ xForceRB,
+		float* __restrict__ yForceRB,
+		float* __restrict__ zForceRB,
+		float* __restrict__ xTorqueRB,
+		float* __restrict__ yTorqueRB,
+		float* __restrict__ zTorqueRB)
 	{
 		const uint32_t bodyIdx = blockIdx.x * blockDim.x + threadIdx.x;
 		if (bodyIdx >= N_RB) { return; }
@@ -666,11 +704,21 @@ namespace GPU
 
 	__global__
 	void K_PredictRigidBodies(
-		const float* __restrict__ xVelRB, const float* __restrict__ yVelRB, const float* __restrict__ zVelRB,
-		const float* __restrict__ xOmegaRB, const float* __restrict__ yOmegaRB, const float* __restrict__ zOmegaRB,
-		const float* __restrict__ xAngMomRB, const float* __restrict__ yAngMomRB, const float* __restrict__ zAngMomRB,
-		const float* __restrict__ xForceRB, const float* __restrict__ yForceRB, const float* __restrict__ zForceRB,
-		const float* __restrict__ xTorqueRB, const float* __restrict__ yTorqueRB, const float* __restrict__ zTorqueRB,
+		const float* __restrict__ xVelRB,
+		const float* __restrict__ yVelRB,
+		const float* __restrict__ zVelRB,
+		const float* __restrict__ xOmegaRB,
+		const float* __restrict__ yOmegaRB,
+		const float* __restrict__ zOmegaRB,
+		const float* __restrict__ xAngMomRB,
+		const float* __restrict__ yAngMomRB,
+		const float* __restrict__ zAngMomRB,
+		const float* __restrict__ xForceRB,
+		const float* __restrict__ yForceRB,
+		const float* __restrict__ zForceRB,
+		const float* __restrict__ xTorqueRB,
+		const float* __restrict__ yTorqueRB,
+		const float* __restrict__ zTorqueRB,
 		const float* __restrict__ a00RB, const float* __restrict__ a01RB, const float* __restrict__ a02RB,
 		const float* __restrict__ a10RB, const float* __restrict__ a11RB, const float* __restrict__ a12RB,
 		const float* __restrict__ a20RB, const float* __restrict__ a21RB, const float* __restrict__ a22RB,
@@ -682,9 +730,15 @@ namespace GPU
 		const float timeStep,
 		const uint32_t N_RB,
 		// destinations
-		float* __restrict__ xVelPredRB, float* __restrict__ yVelPredRB, float* __restrict__ zVelPredRB,
-		float* __restrict__ xOmegaPredRB, float* __restrict__ yOmegaPredRB, float* __restrict__ zOmegaPredRB,
-		float* __restrict__ xAngMomPredRB, float* __restrict__ yAngMomPredRB, float* __restrict__ zAngMomPredRB)
+		float* __restrict__ xVelPredRB,
+		float* __restrict__ yVelPredRB,
+		float* __restrict__ zVelPredRB,
+		float* __restrict__ xOmegaPredRB,
+		float* __restrict__ yOmegaPredRB,
+		float* __restrict__ zOmegaPredRB,
+		float* __restrict__ xAngMomPredRB,
+		float* __restrict__ yAngMomPredRB,
+		float* __restrict__ zAngMomPredRB)
 	{
 		const uint32_t bodyIdx = blockIdx.x * blockDim.x + threadIdx.x;
 		if (bodyIdx >= N_RB) { return; }
@@ -761,16 +815,30 @@ namespace GPU
 
 	__global__
 	void K_IntegrateRigidBodies(
-		const float* __restrict__ xVelPredRB, const float* __restrict__ yVelPredRB, const float* __restrict__ zVelPredRB,
-		const float* __restrict__ xOmegaPredRB, const float* __restrict__ yOmegaPredRB, const float* __restrict__ zOmegaPredRB,
-		const float* __restrict__ xAngMomPredRB, const float* __restrict__ yAngMomPredRB, const float* __restrict__ zAngMomPredRB,
+		const float* __restrict__ xVelPredRB,
+		const float* __restrict__ yVelPredRB,
+		const float* __restrict__ zVelPredRB,
+		const float* __restrict__ xOmegaPredRB,
+		const float* __restrict__ yOmegaPredRB,
+		const float* __restrict__ zOmegaPredRB,
+		const float* __restrict__ xAngMomPredRB,
+		const float* __restrict__ yAngMomPredRB,
+		const float* __restrict__ zAngMomPredRB,
 		const float timeStep,
 		const uint32_t N_RB,
 		// destinations
-		float* __restrict__ xCMRB, float* __restrict__ yCMRB, float* __restrict__ zCMRB,
-		float* __restrict__ xVelRB, float* __restrict__ yVelRB, float* __restrict__ zVelRB,
-		float* __restrict__ xOmegaRB, float* __restrict__ yOmegaRB, float* __restrict__ zOmegaRB,
-		float* __restrict__ xAngMomRB, float* __restrict__ yAngMomRB, float* __restrict__ zAngMomRB,
+		float* __restrict__ xCMRB,
+		float* __restrict__ yCMRB,
+		float* __restrict__ zCMRB,
+		float* __restrict__ xVelRB,
+		float* __restrict__ yVelRB,
+		float* __restrict__ zVelRB,
+		float* __restrict__ xOmegaRB,
+		float* __restrict__ yOmegaRB,
+		float* __restrict__ zOmegaRB,
+		float* __restrict__ xAngMomRB,
+		float* __restrict__ yAngMomRB,
+		float* __restrict__ zAngMomRB,
 		float* __restrict__ a00RB, float* __restrict__ a01RB, float* __restrict__ a02RB,
 		float* __restrict__ a10RB, float* __restrict__ a11RB, float* __restrict__ a12RB,
 		float* __restrict__ a20RB, float* __restrict__ a21RB, float* __restrict__ a22RB,
@@ -952,14 +1020,18 @@ namespace GPU
 
 	__global__
 	void K_RigidContactGeometryParticles(
-		const float* __restrict__ xPosRelR, const float* __restrict__ yPosRelR, const float* __restrict__ zPosRelR,
+		const float* __restrict__ xPosRelR,
+		const float* __restrict__ yPosRelR,
+		const float* __restrict__ zPosRelR,
 		const uint32_t* __restrict__ bodyIdR,
 		const float* __restrict__ a00RB, const float* __restrict__ a01RB, const float* __restrict__ a02RB,
 		const float* __restrict__ a10RB, const float* __restrict__ a11RB, const float* __restrict__ a12RB,
 		const float* __restrict__ a20RB, const float* __restrict__ a21RB, const float* __restrict__ a22RB,
 		const uint32_t N_R,
 		// destinations
-		float* __restrict__ xPosRelWorldR, float* __restrict__ yPosRelWorldR, float* __restrict__ zPosRelWorldR)
+		float* __restrict__ xPosRelWorldR,
+		float* __restrict__ yPosRelWorldR,
+		float* __restrict__ zPosRelWorldR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_R) { return; }
@@ -974,11 +1046,17 @@ namespace GPU
 	__global__
 	void K_RigidContactDensityAndDiagonal(
 		const bool boundary,
-		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
-		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ xPosR,
+		const float* __restrict__ yPosR,
+		const float* __restrict__ zPosR,
+		const float* __restrict__ xPosB,
+		const float* __restrict__ yPosB,
+		const float* __restrict__ zPosB,
 		const float* __restrict__ volR,
 		const float* __restrict__ volB,
-		const float* __restrict__ xPosRelWorldR, const float* __restrict__ yPosRelWorldR, const float* __restrict__ zPosRelWorldR,
+		const float* __restrict__ xPosRelWorldR,
+		const float* __restrict__ yPosRelWorldR,
+		const float* __restrict__ zPosRelWorldR,
 		const uint32_t* __restrict__ bodyIdR,
 		const float* __restrict__ massInvRB,
 		const float* __restrict__ iWorldInv00RB, const float* __restrict__ iWorldInv01RB, const float* __restrict__ iWorldInv02RB,
@@ -1159,8 +1237,12 @@ namespace GPU
 
 	__global__
 	void K_RigidContactPressureForces(
-		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
-		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ xPosR,
+		const float* __restrict__ yPosR,
+		const float* __restrict__ zPosR,
+		const float* __restrict__ xPosB,
+		const float* __restrict__ yPosB,
+		const float* __restrict__ zPosB,
 		const float* __restrict__ volR,
 		const float* __restrict__ volB,
 		const float* __restrict__ densityContactR,
@@ -1173,7 +1255,9 @@ namespace GPU
 		const float cubicSplineAlpha,
 		const uint32_t N_R,
 		// destinations
-		float* __restrict__ xForceContactR, float* __restrict__ yForceContactR, float* __restrict__ zForceContactR)
+		float* __restrict__ xForceContactR,
+		float* __restrict__ yForceContactR,
+		float* __restrict__ zForceContactR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_R) { return; }
@@ -1202,18 +1286,26 @@ namespace GPU
 
 	__global__
 	void K_RigidContactParticleVelocities(
-		const float* __restrict__ xPosRelWorldR, const float* __restrict__ yPosRelWorldR, const float* __restrict__ zPosRelWorldR,
+		const float* __restrict__ xPosRelWorldR,
+		const float* __restrict__ yPosRelWorldR,
+		const float* __restrict__ zPosRelWorldR,
 		const uint32_t* __restrict__ bodyIdR,
 		const float* __restrict__ massInvRB,
 		const float* __restrict__ iWorldInv00RB, const float* __restrict__ iWorldInv01RB, const float* __restrict__ iWorldInv02RB,
 		const float* __restrict__ iWorldInv10RB, const float* __restrict__ iWorldInv11RB, const float* __restrict__ iWorldInv12RB,
 		const float* __restrict__ iWorldInv20RB, const float* __restrict__ iWorldInv21RB, const float* __restrict__ iWorldInv22RB,
-		const float* __restrict__ xForceContactRB, const float* __restrict__ yForceContactRB, const float* __restrict__ zForceContactRB,
-		const float* __restrict__ xTorqueContactRB, const float* __restrict__ yTorqueContactRB, const float* __restrict__ zTorqueContactRB,
+		const float* __restrict__ xForceContactRB,
+		const float* __restrict__ yForceContactRB,
+		const float* __restrict__ zForceContactRB,
+		const float* __restrict__ xTorqueContactRB,
+		const float* __restrict__ yTorqueContactRB,
+		const float* __restrict__ zTorqueContactRB,
 		const float timeStep,
 		const uint32_t N_R,
 		// destinations
-		float* __restrict__ xVelContactR, float* __restrict__ yVelContactR, float* __restrict__ zVelContactR)
+		float* __restrict__ xVelContactR,
+		float* __restrict__ yVelContactR,
+		float* __restrict__ zVelContactR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_R) { return; }
@@ -1230,13 +1322,39 @@ namespace GPU
 	}
 
 	__global__
+	void K_RigidParticlePressureAccelerations(
+		const float* __restrict__ xVelContactR,
+		const float* __restrict__ yVelContactR,
+		const float* __restrict__ zVelContactR,
+		const float timeStepInv,
+		const uint32_t N_R,
+		// destinations
+		float* __restrict__ xAccPressR,
+		float* __restrict__ yAccPressR,
+		float* __restrict__ zAccPressR)
+	{
+		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+		if (i >= N_R) { return; }
+
+		xAccPressR[i] = xVelContactR[i] * timeStepInv;
+		yAccPressR[i] = yVelContactR[i] * timeStepInv;
+		zAccPressR[i] = zVelContactR[i] * timeStepInv;
+	}
+
+	__global__
 	void K_RigidContactDensityError(
 		const bool boundary,
-		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
-		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ xPosR,
+		const float* __restrict__ yPosR,
+		const float* __restrict__ zPosR,
+		const float* __restrict__ xPosB,
+		const float* __restrict__ yPosB,
+		const float* __restrict__ zPosB,
 		const float* __restrict__ volR,
 		const float* __restrict__ volB,
-		const float* __restrict__ xVelR, const float* __restrict__ yVelR, const float* __restrict__ zVelR,
+		const float* __restrict__ xVelR,
+		const float* __restrict__ yVelR,
+		const float* __restrict__ zVelR,
 		const float* __restrict__ source,
 		const float* __restrict__ pressure,
 		const float* __restrict__ diagonal,
@@ -1364,17 +1482,27 @@ namespace GPU
 
 	__global__
 	void K_RigidContactFrictionForces(
-		const float* __restrict__ xPosR, const float* __restrict__ yPosR, const float* __restrict__ zPosR,
-		const float* __restrict__ xPosB, const float* __restrict__ yPosB, const float* __restrict__ zPosB,
+		const float* __restrict__ xPosR,
+		const float* __restrict__ yPosR,
+		const float* __restrict__ zPosR,
+		const float* __restrict__ xPosB,
+		const float* __restrict__ yPosB,
+		const float* __restrict__ zPosB,
 		const float* __restrict__ volR,
 		const float* __restrict__ volB,
 		const float* __restrict__ densityContactR,
 		const float* __restrict__ densityContactB,
 		const float* __restrict__ pressureContactR,
 		const float* __restrict__ pressureContactB,
-		const float* __restrict__ xVelPredR, const float* __restrict__ yVelPredR, const float* __restrict__ zVelPredR,
-		const float* __restrict__ xVelContactR, const float* __restrict__ yVelContactR, const float* __restrict__ zVelContactR,
-		const float* __restrict__ xPosRelWorldR, const float* __restrict__ yPosRelWorldR, const float* __restrict__ zPosRelWorldR,
+		const float* __restrict__ xVelPredR,
+		const float* __restrict__ yVelPredR,
+		const float* __restrict__ zVelPredR,
+		const float* __restrict__ xVelContactR,
+		const float* __restrict__ yVelContactR,
+		const float* __restrict__ zVelContactR,
+		const float* __restrict__ xPosRelWorldR,
+		const float* __restrict__ yPosRelWorldR,
+		const float* __restrict__ zPosRelWorldR,
 		const uint32_t* __restrict__ bodyIdR,
 		const float* __restrict__ massInvRB,
 		const float* __restrict__ iWorldInv00RB, const float* __restrict__ iWorldInv01RB, const float* __restrict__ iWorldInv02RB,
@@ -1389,7 +1517,9 @@ namespace GPU
 		const float timeStep,
 		const uint32_t N_R,
 		// destinations
-		float* __restrict__ xForceContactR, float* __restrict__ yForceContactR, float* __restrict__ zForceContactR)
+		float* __restrict__ xForceContactR,
+		float* __restrict__ yForceContactR,
+		float* __restrict__ zForceContactR)
 	{
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_R) { return; }
@@ -1466,12 +1596,20 @@ namespace GPU
 
 	__global__
 	void K_AddRigidContactLoads(
-		const float* __restrict__ xForceContactRB, const float* __restrict__ yForceContactRB, const float* __restrict__ zForceContactRB,
-		const float* __restrict__ xTorqueContactRB, const float* __restrict__ yTorqueContactRB, const float* __restrict__ zTorqueContactRB,
+		const float* __restrict__ xForceContactRB,
+		const float* __restrict__ yForceContactRB,
+		const float* __restrict__ zForceContactRB,
+		const float* __restrict__ xTorqueContactRB,
+		const float* __restrict__ yTorqueContactRB,
+		const float* __restrict__ zTorqueContactRB,
 		const uint32_t N_RB,
 		// destinations
-		float* __restrict__ xForceRB, float* __restrict__ yForceRB, float* __restrict__ zForceRB,
-		float* __restrict__ xTorqueRB, float* __restrict__ yTorqueRB, float* __restrict__ zTorqueRB)
+		float* __restrict__ xForceRB,
+		float* __restrict__ yForceRB,
+		float* __restrict__ zForceRB,
+		float* __restrict__ xTorqueRB,
+		float* __restrict__ yTorqueRB,
+		float* __restrict__ zTorqueRB)
 	{
 		const uint32_t bodyIdx = blockIdx.x * blockDim.x + threadIdx.x;
 		if (bodyIdx >= N_RB) { return; }
@@ -2084,6 +2222,23 @@ namespace GPU
 			timeStep, N_R,
 			xVelContactR, yVelContactR, zVelContactR);
 		GPU::CheckLastKernel("K_RigidContactParticleVelocities()");
+	}
+
+	void Launch_RigidParticlePressureAccelerations(
+		const float* xVelContactR, const float* yVelContactR, const float* zVelContactR,
+		const float timeStepInv,
+		const uint32_t N_R,
+		cudaStream_t stream,
+		// destinations
+		float* xAccPressR, float* yAccPressR, float* zAccPressR)
+	{
+		if (N_R == 0) { return; }
+
+		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
+		K_RigidParticlePressureAccelerations<<<(N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+			xVelContactR, yVelContactR, zVelContactR, timeStepInv, N_R,
+			xAccPressR, yAccPressR, zAccPressR);
+		GPU::CheckLastKernel("K_RigidParticlePressureAccelerations()");
 	}
 
 	uint32_t RigidContactDensityErrorPartialCount(const uint32_t N_R, const uint32_t N_B)

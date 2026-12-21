@@ -120,6 +120,9 @@ void SimBackend_CPU::PullFromUniversalSimState(
 	xForceContactR_.clear();
 	yForceContactR_.clear();
 	zForceContactR_.clear();
+	xAccPressR_.clear();
+	yAccPressR_.clear();
+	zAccPressR_.clear();
 	densityContactR_.clear();
 	diagElemContactR_.clear();
 	pressureContactR_.clear();
@@ -886,6 +889,9 @@ void SimBackend_CPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_Vector(xForceContactR_));
 		Add(usage, MemUsageOf_Vector(yForceContactR_));
 		Add(usage, MemUsageOf_Vector(zForceContactR_));
+		Add(usage, MemUsageOf_Vector(xAccPressR_));
+		Add(usage, MemUsageOf_Vector(yAccPressR_));
+		Add(usage, MemUsageOf_Vector(zAccPressR_));
 		Add(usage, MemUsageOf_Vector(densityContactR_));
 		Add(usage, MemUsageOf_Vector(diagElemContactR_));
 		Add(usage, MemUsageOf_Vector(pressureContactR_));

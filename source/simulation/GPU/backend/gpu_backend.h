@@ -158,6 +158,7 @@ namespace Sim
 		DeviceBuffer<uint64_t> offsetsBR;
 		DeviceBuffer<uint32_t> indicesBR; // rigid particle local indices
 		DeviceBuffer<uint32_t> sortKeysBR;
+		uint32_t N_contactB = 0; // boundary particles with rigid neighbors in the current step
 	};
 
 	// device copy of a domain decomp lookup, all of its arrays packed back to back in one buffer
@@ -390,6 +391,7 @@ namespace Sim
 		DeviceBuffer<float> d_xPosRelWorldR_, d_yPosRelWorldR_, d_zPosRelWorldR_;
 		DeviceBuffer<float> d_xVelContactR_, d_yVelContactR_, d_zVelContactR_;
 		DeviceBuffer<float> d_xForceContactR_, d_yForceContactR_, d_zForceContactR_;
+		DeviceBuffer<float> d_xAccPressR_, d_yAccPressR_, d_zAccPressR_; // pressure accelerations of interlinked coupling
 		DeviceBuffer<float> d_densityContactR_;
 		DeviceBuffer<float> d_diagElemContactR_;
 		DeviceBuffer<float> d_pressureContactR_;
@@ -415,6 +417,7 @@ namespace Sim
 		DeviceBuffer<double> d_rigidContactDensityErrorPartials_;
 		DeviceBuffer<double> d_rigidContactDensityErrorSum_;
 		DeviceBuffer<uint32_t> d_rigidContactErrorFlags_;
+		bool hasRigidContacts_ = false; // rigid particles have rigid or boundary contact neighbors in the step
 
 		// rigid bodies
 		DeviceBuffer<uint32_t> d_idRB_;
@@ -643,6 +646,14 @@ namespace Sim
 		// pinned host copy of the error sums, read back while the next pressure acceleration runs
 		PressureSolveErrorSums* h_pressureSolveErrorSums_ = nullptr;
 		cudaEvent_t errorSumsReadback_ = nullptr;
+		// pinned host copy of the device sums behind the contact report
+		struct RigidContactReadback
+		{
+			double errorSum = 0.0;
+			unsigned long long N_contacts = 0;
+			uint32_t errorFlags = 0;
+		};
+		RigidContactReadback* h_rigidContactReadback_ = nullptr;
 
 		// re-usable host staging buffers for export snapshot packing
 		// (reduces per-export allocations and allocator overhead)
@@ -676,11 +687,46 @@ namespace Sim
 		// pack rigid body state metadata into host snapshot (for both CUDA-OpenGL interop path and otherwise)
 		void PackVisualRigidBodyState(Sync::VisualSnapshot& snap) const;
 
+		// --- [ rigid bodies ] ----------------------------------------------------------------------
+
 		void UpdateRigidParticles(bool predicted = false);
+
 		void PredictRigidBodies(float timeStep);
+
 		void PredictRigidParticleVelocities();
+
 		void IntegrateRigidBodies(float timeStep);
+
+		// --- [ rigid contacts ] --------------------------------------------------------------------
+
 		void SolveRigidContacts(const SimParams& params);
+
+		// builds the contact work of the step with its source term, returns false without any rigid contact
+		bool PrepareRigidContacts(const SimParams& params);
+
+		// one contact iteration up to the device error sum, interlinked with fluid pressure loads plus accelerations
+		void IterateRigidContacts(const SimParams& params, bool interlinked);
+
+		// one relaxed Jacobi update of the contact pressures
+		void UpdateRigidContactPressures();
+
+		// sets the final contact loads plus their friction forces, then adds them to the body loads
+		void FinishRigidContacts(const SimParams& params, bool previouslyConverged);
+
+		// sets the contact loads of the current contact pressures, then the rigid particle velocity changes they cause
+		void ComputeRigidContactLoads(const SimParams& params, bool addFluidPressureForces);
+
+		// sets the contact density errors of the predicted or the contact velocities, sums them on the device
+		void ComputeRigidContactDensityError(const SimParams& params, bool predicted);
+
+		// queues the host copy of the device sums behind the contact report
+		void QueueRigidContactReportReadback();
+
+		// sets the contact report from the host copy, once the stream has passed the queued readback
+		void ReadRigidContactReport(const SimParams& params);
+
+		// device pointers of the contact neighbor lists of the step
+		GPU::RigidBoundaryContactNeighbors ViewRigidBoundaryContactNeighbors();
 
 		// reserves the redistribution growth slack of every fluid field before the first distributed step
 		void ReserveFluidParticleFieldsForRedistribution();

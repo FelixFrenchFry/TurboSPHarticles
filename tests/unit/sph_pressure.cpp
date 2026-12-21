@@ -369,6 +369,7 @@ namespace
 				positions_[1][0].data(), positions_[1][1].data(), positions_[1][2].data(),
 				positions_[2][0].data(), positions_[2][1].data(), positions_[2][2].data(),
 				pressureAcceleration[0].data(), pressureAcceleration[1].data(), pressureAcceleration[2].data(),
+				nullptr, nullptr, nullptr,
 				sourceTerm.data(), diagElem.data(), psi_[1].data(), psi_[2].data(), *lists_,
 				params_.timeStep, params_.particleSizeInvF, cubicSplineAlpha, params_.restDensity,
 				params_.massF, params_.jacobiOmega, static_cast<uint32_t>(densityF_.size()),

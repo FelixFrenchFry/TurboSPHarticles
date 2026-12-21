@@ -909,6 +909,9 @@ namespace GPU
 		const float* __restrict__ xAccPressF,
 		const float* __restrict__ yAccPressF,
 		const float* __restrict__ zAccPressF,
+		const float* __restrict__ xAccPressR,
+		const float* __restrict__ yAccPressR,
+		const float* __restrict__ zAccPressR,
 		const float* __restrict__ sourceTermF,
 		const float* __restrict__ diagElemF,
 		const float* __restrict__ psiB,
@@ -956,6 +959,8 @@ namespace GPU
 		const float axi = xAccPressF[i];
 		const float ayi = yAccPressF[i];
 		const float azi = zAccPressF[i];
+		// rigid particles without a pressure acceleration are at rest
+		const bool hasAccPressR = xAccPressR != nullptr;
 
 		// temp accumulation variables
 		float tmp_sysVecElem = 0.0f;
@@ -1031,7 +1036,16 @@ namespace GPU
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 				const float kgFacWeighted = psiR[j] * KernelGradientFactorNoMinDist_CubicSpline(distSqu);
 
-				const float dotAccR = fmaf(axi, dx, fmaf(ayi, dy, azi * dz));
+				float dapx = axi;
+				float dapy = ayi;
+				float dapz = azi;
+				if (hasAccPressR)
+				{
+					dapx -= xAccPressR[j];
+					dapy -= yAccPressR[j];
+					dapz -= zAccPressR[j];
+				}
+				const float dotAccR = fmaf(dapx, dx, fmaf(dapy, dy, dapz * dz));
 				tmp_sysVecElem = fmaf(kgFacWeighted, dotAccR, tmp_sysVecElem);
 			});
 
@@ -1477,6 +1491,7 @@ namespace GPU
 		const float* xPosB, const float* yPosB, const float* zPosB,
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const float* xAccPressF, const float* yAccPressF, const float* zAccPressF,
+		const float* xAccPressR, const float* yAccPressR, const float* zAccPressR,
 		const float* sourceTermF,
 		const float* diagElemF,
 		const float* psiB, const float* psiR,
@@ -1522,7 +1537,8 @@ namespace GPU
 		PrepareSMWaveLaunch(chunkIdxs, stream);
 		K_PressureRelaxedJacobiSolver<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
-			xAccPressF, yAccPressF, zAccPressF, sourceTermF, diagElemF, psiB, psiR,
+			xAccPressF, yAccPressF, zAccPressF, xAccPressR, yAccPressR, zAccPressR,
+			sourceTermF, diagElemF, psiB, psiR,
 			nbrCountFF, nbrCountFB, nbrCountFR,
 			nbrChunkOffsetsFF, nbrChunkOffsetsFB, nbrChunkOffsetsFR,
 			nbrChunkBaseIdxFF, nbrChunkBaseIdxFB, nbrChunkBaseIdxFR,

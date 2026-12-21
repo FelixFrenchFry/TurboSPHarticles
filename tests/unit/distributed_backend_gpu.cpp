@@ -733,6 +733,53 @@ namespace
 		}
 	}
 
+	// interlinked coupling moves the plates the same way on both backends, dry with converging contacts or under fluid
+	TEST_F(DistributedBackendGpuTests, SolvesInterlinkedRigidCouplingLikeCpu)
+	{
+		params_.timeStep = 0.001f;
+		params_.rigidCouplingMode = Base::RigidCouplingMode::Interlinked;
+		params_.solverTerminationCond = Base::SolverTerminationCond::RelDensityError_Abs;
+		constexpr uint32_t N_steps = 5;
+		const auto run = [this]<typename Backend>(Sync::UniversalSimState state, Sync::RigidBodies& bodies, uint32_t& N_contactIters)
+		{
+			auto backend = std::make_unique<Backend>(*benchmarks_);
+			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
+			backend->PullFromUniversalSimState(state, params_);
+			for (uint32_t step = 0; step < N_steps; step++) { backend->ExecuteFullSimStep(params_, 1); }
+			backend->CopyRigidBodyStateTo(bodies);
+			N_contactIters = backend->GetRigidContactReport().N_solverIters;
+		};
+		const auto expectNear = [](const std::vector<float>& actual, const std::vector<float>& expected, const char* name)
+		{
+			ASSERT_EQ(actual.size(), expected.size()) << name;
+			for (size_t k = 0; k < expected.size(); k++)
+			{
+				EXPECT_NEAR(actual[k], expected[k], 1e-3f * std::max(1.0f, std::abs(expected[k]))) << name << "[" << k << "]";
+			}
+		};
+
+		for (const bool withFluid : { false, true })
+		{
+			SCOPED_TRACE(withFluid ? "fluid" : "dry");
+			const Sync::UniversalSimState scene = withFluid ? Tests::MakeRigidFluidScene() : Tests::MakeRigidContactScene();
+			Sync::RigidBodies bodiesCPU, bodiesGPU;
+			uint32_t N_itersCPU = 0, N_itersGPU = 0;
+			run.template operator()<Sim::SimBackend_CPU>(scene, bodiesCPU, N_itersCPU);
+			run.template operator()<Sim::SimBackend_GPU>(scene, bodiesGPU, N_itersGPU);
+
+			expectNear(bodiesGPU.xCM, bodiesCPU.xCM, "xCM");
+			expectNear(bodiesGPU.yCM, bodiesCPU.yCM, "yCM");
+			expectNear(bodiesGPU.zCM, bodiesCPU.zCM, "zCM");
+			expectNear(bodiesGPU.xVel, bodiesCPU.xVel, "xVel");
+			expectNear(bodiesGPU.yVel, bodiesCPU.yVel, "yVel");
+			expectNear(bodiesGPU.zVel, bodiesCPU.zVel, "zVel");
+			expectNear(bodiesGPU.xOmega, bodiesCPU.xOmega, "xOmega");
+			expectNear(bodiesGPU.yOmega, bodiesCPU.yOmega, "yOmega");
+			expectNear(bodiesGPU.zOmega, bodiesCPU.zOmega, "zOmega");
+			EXPECT_NEAR(static_cast<float>(N_itersGPU), static_cast<float>(N_itersCPU), 1.0f);
+		}
+	}
+
 	// bodies that span, end at or share the fixed chunks of the by-body index lists get their exact force and torque sums
 	// (empty bodies keep their loads, the small dyadic values make every sum exact in any order)
 	TEST_F(DistributedBackendGpuTests, ReducesRigidParticleForcesAcrossChunks)

@@ -6,6 +6,8 @@
 #include <glm/vec3.hpp>
 #include <gtest/gtest.h>
 #include <memory>
+#include <span>
+#include <tbb/global_control.h>
 #include <utility>
 #include <vector>
 
@@ -281,5 +283,104 @@ namespace
 		// the speed lost over all landings matches the Coulomb deceleration
 		const float coulombLoss = friction * -params_.gravity.y * params_.timeStep * static_cast<float>(N_samples * N_stepsPerSample);
 		EXPECT_NEAR(1.0f - withFriction.xVel[N_samples - 1], coulombLoss, 0.4f * coulombLoss);
+	}
+
+	// without fluid, interlinked coupling with fixed iterations solves the contacts like sequential coupling
+	// with as many contact iterations, ignoring the contact error (one thread keeps the sums in the same order)
+	TEST_F(RigidSolverTests, MatchesSequentialContactsWithInterlinkedFixedIters)
+	{
+		const tbb::global_control oneThread(tbb::global_control::max_allowed_parallelism, 1);
+		constexpr uint32_t N_steps = 20;
+		static constexpr uint32_t N_iters = 4;
+		params_.rigidContactDensityDevTarget = 1e-12f;
+		params_.rigidContactMaxSolverIters = N_iters;
+		params_.solverTerminationCond = Base::SolverTerminationCond::FixedIters;
+		params_.fixedIters = N_iters + 1;
+		params_.minSolverIters = 1;
+		params_.maxSolverIters = 50;
+		const auto run = [this](const Base::RigidCouplingMode mode)
+		{
+			params_.rigidCouplingMode = mode;
+			auto state = Tests::MakeRigidContactScene();
+			state.rigidBodies.yCM[0] = 0.547f;
+			state.rigidBodies.xVel[0] = 1.0f;
+			state.rigidBodies.yCM[1] = 3.0f;
+			state.rigidBodies.yVel[1] = 0.0f;
+			auto backend = MakeBackend(std::move(state));
+			const Sync::RigidBodies bodies = Run(*backend, N_steps);
+			EXPECT_EQ(backend->GetRigidContactReport().N_solverIters, N_iters);
+			return bodies;
+		};
+
+		const Sync::RigidBodies sequential = run(Base::RigidCouplingMode::Sequential);
+		const Sync::RigidBodies interlinked = run(Base::RigidCouplingMode::Interlinked);
+		EXPECT_LT(sequential.xVel[0], 0.99f);
+		EXPECT_EQ(interlinked.xCM, sequential.xCM);
+		EXPECT_EQ(interlinked.yCM, sequential.yCM);
+		EXPECT_EQ(interlinked.zCM, sequential.zCM);
+		EXPECT_EQ(interlinked.xVel, sequential.xVel);
+		EXPECT_EQ(interlinked.yVel, sequential.yVel);
+		EXPECT_EQ(interlinked.zVel, sequential.zVel);
+		EXPECT_EQ(interlinked.xOmega, sequential.xOmega);
+		EXPECT_EQ(interlinked.yOmega, sequential.yOmega);
+		EXPECT_EQ(interlinked.zOmega, sequential.zOmega);
+	}
+
+	// interlinked coupling also waits for the rigid contacts within the fluid iteration limits,
+	// the contact iteration limit only applies to sequential coupling
+	TEST_F(RigidSolverTests, StopsInterlinkedCouplingWithRigidContacts)
+	{
+		params_.rigidCouplingMode = Base::RigidCouplingMode::Interlinked;
+		params_.solverTerminationCond = Base::SolverTerminationCond::RelDensityError_Abs;
+		params_.minSolverIters = 2;
+		params_.maxSolverIters = 6;
+		params_.rigidContactMaxSolverIters = 3;
+		const auto run = [this](const float contactTarget)
+		{
+			params_.rigidContactDensityDevTarget = contactTarget;
+			auto backend = MakeBackend(Tests::MakeRigidContactScene());
+			(void)Run(*backend, 1);
+			return backend->GetRigidContactReport();
+		};
+
+		const CPU::RigidContactReport unreachable = run(1e-12f);
+		EXPECT_EQ(unreachable.N_solverIters, 5u);
+		EXPECT_FALSE(unreachable.converged);
+
+		const CPU::RigidContactReport reached = run(1e3f);
+		EXPECT_EQ(reached.N_solverIters, 1u);
+		EXPECT_TRUE(reached.converged);
+	}
+
+	// the fluid pressure pushes the plate as hard as the plate pushes the fluid back, with either coupling
+	TEST_F(RigidSolverTests, KeepsLinearMomentumBetweenFluidAndPlate)
+	{
+		constexpr uint32_t N_steps = 5;
+		params_.gravity = glm::vec3{ 0.0f };
+		params_.viscosityF = 0.0f;
+		params_.viscosityB = 0.0f;
+		for (const auto mode : { Base::RigidCouplingMode::Sequential, Base::RigidCouplingMode::Interlinked })
+		{
+			SCOPED_TRACE(Base::ToCString(mode));
+			params_.rigidCouplingMode = mode;
+			const Sync::UniversalSimState scene = Tests::MakeRigidFluidScene();
+			auto backend = MakeBackend(scene);
+			const Sync::RigidBodies bodies = Run(*backend, N_steps);
+			const auto fluid = backend->GetFluidParticleView();
+			const auto momentum = [&](const std::span<const float> velF, const std::vector<float>& velRB)
+			{
+				double sum = 0.0;
+				for (const float vel : velF) { sum += params_.massF * vel; }
+				for (uint32_t bodyIdx = 0; bodyIdx < 2; bodyIdx++) { sum += scene.rigidBodies.mass[bodyIdx] * velRB[bodyIdx]; }
+				return sum;
+			};
+			ASSERT_EQ(fluid.yVel.size(), 9u);
+
+			const double startMomentumY = -9.0 * params_.massF;
+			EXPECT_NEAR(momentum(fluid.xVel, bodies.xVel), 0.0, 1e-4 * -startMomentumY);
+			EXPECT_NEAR(momentum(fluid.yVel, bodies.yVel), startMomentumY, 1e-4 * -startMomentumY);
+			EXPECT_NEAR(momentum(fluid.zVel, bodies.zVel), 0.0, 1e-4 * -startMomentumY);
+			EXPECT_LT(bodies.yVel[0], -1e-3f);
+		}
 	}
 }

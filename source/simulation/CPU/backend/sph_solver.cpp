@@ -36,15 +36,17 @@ void SimBackend_CPU::Step_IISPH(const SimParams& params)
 	// distributed execution path
 	if (distributedFluidSolverSync_)
 	{
+		if (params.rigidCouplingMode == Base::RigidCouplingMode::Interlinked && N_RB_ > 0)
+		{
+			throw std::runtime_error("CPU distributed steps currently require 'Sequential' rigid coupling.");
+		}
 		Step_IISPH_Distributed(params);
 		return;
 	}
-	if (params.rigidCouplingMode != Base::RigidCouplingMode::Sequential ||
-		params.rigidContactDiagonal != Base::RigidContactDiagonal::Full)
+	if (params.rigidContactDiagonal != Base::RigidContactDiagonal::Full)
 	{
-		// TODO: update this when the other modes are implemented
-		throw std::runtime_error(
-			"CPU rigid solving currently requires 'Sequential' coupling and the 'Full' contact diagonal.");
+		// TODO: update this when the other diagonal is implemented
+		throw std::runtime_error("CPU rigid solving currently requires the 'Full' contact diagonal.");
 	}
 
 	// --- [ temporary pre-computed constants ] ------------------------------------------------------
@@ -202,15 +204,26 @@ void SimBackend_CPU::Step_IISPH(const SimParams& params)
 
 	// --- [ relaxed Jacobi solver for pressure ] ----------------------------------------------------
 
+	// interlinked coupling iterates the rigid contact solver one-to-one with the fluid solver
+	const bool interlinkedRigidCoupling =
+		params.rigidCouplingMode == Base::RigidCouplingMode::Interlinked && N_RB_ > 0;
+	const bool rigidContactsPreviouslyConverged = rigidContactReport_.converged;
+	if (interlinkedRigidCoupling)
+	{
+		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_StateUpdate);
+		(void)PrepareRigidContacts(params);
+		benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_StateUpdate);
+	}
+
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
 
 	// reset solver-related variables
-	N_solverIters_ = N_F_ > 0 ? 1 : 0;
+	N_solverIters_ = 1;
 	avgRelDensityErrorF_raw_ = 0.0f;
 	avgRelDensityErrorF_pos_ = 0.0f;
 	avgRelDensityErrorF_abs_ = 0.0f;
 
-	while (N_F_ > 0) // Jacobi iteration loop
+	while (N_F_ > 0 || interlinkedRigidCoupling) // Jacobi iteration loop
 	{
 		PressureSolveErrorSums errorSums{};
 
@@ -234,12 +247,26 @@ void SimBackend_CPU::Step_IISPH(const SimParams& params)
 			(params.solverTerminationCond != Base::SolverTerminationCond::FixedIters ||
 			 TerminationConditionSatisfied(params));
 
+		// rigid pressure loads of the current fluid and contact pressures, then the next contact pressures
+		if (interlinkedRigidCoupling)
+		{
+			benchmarksTracker_.StopBench(Bench::BenchOp::Pressure_JacobiSolver);
+			benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_StateUpdate);
+			IterateRigidContacts(params, true);
+			UpdateRigidContactPressures();
+			benchmarksTracker_.StopBench(Bench::BenchOp::Rigid_StateUpdate);
+			benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_JacobiSolver);
+		}
+
 		// update system vector and pressure
 		CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
 			xAccPressF, yAccPressF, zAccPressF,
+			interlinkedRigidCoupling ? xAccPressR_.data() : nullptr,
+			interlinkedRigidCoupling ? yAccPressR_.data() : nullptr,
+			interlinkedRigidCoupling ? zAccPressR_.data() : nullptr,
 			sourceTermF, diagElemF,
 			psiB, psiR,
 			neighborList,
@@ -247,7 +274,8 @@ void SimBackend_CPU::Step_IISPH(const SimParams& params)
 			params.restDensity, massF, params.jacobiOmega,
 			N_F_, affinityParts_->full, pressureF, nullptr, errorSums, {}, false, computeErrors);
 
-		if (computeErrors)
+		// without fluid particles only the rigid contacts decide the termination
+		if (computeErrors && N_F_ > 0)
 		{
 			avgRelDensityErrorF_raw_ = static_cast<float>(errorSums.raw)
 				/ static_cast<float>(N_F_);
@@ -310,7 +338,8 @@ void SimBackend_CPU::Step_IISPH(const SimParams& params)
 	if (N_RB_ > 0 && integrateRigidBodies_)
 	{
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_StateUpdate);
-		SolveRigidContacts(params);
+		if (interlinkedRigidCoupling) { FinishRigidContacts(params, rigidContactsPreviouslyConverged); }
+		else { SolveRigidContacts(params); }
 		PredictRigidBodies(timeStep);
 		IntegrateRigidBodies(timeStep);
 		UpdateRigidParticles();
@@ -529,7 +558,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 
 	// reset solver-related variables
 	const uint64_t N_globalF = sync.GetGlobalFluidParticleCount();
-	N_solverIters_ = N_globalF > 0 ? 1 : 0;
+	N_solverIters_ = 1;
 	avgRelDensityErrorF_raw_ = 0.0f;
 	avgRelDensityErrorF_pos_ = 0.0f;
 	avgRelDensityErrorF_abs_ = 0.0f;
@@ -604,6 +633,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 				xPosB, yPosB, zPosB,
 				xPosR, yPosR, zPosR,
 				xAccPressF, yAccPressF, zAccPressF,
+				nullptr, nullptr, nullptr,
 				sourceTermF, diagElemF,
 				psiB, psiR,
 				neighborList,
@@ -745,6 +775,13 @@ bool SimBackend_CPU::TerminationConditionSatisfied(const SimParams& params) cons
 			satisfied = true;
 		}
 		break;
+	}
+
+	// interlinked rigid coupling also waits for the rigid contacts, except with fixed iterations
+	if (params.solverTerminationCond != Base::SolverTerminationCond::FixedIters &&
+		params.rigidCouplingMode == Base::RigidCouplingMode::Interlinked)
+	{
+		satisfied = satisfied && rigidContactReport_.converged;
 	}
 
 	return satisfied;
@@ -1866,6 +1903,9 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 	const float* RESTRICT xAccPressF,
 	const float* RESTRICT yAccPressF,
 	const float* RESTRICT zAccPressF,
+	const float* RESTRICT xAccPressR,
+	const float* RESTRICT yAccPressR,
+	const float* RESTRICT zAccPressR,
 	const float* RESTRICT sourceTermF,
 	const float* RESTRICT diagElemF,
 	const float* RESTRICT psiB,
@@ -1911,6 +1951,8 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 	const CPU::Float32xSIMD jacobiOmegaV = CPU::SetFloat32xSIMD(jacobiOmega);
 	const CPU::Float32xSIMD zero = CPU::ZeroFloat32xSIMD();
 	const CPU::Float32xSIMD eps = CPU::SetFloat32xSIMD(ZERO_EQU_LIM_F);
+	// rigid particles without a pressure acceleration are at rest
+	const bool hasAccPressR = xAccPressR != nullptr;
 
 	DensityErrorAccum acc = tbb::parallel_reduce(
 		tbb::blocked_range<uint32_t>(0, N_chunks), DensityErrorAccum{},
@@ -2059,9 +2101,17 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 						CPU::KernelGradient_CubicSpline_SIMD(
 							dx, dy, dz, kernelConstants, xkg, ykg, zkg);
 
-						// TODO: subtract actual rigid pressure acc when adding non-static boundaries?
+						CPU::Float32xSIMD dapx = axi;
+						CPU::Float32xSIMD dapy = ayi;
+						CPU::Float32xSIMD dapz = azi;
+						if (hasAccPressR)
+						{
+							dapx -= CPU::GatherFloat32xSIMD(xAccPressR, idxJ);
+							dapy -= CPU::GatherFloat32xSIMD(yAccPressR, idxJ);
+							dapz -= CPU::GatherFloat32xSIMD(zAccPressR, idxJ);
+						}
 						const CPU::Float32xSIMD sysVecElem = CPU::FmaFloat32xSIMD(
-							axi, xkg, CPU::FmaFloat32xSIMD(ayi, ykg, azi * zkg));
+							dapx, xkg, CPU::FmaFloat32xSIMD(dapy, ykg, dapz * zkg));
 						const CPU::Float32xSIMD psiRj = CPU::GatherFloat32xSIMD(psiR, idxJ);
 						const CPU::Float32xSIMD sysVecElemWeighted = psiRj * sysVecElem;
 

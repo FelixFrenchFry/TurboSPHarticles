@@ -252,13 +252,41 @@ namespace Sim
 			Contact
 		};
 
+		// --- [ rigid bodies ] ----------------------------------------------------------------------
+
 		void UpdateRigidParticles(bool predicted = false);
+
 		void PredictRigidBodies(float timeStep);
+
 		void PredictRigidParticleVelocities();
+
 		void ClearRigidForcesAndAddGravity(const SimParams& params);
+
 		void ReduceRigidParticleForcesToBody(RigidForceSource source);
+
 		void IntegrateRigidBodies(float timeStep);
+
+		// --- [ rigid contacts ] --------------------------------------------------------------------
+
 		void SolveRigidContacts(const SimParams& params);
+
+		// builds the contact work of the step with its source term, returns false without any rigid contact
+		bool PrepareRigidContacts(const SimParams& params);
+
+		// one contact iteration up to the contact report, interlinked with fluid pressure loads plus accelerations
+		void IterateRigidContacts(const SimParams& params, bool interlinked);
+
+		// one relaxed Jacobi update of the contact pressures
+		void UpdateRigidContactPressures();
+
+		// sets the final contact loads plus their friction forces, then adds them to the body loads
+		void FinishRigidContacts(const SimParams& params, bool previouslyConverged);
+
+		// sets the contact loads of the current contact pressures, then the rigid particle velocity changes they cause
+		void ComputeRigidContactLoads(const SimParams& params, bool addFluidPressureForces);
+
+		// sets the contact density errors of the predicted or the contact velocities, returns their average per contact
+		float ComputeRigidContactDensityError(const SimParams& params, bool predicted);
 
 		// benchmarks
 		Bench::BenchmarksTracker& benchmarksTracker_;
@@ -335,6 +363,7 @@ namespace Sim
 		std::vector<float> xPosRelWorldR_, yPosRelWorldR_, zPosRelWorldR_;
 		std::vector<float> xVelContactR_, yVelContactR_, zVelContactR_;
 		std::vector<float> xForceContactR_, yForceContactR_, zForceContactR_;
+		std::vector<float> xAccPressR_, yAccPressR_, zAccPressR_; // pressure accelerations of interlinked coupling
 		std::vector<float> densityContactR_;
 		std::vector<float> diagElemContactR_;
 		std::vector<float> pressureContactR_;
@@ -354,6 +383,8 @@ namespace Sim
 		std::vector<float> xTorqueContactRB_, yTorqueContactRB_, zTorqueContactRB_;
 		CPU::RigidBoundaryContactNeighbors rigidBoundaryContactNeighbors_;
 		CPU::RigidContactReport rigidContactReport_;
+		uint64_t N_rigidContacts_ = 0; // rigid and boundary contact particles of the step
+		bool hasRigidContacts_ = false; // rigid particles have rigid or boundary contact neighbors in the step
 
 		// rigid bodies (using RB suffix to mark rigid body data structures)
 		std::vector<uint32_t> idRB_;

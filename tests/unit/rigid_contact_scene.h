@@ -52,4 +52,29 @@ namespace Tests
 		state.rigidBodies.yVel[1] = -1.0f;
 		return state;
 	}
+
+	// a fluid layer falling onto the heavy lower plate of the rigid contact scene, without the floor or the upper plate
+	inline Sync::UniversalSimState MakeRigidFluidScene()
+	{
+		Sync::UniversalSimState state = MakeRigidContactScene();
+		state.ResizeBoundary(0);
+		state.rigidBodies.mass[0] = 1000.0f;
+		state.rigidBodies.massInv[0] = 0.001f;
+		state.rigidBodies.iBodyInv00[0] = 0.001f;
+		state.rigidBodies.iBodyInv11[0] = 0.002f;
+		state.rigidBodies.iBodyInv22[0] = 0.004f;
+		state.rigidBodies.yCM[1] = -3.0f;
+		state.rigidBodies.yVel[1] = 0.0f;
+
+		state.ResizeFluid(9);
+		for (uint32_t i = 0; i < 9; i++)
+		{
+			state.particlesF.id[i] = 100 + i;
+			state.particlesF.xPos[i] = 0.5f * static_cast<float>(i % 3) - 0.5f;
+			state.particlesF.yPos[i] = 0.7f;
+			state.particlesF.zPos[i] = 0.5f * static_cast<float>(i / 3) - 0.5f;
+			state.particlesF.yVel[i] = -1.0f;
+		}
+		return state;
+	}
 }

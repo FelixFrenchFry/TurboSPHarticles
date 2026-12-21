@@ -70,6 +70,7 @@ SimBackend_GPU::SimBackend_GPU(
 	GPU::Check(cudaEventCreate(&solverSyncInnerEnd_), "cudaEventCreate()");
 	GPU::Check(cudaEventCreateWithFlags(&errorSumsReadback_, cudaEventDisableTiming), "cudaEventCreateWithFlags()");
 	GPU::Check(cudaMallocHost(&h_pressureSolveErrorSums_, 2 * sizeof(PressureSolveErrorSums)), "cudaMallocHost()");
+	GPU::Check(cudaMallocHost(&h_rigidContactReadback_, sizeof(RigidContactReadback)), "cudaMallocHost()");
 	for (cudaEvent_t& ev : stageBenchEvents_)
 	{
 		GPU::Check(cudaEventCreate(&ev), "cudaEventCreate()");
@@ -102,6 +103,7 @@ SimBackend_GPU::~SimBackend_GPU()
 	if (solverSyncInnerEnd_) { GPU::Check(cudaEventDestroy(solverSyncInnerEnd_), "cudaEventDestroy()"); }
 	if (errorSumsReadback_) { GPU::Check(cudaEventDestroy(errorSumsReadback_), "cudaEventDestroy()"); }
 	if (h_pressureSolveErrorSums_) { GPU::Check(cudaFreeHost(h_pressureSolveErrorSums_), "cudaFreeHost()"); }
+	if (h_rigidContactReadback_) { GPU::Check(cudaFreeHost(h_rigidContactReadback_), "cudaFreeHost()"); }
 	if (stream_)
 	{
 		GPU::Check(cudaStreamDestroy(stream_), "cudaStreamDestroy()");
@@ -1188,6 +1190,9 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_DeviceBuffer(d_xForceContactR_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_yForceContactR_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_zForceContactR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_xAccPressR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_yAccPressR_));
+		Add(usage, MemUsageOf_DeviceBuffer(d_zAccPressR_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_densityContactR_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_diagElemContactR_));
 		Add(usage, MemUsageOf_DeviceBuffer(d_pressureContactR_));
@@ -1533,18 +1538,36 @@ void SimBackend_GPU::IntegrateRigidBodies(const float timeStep)
 		d_stopTimeLeftRB_.Data());
 }
 
-void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
+GPU::RigidBoundaryContactNeighbors SimBackend_GPU::ViewRigidBoundaryContactNeighbors()
+{
+	auto& contactStorage = rigidBoundaryContactNeighbors_;
+	GPU::RigidBoundaryContactNeighbors contactNeighbors;
+	contactNeighbors.nbrCountRR = d_nbrCountRR_.Data();
+	contactNeighbors.nbrChunkOffsetsRR = d_nbrChunkOffsetsRR_.Data();
+	contactNeighbors.nbrChunkBaseIdxRR = d_nbrChunkBaseIdxRR_.Data();
+	contactNeighbors.nbrChunkFormatRR = d_nbrChunkFormatRR_.Data();
+	contactNeighbors.nbrListDelta16RR = d_nbrListDelta16RR_.Data();
+	contactNeighbors.nbrListAbs32RR = d_nbrListAbs32RR_.Data();
+	contactNeighbors.nbrCountRB = d_nbrCountRB_.Data();
+	contactNeighbors.offsetsRB = contactStorage.offsetsRB.Data();
+	contactNeighbors.localIdxsB = contactStorage.localIdxsB.Data();
+	contactNeighbors.indicesRB = contactStorage.indicesRB.Data();
+	contactNeighbors.offsetsBR = contactStorage.offsetsBR.Data();
+	contactNeighbors.indicesBR = contactStorage.indicesBR.Data();
+	return contactNeighbors;
+}
+
+bool SimBackend_GPU::PrepareRigidContacts(const SimParams& params)
 {
 	if (!std::isfinite(params.rigidContactDensityDevTarget) ||
-		params.rigidContactDensityDevTarget <= 0.0f ||
-		params.rigidContactMaxSolverIters == 0)
+		params.rigidContactDensityDevTarget <= 0.0f)
 	{
-		throw std::runtime_error("Invalid GPU rigid contact solver tolerance or iteration limit.");
+		throw std::runtime_error("Invalid GPU rigid contact solver tolerance.");
 	}
-	const bool previouslyConverged = rigidContactReport_.converged;
 	rigidContactReport_ = {};
-	const bool hasContact = N_totalRB_ > 0 || N_totalRR_ > 0;
-	if (!hasContact) { return; }
+	hasRigidContacts_ = N_totalRB_ > 0 || N_totalRR_ > 0;
+	// interlinked coupling moves the rigid bodies by their pressure loads even without contacts
+	if (!hasRigidContacts_ && params.rigidCouplingMode != Base::RigidCouplingMode::Interlinked) { return false; }
 
 	const auto reserve = [](auto& buffer, const uint64_t N) { if (buffer.Size() < N) { buffer.Resize(N); } };
 	auto& contactStorage = rigidBoundaryContactNeighbors_;
@@ -1559,6 +1582,7 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 			N_R_, N_B_, stream_,
 			contactStorage.countsB.Data(), contactStorage.contactIdxsB.Data());
 	}
+	contactStorage.N_contactB = N_contactB;
 	reserve(contactStorage.localIdxsB, N_contactB);
 	reserve(contactStorage.offsetsRB, N_R_);
 	reserve(contactStorage.indicesRB, N_totalRB_);
@@ -1580,20 +1604,7 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 	reserve(d_densityErrorContactB_, N_contactB);
 	reserve(d_jacobiOmegaContactB_, N_contactB);
 
-	GPU::RigidBoundaryContactNeighbors contactNeighbors;
-	contactNeighbors.nbrCountRR = d_nbrCountRR_.Data();
-	contactNeighbors.nbrChunkOffsetsRR = d_nbrChunkOffsetsRR_.Data();
-	contactNeighbors.nbrChunkBaseIdxRR = d_nbrChunkBaseIdxRR_.Data();
-	contactNeighbors.nbrChunkFormatRR = d_nbrChunkFormatRR_.Data();
-	contactNeighbors.nbrListDelta16RR = d_nbrListDelta16RR_.Data();
-	contactNeighbors.nbrListAbs32RR = d_nbrListAbs32RR_.Data();
-	contactNeighbors.nbrCountRB = d_nbrCountRB_.Data();
-	contactNeighbors.offsetsRB = contactStorage.offsetsRB.Data();
-	contactNeighbors.localIdxsB = contactStorage.localIdxsB.Data();
-	contactNeighbors.indicesRB = contactStorage.indicesRB.Data();
-	contactNeighbors.offsetsBR = contactStorage.offsetsBR.Data();
-	contactNeighbors.indicesBR = contactStorage.indicesBR.Data();
-
+	const GPU::RigidBoundaryContactNeighbors contactNeighbors = ViewRigidBoundaryContactNeighbors();
 	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
 
 	// resize contact work and prepare fixed geometry
@@ -1627,6 +1638,12 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 	reserve(d_xTorqueContactRB_, N_RB_);
 	reserve(d_yTorqueContactRB_, N_RB_);
 	reserve(d_zTorqueContactRB_, N_RB_);
+	if (params.rigidCouplingMode == Base::RigidCouplingMode::Interlinked)
+	{
+		reserve(d_xAccPressR_, N_R_);
+		reserve(d_yAccPressR_, N_R_);
+		reserve(d_zAccPressR_, N_R_);
+	}
 	reserve(d_N_contactsR_ByBody_, N_RB_);
 	reserve(d_N_contactsB_ByBody_, N_RB_);
 	EnsureRigidReducePartialsCapacity(N_R_);
@@ -1653,6 +1670,8 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 		d_iWorldInv00RB_.Data(), d_iWorldInv01RB_.Data(), d_iWorldInv02RB_.Data(),
 		d_iWorldInv10RB_.Data(), d_iWorldInv11RB_.Data(), d_iWorldInv12RB_.Data(),
 		d_iWorldInv20RB_.Data(), d_iWorldInv21RB_.Data(), d_iWorldInv22RB_.Data());
+	if (!hasRigidContacts_) { return false; }
+
 	GPU::Launch_RigidContactDensityAndDiagonal(
 		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
 		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
@@ -1686,139 +1705,89 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 		d_jacobiOmegaContactR_.Data(), d_jacobiOmegaContactB_.Data(),
 		d_N_contactsR_ByBody_.Data(), d_N_contactsB_ByBody_.Data(), d_N_rigidContacts_.Data());
 
-	// source motion includes external and fluid forces, but no contact forces
+	// source motion includes the current body loads, but no contact loads
 	PredictRigidBodies(params.timeStep);
 	PredictRigidParticleVelocities();
-	GPU::Launch_RigidContactDensityError(
-		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
-		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
-		d_volR_.Data(), d_volB_.Data(),
-		d_xVelPredR_.Data(), d_yVelPredR_.Data(), d_zVelPredR_.Data(),
-		d_sourceTermContactR_.Data(), d_sourceTermContactB_.Data(),
-		d_pressureContactR_.Data(), d_pressureContactB_.Data(),
-		d_diagElemContactR_.Data(), d_diagElemContactB_.Data(),
-		contactNeighbors,
-		constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
-		params.timeStep,
-		N_R_,
-		N_contactB,
-		stream_,
-		d_densityErrorContactR_.Data(), d_densityErrorContactB_.Data(),
-		d_rigidContactDensityErrorPartials_.Data(),
-		d_rigidContactDensityErrorSum_.Data(),
-		d_rigidContactErrorFlags_.Data());
-
+	ComputeRigidContactDensityError(params, true);
 	d_sourceTermContactR_.Swap(d_densityErrorContactR_);
 	d_sourceTermContactB_.Swap(d_densityErrorContactB_);
+	return true;
+}
 
-	for (;;)
+void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
+{
+	if (params.rigidContactMaxSolverIters == 0)
 	{
-		GPU::Launch_RigidContactPressureForces(
-			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
-			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
-			d_volR_.Data(), d_volB_.Data(),
-			d_densityContactR_.Data(), d_densityContactB_.Data(),
-			d_pressureContactR_.Data(), d_pressureContactB_.Data(),
-			contactNeighbors,
-			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
-			N_R_,
-			stream_,
-			d_xForceContactR_.Data(), d_yForceContactR_.Data(), d_zForceContactR_.Data());
-		GPU::MemsetZero(d_xForceContactRB_.Data(), N_RB_, stream_);
-		GPU::MemsetZero(d_yForceContactRB_.Data(), N_RB_, stream_);
-		GPU::MemsetZero(d_zForceContactRB_.Data(), N_RB_, stream_);
-		GPU::MemsetZero(d_xTorqueContactRB_.Data(), N_RB_, stream_);
-		GPU::MemsetZero(d_yTorqueContactRB_.Data(), N_RB_, stream_);
-		GPU::MemsetZero(d_zTorqueContactRB_.Data(), N_RB_, stream_);
-		GPU::Launch_ReduceRigidParticleForces(
-			d_particleOffsetsR_ByBody_.Data(),
-			d_particleLocalIdxsR_ByBody_.Data(),
-			d_xPosRelR_.Data(), d_yPosRelR_.Data(), d_zPosRelR_.Data(),
-			d_xForceContactR_.Data(), d_yForceContactR_.Data(), d_zForceContactR_.Data(),
-			d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
-			d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
-			d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
-			N_RB_, N_R_, stream_,
-			d_rigidReducePartials_.Data(),
-			d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
-			d_xTorqueContactRB_.Data(), d_yTorqueContactRB_.Data(), d_zTorqueContactRB_.Data());
-		GPU::Launch_RigidContactParticleVelocities(
-			d_xPosRelWorldR_.Data(), d_yPosRelWorldR_.Data(), d_zPosRelWorldR_.Data(),
-			d_bodyIdR_.Data(),
-			d_massInvRB_.Data(),
-			d_iWorldInv00RB_.Data(), d_iWorldInv01RB_.Data(), d_iWorldInv02RB_.Data(),
-			d_iWorldInv10RB_.Data(), d_iWorldInv11RB_.Data(), d_iWorldInv12RB_.Data(),
-			d_iWorldInv20RB_.Data(), d_iWorldInv21RB_.Data(), d_iWorldInv22RB_.Data(),
-			d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
-			d_xTorqueContactRB_.Data(), d_yTorqueContactRB_.Data(), d_zTorqueContactRB_.Data(),
-			params.timeStep,
-			N_R_,
-			stream_,
-			d_xVelContactR_.Data(), d_yVelContactR_.Data(), d_zVelContactR_.Data());
-		GPU::Launch_RigidContactDensityError(
-			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
-			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
-			d_volR_.Data(), d_volB_.Data(),
-			d_xVelContactR_.Data(), d_yVelContactR_.Data(), d_zVelContactR_.Data(),
-			d_sourceTermContactR_.Data(), d_sourceTermContactB_.Data(),
-			d_pressureContactR_.Data(), d_pressureContactB_.Data(),
-			d_diagElemContactR_.Data(), d_diagElemContactB_.Data(),
-			contactNeighbors,
-			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
-			params.timeStep,
-			N_R_,
-			N_contactB,
-			stream_,
-			d_densityErrorContactR_.Data(), d_densityErrorContactB_.Data(),
-			d_rigidContactDensityErrorPartials_.Data(),
-			d_rigidContactDensityErrorSum_.Data(),
-			d_rigidContactErrorFlags_.Data());
-
-		double errorSum = 0.0;
-		unsigned long long N_contacts = 0;
-		uint32_t errorFlags = 0;
-		GPU::Copy_DeviceToHost(&errorSum, d_rigidContactDensityErrorSum_.Data(), 1, stream_);
-		GPU::Copy_DeviceToHost(&N_contacts, d_N_rigidContacts_.Data(), 1, stream_);
-		GPU::Copy_DeviceToHost(&errorFlags, d_rigidContactErrorFlags_.Data(), 1, stream_);
-		GPU::StreamSync(stream_);
-		if (errorFlags & GPU::RigidContactError_InvalidDiagonal)
-		{
-			throw std::runtime_error("Invalid GPU rigid contact diagonal.");
-		}
-		if (errorFlags & GPU::RigidContactError_TooManyBodies)
-		{
-			throw std::runtime_error("GPU rigid contact particle touches more rigid bodies than supported.");
-		}
-		if (errorFlags & GPU::RigidContactError_NonFiniteDensityError)
-		{
-			throw std::runtime_error("Non-finite GPU rigid contact density error.");
-		}
-		if (errorFlags & GPU::RigidContactError_NonFinitePressure)
-		{
-			throw std::runtime_error("Non-finite GPU rigid contact pressure.");
-		}
-
-		rigidContactReport_.avgDensityError = N_contacts > 0 ? static_cast<float>(errorSum / N_contacts) : 0.0f;
-		rigidContactReport_.converged = rigidContactReport_.avgDensityError <= params.rigidContactDensityDevTarget;
-		if (rigidContactReport_.converged || rigidContactReport_.N_solverIters == params.rigidContactMaxSolverIters) { break; }
-		GPU::Launch_RigidContactPressureRelaxedJacobi(
-			d_densityErrorContactR_.Data(),
-			d_diagElemContactR_.Data(),
-			d_jacobiOmegaContactR_.Data(),
-			N_R_,
-			stream_,
-			d_pressureContactR_.Data(),
-			d_rigidContactErrorFlags_.Data());
-		GPU::Launch_RigidContactPressureRelaxedJacobi(
-			d_densityErrorContactB_.Data(),
-			d_diagElemContactB_.Data(),
-			d_jacobiOmegaContactB_.Data(),
-			N_contactB,
-			stream_,
-			d_pressureContactB_.Data(),
-			d_rigidContactErrorFlags_.Data());
-		rigidContactReport_.N_solverIters++;
+		throw std::runtime_error("Invalid GPU rigid contact solver iteration limit.");
 	}
+	const bool previouslyConverged = rigidContactReport_.converged;
+	if (!PrepareRigidContacts(params)) { return; }
+
+	while (true)
+	{
+		IterateRigidContacts(params, false);
+		QueueRigidContactReportReadback();
+		GPU::StreamSync(stream_);
+		ReadRigidContactReport(params);
+		if (rigidContactReport_.converged || rigidContactReport_.N_solverIters == params.rigidContactMaxSolverIters) { break; }
+		UpdateRigidContactPressures();
+	}
+	FinishRigidContacts(params, previouslyConverged);
+}
+
+void SimBackend_GPU::IterateRigidContacts(const SimParams& params, const bool interlinked)
+{
+	ComputeRigidContactLoads(params, interlinked);
+
+	// the pressure loads change the predicted rigid particle velocities by their pressure accelerations over the step
+	if (interlinked)
+	{
+		GPU::Launch_RigidParticlePressureAccelerations(
+			d_xVelContactR_.Data(), d_yVelContactR_.Data(), d_zVelContactR_.Data(),
+			1.0f / params.timeStep,
+			N_R_,
+			stream_,
+			d_xAccPressR_.Data(), d_yAccPressR_.Data(), d_zAccPressR_.Data());
+	}
+
+	if (!hasRigidContacts_) { return; }
+	ComputeRigidContactDensityError(params, false);
+}
+
+void SimBackend_GPU::UpdateRigidContactPressures()
+{
+	if (!hasRigidContacts_) { return; }
+
+	GPU::Launch_RigidContactPressureRelaxedJacobi(
+		d_densityErrorContactR_.Data(),
+		d_diagElemContactR_.Data(),
+		d_jacobiOmegaContactR_.Data(),
+		N_R_,
+		stream_,
+		d_pressureContactR_.Data(),
+		d_rigidContactErrorFlags_.Data());
+	GPU::Launch_RigidContactPressureRelaxedJacobi(
+		d_densityErrorContactB_.Data(),
+		d_diagElemContactB_.Data(),
+		d_jacobiOmegaContactB_.Data(),
+		rigidBoundaryContactNeighbors_.N_contactB,
+		stream_,
+		d_pressureContactB_.Data(),
+		d_rigidContactErrorFlags_.Data());
+	rigidContactReport_.N_solverIters++;
+}
+
+void SimBackend_GPU::FinishRigidContacts(const SimParams& params, const bool previouslyConverged)
+{
+	if (!hasRigidContacts_) { return; }
+
+	// friction sees the motion of the final body loads plus the velocity changes of the final contact loads
+	ComputeRigidContactLoads(params, false);
+	PredictRigidBodies(params.timeStep);
+	PredictRigidParticleVelocities();
+
+	const GPU::RigidBoundaryContactNeighbors contactNeighbors = ViewRigidBoundaryContactNeighbors();
+	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
 
 	// add the friction forces of the final contact pressures to the contact loads
 	if (params.rigidContactFriction > 0.0f)
@@ -1872,6 +1841,138 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 		SPDLOG_WARN("GPU rigid contact solver reached {} iterations with density error {} (target {}).",
 			rigidContactReport_.N_solverIters, rigidContactReport_.avgDensityError, params.rigidContactDensityDevTarget);
 	}
+}
+
+void SimBackend_GPU::ComputeRigidContactLoads(const SimParams& params, const bool addFluidPressureForces)
+{
+	const GPU::RigidBoundaryContactNeighbors contactNeighbors = ViewRigidBoundaryContactNeighbors();
+	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
+
+	if (hasRigidContacts_)
+	{
+		GPU::Launch_RigidContactPressureForces(
+			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+			d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+			d_volR_.Data(), d_volB_.Data(),
+			d_densityContactR_.Data(), d_densityContactB_.Data(),
+			d_pressureContactR_.Data(), d_pressureContactB_.Data(),
+			contactNeighbors,
+			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
+			N_R_,
+			stream_,
+			d_xForceContactR_.Data(), d_yForceContactR_.Data(), d_zForceContactR_.Data());
+	}
+	else
+	{
+		GPU::MemsetZero(d_xForceContactR_.Data(), N_R_, stream_);
+		GPU::MemsetZero(d_yForceContactR_.Data(), N_R_, stream_);
+		GPU::MemsetZero(d_zForceContactR_.Data(), N_R_, stream_);
+	}
+
+	// interlinked coupling also loads the rigid bodies with the fluid pressure forces of the current fluid pressures
+	if (addFluidPressureForces)
+	{
+		GPU::Launch_AccumulateRigidParticlePressureForces(
+			d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
+			d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+			d_pressureF_.Data(),
+			d_psiR_.Data(),
+			d_nbrCountRF_.Data(), d_nbrChunkOffsetsRF_.Data(), d_nbrChunkBaseIdxRF_.Data(), d_nbrChunkFormatRF_.Data(),
+			d_nbrListDelta16RF_.Data(), d_nbrListAbs32RF_.Data(),
+			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
+			params.restDensity, params.massF, params.pressGamma, N_R_, stream_,
+			d_xForceContactR_.Data(), d_yForceContactR_.Data(), d_zForceContactR_.Data());
+	}
+
+	GPU::MemsetZero(d_xForceContactRB_.Data(), N_RB_, stream_);
+	GPU::MemsetZero(d_yForceContactRB_.Data(), N_RB_, stream_);
+	GPU::MemsetZero(d_zForceContactRB_.Data(), N_RB_, stream_);
+	GPU::MemsetZero(d_xTorqueContactRB_.Data(), N_RB_, stream_);
+	GPU::MemsetZero(d_yTorqueContactRB_.Data(), N_RB_, stream_);
+	GPU::MemsetZero(d_zTorqueContactRB_.Data(), N_RB_, stream_);
+	GPU::Launch_ReduceRigidParticleForces(
+		d_particleOffsetsR_ByBody_.Data(),
+		d_particleLocalIdxsR_ByBody_.Data(),
+		d_xPosRelR_.Data(), d_yPosRelR_.Data(), d_zPosRelR_.Data(),
+		d_xForceContactR_.Data(), d_yForceContactR_.Data(), d_zForceContactR_.Data(),
+		d_a00RB_.Data(), d_a01RB_.Data(), d_a02RB_.Data(),
+		d_a10RB_.Data(), d_a11RB_.Data(), d_a12RB_.Data(),
+		d_a20RB_.Data(), d_a21RB_.Data(), d_a22RB_.Data(),
+		N_RB_, N_R_, stream_,
+		d_rigidReducePartials_.Data(),
+		d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
+		d_xTorqueContactRB_.Data(), d_yTorqueContactRB_.Data(), d_zTorqueContactRB_.Data());
+	GPU::Launch_RigidContactParticleVelocities(
+		d_xPosRelWorldR_.Data(), d_yPosRelWorldR_.Data(), d_zPosRelWorldR_.Data(),
+		d_bodyIdR_.Data(),
+		d_massInvRB_.Data(),
+		d_iWorldInv00RB_.Data(), d_iWorldInv01RB_.Data(), d_iWorldInv02RB_.Data(),
+		d_iWorldInv10RB_.Data(), d_iWorldInv11RB_.Data(), d_iWorldInv12RB_.Data(),
+		d_iWorldInv20RB_.Data(), d_iWorldInv21RB_.Data(), d_iWorldInv22RB_.Data(),
+		d_xForceContactRB_.Data(), d_yForceContactRB_.Data(), d_zForceContactRB_.Data(),
+		d_xTorqueContactRB_.Data(), d_yTorqueContactRB_.Data(), d_zTorqueContactRB_.Data(),
+		params.timeStep,
+		N_R_,
+		stream_,
+		d_xVelContactR_.Data(), d_yVelContactR_.Data(), d_zVelContactR_.Data());
+}
+
+void SimBackend_GPU::ComputeRigidContactDensityError(const SimParams& params, const bool predicted)
+{
+	const GPU::RigidBoundaryContactNeighbors contactNeighbors = ViewRigidBoundaryContactNeighbors();
+	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
+	GPU::Launch_RigidContactDensityError(
+		d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
+		d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
+		d_volR_.Data(), d_volB_.Data(),
+		predicted ? d_xVelPredR_.Data() : d_xVelContactR_.Data(),
+		predicted ? d_yVelPredR_.Data() : d_yVelContactR_.Data(),
+		predicted ? d_zVelPredR_.Data() : d_zVelContactR_.Data(),
+		d_sourceTermContactR_.Data(), d_sourceTermContactB_.Data(),
+		d_pressureContactR_.Data(), d_pressureContactB_.Data(),
+		d_diagElemContactR_.Data(), d_diagElemContactB_.Data(),
+		contactNeighbors,
+		constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
+		params.timeStep,
+		N_R_,
+		rigidBoundaryContactNeighbors_.N_contactB,
+		stream_,
+		d_densityErrorContactR_.Data(), d_densityErrorContactB_.Data(),
+		d_rigidContactDensityErrorPartials_.Data(),
+		d_rigidContactDensityErrorSum_.Data(),
+		d_rigidContactErrorFlags_.Data());
+}
+
+void SimBackend_GPU::QueueRigidContactReportReadback()
+{
+	GPU::Copy_DeviceToHost(&h_rigidContactReadback_->errorSum, d_rigidContactDensityErrorSum_.Data(), 1, stream_);
+	GPU::Copy_DeviceToHost(&h_rigidContactReadback_->N_contacts, d_N_rigidContacts_.Data(), 1, stream_);
+	GPU::Copy_DeviceToHost(&h_rigidContactReadback_->errorFlags, d_rigidContactErrorFlags_.Data(), 1, stream_);
+}
+
+void SimBackend_GPU::ReadRigidContactReport(const SimParams& params)
+{
+	const RigidContactReadback& readback = *h_rigidContactReadback_;
+	if (readback.errorFlags & GPU::RigidContactError_InvalidDiagonal)
+	{
+		throw std::runtime_error("Invalid GPU rigid contact diagonal.");
+	}
+	if (readback.errorFlags & GPU::RigidContactError_TooManyBodies)
+	{
+		throw std::runtime_error("GPU rigid contact particle touches more rigid bodies than supported.");
+	}
+	if (readback.errorFlags & GPU::RigidContactError_NonFiniteDensityError)
+	{
+		throw std::runtime_error("Non-finite GPU rigid contact density error.");
+	}
+	if (readback.errorFlags & GPU::RigidContactError_NonFinitePressure)
+	{
+		throw std::runtime_error("Non-finite GPU rigid contact pressure.");
+	}
+
+	rigidContactReport_.avgDensityError = readback.N_contacts > 0
+		? static_cast<float>(readback.errorSum / readback.N_contacts) : 0.0f;
+	rigidContactReport_.converged = rigidContactReport_.avgDensityError <= params.rigidContactDensityDevTarget;
 }
 
 void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
@@ -1947,12 +2048,14 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 	{
 		throw std::runtime_error("GPU distributed steps require configured step work after particle redistribution.");
 	}
-	if (!distributedStep && (params.rigidCouplingMode != Base::RigidCouplingMode::Sequential ||
-		params.rigidContactDiagonal != Base::RigidContactDiagonal::Full))
+	if (distributedStep && params.rigidCouplingMode == Base::RigidCouplingMode::Interlinked && N_RB_ > 0)
 	{
-		// TODO: update this when the other modes are implemented
-		throw std::runtime_error(
-			"GPU rigid solving currently requires 'Sequential' coupling and the 'Full' contact diagonal.");
+		throw std::runtime_error("GPU distributed steps currently require 'Sequential' rigid coupling.");
+	}
+	if (!distributedStep && params.rigidContactDiagonal != Base::RigidContactDiagonal::Full)
+	{
+		// TODO: update this when the other diagonal is implemented
+		throw std::runtime_error("GPU rigid solving currently requires the 'Full' contact diagonal.");
 	}
 
 	const SolverConstants solverConstants = BuildSolverConstants(params.particleSizeF, params.restDensity);
@@ -2192,11 +2295,18 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 		BeginStageBench(Bench::BenchOp::Pressure_JacobiSolver);
 
+		// interlinked coupling iterates the rigid contact solver one-to-one with the fluid solver
+		// (serial steps time its rigid work inside the Jacobi stage)
+		const bool interlinkedRigidCoupling =
+			params.rigidCouplingMode == Base::RigidCouplingMode::Interlinked && N_RB_ > 0;
+		const bool rigidContactsPreviouslyConverged = rigidContactReport_.converged;
+		if (interlinkedRigidCoupling) { (void)PrepareRigidContacts(params); }
+
 		// reset solver-related variables
 		// (distributed ranks iterate on the global fluid particle count, so they all run the same iterations)
 		const uint64_t N_globalF = distributedStep
 			? distributedFluidSolverSync_->GetGlobalFluidParticleCount() : N_F_;
-		N_solverIters_ = N_globalF > 0 ? 1 : 0;
+		N_solverIters_ = 1;
 		avgRelDensityErrorF_raw_ = 0.0f;
 		avgRelDensityErrorF_pos_ = 0.0f;
 		avgRelDensityErrorF_abs_ = 0.0f;
@@ -2213,7 +2323,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 		// outer pressure acceleration launched ahead of the host error check, for the next iteration or the finalize
 		bool outerPressAccQueued = false;
 
-		while (N_globalF > 0) // Jacobi iteration loop
+		while (N_globalF > 0 || interlinkedRigidCoupling) // Jacobi iteration loop
 		{
 			PressureSolveErrorSums errorSums{};
 
@@ -2279,6 +2389,13 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			const bool computeErrors = N_solverIters_ >= params.minSolverIters &&
 				(!isFixedIters || fixedWillEnd);
 
+			// rigid pressure loads of the current fluid and contact pressures, then the next contact pressures
+			if (interlinkedRigidCoupling)
+			{
+				IterateRigidContacts(params, true);
+				UpdateRigidContactPressures();
+			}
+
 			// update system vector and pressure
 			const auto updatePressure = [&](
 				const uint32_t* const chunkIdxs,
@@ -2290,6 +2407,9 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 					d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
 					d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
 					d_xAccPressF_.Data(), d_yAccPressF_.Data(), d_zAccPressF_.Data(),
+					interlinkedRigidCoupling ? d_xAccPressR_.Data() : nullptr,
+					interlinkedRigidCoupling ? d_yAccPressR_.Data() : nullptr,
+					interlinkedRigidCoupling ? d_zAccPressR_.Data() : nullptr,
 					d_sourceTermF_.Data(), d_diagElemF_.Data(),
 					d_psiB_.Data(), d_psiR_.Data(),
 					d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
@@ -2323,7 +2443,9 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			if (computeErrors)
 			{
 				// on serial fixed-iteration steps, defer error readback to the single end-of-step sync
-				if (!distributedStep && fixedWillEnd)
+				// (interlinked rigid contacts read their contact report before the end of the step)
+				const bool readRigidContactReport = interlinkedRigidCoupling && hasRigidContacts_;
+				if (!distributedStep && fixedWillEnd && !readRigidContactReport)
 				{
 					deferredReadFinalError = true;
 					break;
@@ -2331,6 +2453,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 
 				GPU::Copy_DeviceToHost(
 					h_pressureSolveErrorSums_, d_pressureSolveErrorSums_.Data(), distributedStep ? 2 : 1, stream_);
+				if (readRigidContactReport) { QueueRigidContactReportReadback(); }
 				GPU::Check(cudaEventRecord(errorSumsReadback_, stream_), "cudaEventRecord()");
 
 				// the next iteration or the finalize starts with the outer pressure acceleration
@@ -2340,6 +2463,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 					outerPressAccQueued = true;
 				}
 				GPU::Check(cudaEventSynchronize(errorSumsReadback_), "cudaEventSynchronize()");
+				if (readRigidContactReport) { ReadRigidContactReport(params); }
 				errorSums = h_pressureSolveErrorSums_[0];
 
 				if (distributedStep)
@@ -2359,7 +2483,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 					avgRelDensityErrorF_pos_ = static_cast<float>(errorSums.pos * N_globalF_inv);
 					avgRelDensityErrorF_abs_ = static_cast<float>(errorSums.abs * N_globalF_inv);
 				}
-				else
+				// without fluid particles only the rigid contacts decide the termination
+				else if (N_F_ > 0)
 				{
 					avgRelDensityErrorF_raw_ = static_cast<float>(errorSums.raw)
 						/ static_cast<float>(N_F_);
@@ -2464,7 +2589,8 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 		if (N_RB_ > 0 && !distributedStep)
 		{
 			BeginStageBench(Bench::BenchOp::Rigid_StateUpdate);
-			SolveRigidContacts(params);
+			if (interlinkedRigidCoupling) { FinishRigidContacts(params, rigidContactsPreviouslyConverged); }
+			else { SolveRigidContacts(params); }
 			PredictRigidBodies(params.timeStep);
 			IntegrateRigidBodies(params.timeStep);
 			UpdateRigidParticles();
@@ -2480,7 +2606,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 			}
 			GPU::StreamSync(stream_);
 
-			if (deferredReadFinalError)
+			if (deferredReadFinalError && N_F_ > 0)
 			{
 				avgRelDensityErrorF_raw_ = static_cast<float>(deferredErrorSums.raw) / static_cast<float>(N_F_);
 				avgRelDensityErrorF_pos_ = static_cast<float>(deferredErrorSums.pos) / static_cast<float>(N_F_);
@@ -2540,6 +2666,13 @@ bool SimBackend_GPU::TerminationConditionSatisfied(const SimParams& params) cons
 			satisfied = true;
 		}
 		break;
+	}
+
+	// interlinked rigid coupling also waits for the rigid contacts, except with fixed iterations
+	if (params.solverTerminationCond != Base::SolverTerminationCond::FixedIters &&
+		params.rigidCouplingMode == Base::RigidCouplingMode::Interlinked)
+	{
+		satisfied = satisfied && rigidContactReport_.converged;
 	}
 
 	return satisfied;

@@ -86,8 +86,8 @@ namespace Base
 
 	enum class RigidCouplingMode : uint8_t
 	{
-		Sequential,  // 0 TODO: reference paper
-		Interlinked  // 1 TODO: reference paper
+		Sequential,  // 0 Gissler et al. 2019, Algorithm 1
+		Interlinked  // 1 Gissler et al. 2019, Algorithm 3
 	};
 	constexpr const char* ToCString(const RigidCouplingMode v) noexcept
 	{

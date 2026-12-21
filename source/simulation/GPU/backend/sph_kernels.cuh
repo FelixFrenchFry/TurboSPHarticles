@@ -171,6 +171,7 @@ namespace GPU
 		const float* xPosB, const float* yPosB, const float* zPosB,
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const float* xAccPressF, const float* yAccPressF, const float* zAccPressF,
+		const float* xAccPressR, const float* yAccPressR, const float* zAccPressR,
 		const float* sourceTermF,
 		const float* diagElemF,
 		const float* psiB, const float* psiR,

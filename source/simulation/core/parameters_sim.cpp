@@ -370,12 +370,6 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 				SPDLOG_WARN("Invalid 'rigidCouplingMode' value in JSON.");
 				return false;
 			}
-			if (mode != Base::RigidCouplingMode::Sequential)
-			{
-				SPDLOG_ERROR("rigidCouplingMode={} is not implemented; only Sequential is currently available.",
-					Base::ToCString(mode));
-				return false;
-			}
 			params_.rigidCouplingMode = mode;
 		}
 

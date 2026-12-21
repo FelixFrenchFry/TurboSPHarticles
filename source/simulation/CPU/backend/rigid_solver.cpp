@@ -14,6 +14,7 @@
 // internal
 #include "rigid_solver.h"
 #include "cpu_backend.h"
+#include "sph_solver.h"
 #include "source/simulation/core/solver_constants.h"
 #include "source/simulation/CPU/simd.h"
 
@@ -805,17 +806,15 @@ void CPU::RigidContactFrictionForces(
 		}, tbb::auto_partitioner{});
 }
 
-void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
+bool Sim::SimBackend_CPU::PrepareRigidContacts(const SimParams& params)
 {
 	if (!std::isfinite(params.rigidContactDensityDevTarget) ||
-		params.rigidContactDensityDevTarget <= 0.0f ||
-		params.rigidContactMaxSolverIters == 0)
+		params.rigidContactDensityDevTarget <= 0.0f)
 	{
-		throw std::runtime_error("Invalid CPU rigid contact solver tolerance or iteration limit.");
+		throw std::runtime_error("Invalid CPU rigid contact solver tolerance.");
 	}
-	const bool previouslyConverged = rigidContactReport_.converged;
 	rigidContactReport_ = {};
-	const bool hasContact = CPU::BuildRigidBoundaryNeighbors(*neighborList_, N_R_, rigidBoundaryContactNeighbors_);
+	hasRigidContacts_ = CPU::BuildRigidBoundaryNeighbors(*neighborList_, N_R_, rigidBoundaryContactNeighbors_);
 	const uint32_t N_contactB = static_cast<uint32_t>(rigidBoundaryContactNeighbors_.localIdxsB.size());
 	densityContactB_.resize(N_contactB);
 	diagElemContactB_.resize(N_contactB);
@@ -823,11 +822,10 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 	sourceTermContactB_.resize(N_contactB);
 	densityErrorContactB_.resize(N_contactB);
 	jacobiOmegaContactB_.resize(N_contactB);
-	if (!hasContact) { return; }
+	// interlinked coupling moves the rigid bodies by their pressure loads even without contacts
+	if (!hasRigidContacts_ && params.rigidCouplingMode != Base::RigidCouplingMode::Interlinked) { return false; }
 
-	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
-
-	// resize contact work and prepare fixed geometry
+	// resize contact loads and prepare fixed geometry
 	xPosRelWorldR_.resize(N_R_);
 	yPosRelWorldR_.resize(N_R_);
 	zPosRelWorldR_.resize(N_R_);
@@ -837,12 +835,6 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 	xForceContactR_.resize(N_R_);
 	yForceContactR_.resize(N_R_);
 	zForceContactR_.resize(N_R_);
-	densityContactR_.resize(N_R_);
-	diagElemContactR_.resize(N_R_);
-	pressureContactR_.resize(N_R_);
-	sourceTermContactR_.resize(N_R_);
-	densityErrorContactR_.resize(N_R_);
-	jacobiOmegaContactR_.resize(N_R_);
 	iWorldInv00RB_.resize(N_RB_);
 	iWorldInv01RB_.resize(N_RB_);
 	iWorldInv02RB_.resize(N_RB_);
@@ -858,6 +850,12 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 	xTorqueContactRB_.resize(N_RB_);
 	yTorqueContactRB_.resize(N_RB_);
 	zTorqueContactRB_.resize(N_RB_);
+	if (params.rigidCouplingMode == Base::RigidCouplingMode::Interlinked)
+	{
+		xAccPressR_.resize(N_R_);
+		yAccPressR_.resize(N_R_);
+		zAccPressR_.resize(N_R_);
+	}
 
 	CPU::RigidContactGeometry(
 		xPosRelR_.data(), yPosRelR_.data(), zPosRelR_.data(),
@@ -875,6 +873,21 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 		iWorldInv00RB_.data(), iWorldInv01RB_.data(), iWorldInv02RB_.data(),
 		iWorldInv10RB_.data(), iWorldInv11RB_.data(), iWorldInv12RB_.data(),
 		iWorldInv20RB_.data(), iWorldInv21RB_.data(), iWorldInv22RB_.data());
+	if (!hasRigidContacts_)
+	{
+		N_rigidContacts_ = 0;
+		return false;
+	}
+
+	// resize contact pressure solve work
+	densityContactR_.resize(N_R_);
+	diagElemContactR_.resize(N_R_);
+	pressureContactR_.resize(N_R_);
+	sourceTermContactR_.resize(N_R_);
+	densityErrorContactR_.resize(N_R_);
+	jacobiOmegaContactR_.resize(N_R_);
+
+	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
 	CPU::RigidContactDensityAndDiagonal(
 		xPosR_.data(), yPosR_.data(), zPosR_.data(),
 		xPosB_.data(), yPosB_.data(), zPosB_.data(),
@@ -895,7 +908,7 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 		pressureContactR_.data(), pressureContactB_.data(),
 		sourceTermContactR_.data(), sourceTermContactB_.data(),
 		jacobiOmegaContactR_.data(), jacobiOmegaContactB_.data());
-	const uint64_t N_contacts = CPU::RigidContactRelaxation(
+	N_rigidContacts_ = CPU::RigidContactRelaxation(
 		particleOffsetsR_ByBody_.data(),
 		particleLocalIdxsR_ByBody_.data(),
 		bodyIdR_.data(), massInvRB_.data(),
@@ -905,90 +918,88 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 		N_contactB,
 		jacobiOmegaContactR_.data(), jacobiOmegaContactB_.data());
 
-	// source motion includes external and fluid forces, but no contact forces
+	// source motion includes the current body loads, but no contact loads
 	PredictRigidBodies(params.timeStep);
 	PredictRigidParticleVelocities();
-	(void)CPU::RigidContactDensityError(
-		xPosR_.data(), yPosR_.data(), zPosR_.data(),
-		xPosB_.data(), yPosB_.data(), zPosB_.data(),
-		volR_.data(), volB_.data(),
-		xVelPredR_.data(), yVelPredR_.data(), zVelPredR_.data(),
-		sourceTermContactR_.data(), sourceTermContactB_.data(),
-		pressureContactR_.data(), pressureContactB_.data(),
-		diagElemContactR_.data(), diagElemContactB_.data(),
-		*neighborList_,
-		rigidBoundaryContactNeighbors_,
-		constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
-		params.timeStep,
-		N_R_,
-		densityErrorContactR_.data(), densityErrorContactB_.data());
-
+	(void)ComputeRigidContactDensityError(params, true);
 	sourceTermContactR_.swap(densityErrorContactR_);
 	sourceTermContactB_.swap(densityErrorContactB_);
+	return true;
+}
 
-	for (;;)
+void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
+{
+	if (params.rigidContactMaxSolverIters == 0)
 	{
-		CPU::RigidContactPressureForces(
-			xPosR_.data(), yPosR_.data(), zPosR_.data(),
-			xPosB_.data(), yPosB_.data(), zPosB_.data(),
-			volR_.data(), volB_.data(),
-			densityContactR_.data(), densityContactB_.data(),
-			pressureContactR_.data(), pressureContactB_.data(),
-			*neighborList_, rigidBoundaryContactNeighbors_,
-			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
-			N_R_,
-			xForceContactR_.data(), yForceContactR_.data(), zForceContactR_.data());
-		std::ranges::fill(xForceContactRB_, 0.0f);
-		std::ranges::fill(yForceContactRB_, 0.0f);
-		std::ranges::fill(zForceContactRB_, 0.0f);
-		std::ranges::fill(xTorqueContactRB_, 0.0f);
-		std::ranges::fill(yTorqueContactRB_, 0.0f);
-		std::ranges::fill(zTorqueContactRB_, 0.0f);
-		ReduceRigidParticleForcesToBody(RigidForceSource::Contact);
-		CPU::RigidContactParticleVelocities(
-			xPosRelWorldR_.data(), yPosRelWorldR_.data(), zPosRelWorldR_.data(),
-			bodyIdR_.data(),
-			massInvRB_.data(),
-			iWorldInv00RB_.data(), iWorldInv01RB_.data(), iWorldInv02RB_.data(),
-			iWorldInv10RB_.data(), iWorldInv11RB_.data(), iWorldInv12RB_.data(),
-			iWorldInv20RB_.data(), iWorldInv21RB_.data(), iWorldInv22RB_.data(),
-			xForceContactRB_.data(), yForceContactRB_.data(), zForceContactRB_.data(),
-			xTorqueContactRB_.data(), yTorqueContactRB_.data(), zTorqueContactRB_.data(),
-			params.timeStep,
-			N_R_,
-			xVelContactR_.data(), yVelContactR_.data(), zVelContactR_.data());
-		const double errorSum = CPU::RigidContactDensityError(
-			xPosR_.data(), yPosR_.data(), zPosR_.data(),
-			xPosB_.data(), yPosB_.data(), zPosB_.data(),
-			volR_.data(), volB_.data(),
-			xVelContactR_.data(), yVelContactR_.data(), zVelContactR_.data(),
-			sourceTermContactR_.data(), sourceTermContactB_.data(),
-			pressureContactR_.data(), pressureContactB_.data(),
-			diagElemContactR_.data(), diagElemContactB_.data(),
-			*neighborList_,
-			rigidBoundaryContactNeighbors_,
-			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
-			params.timeStep,
-			N_R_,
-			densityErrorContactR_.data(), densityErrorContactB_.data());
-
-		rigidContactReport_.avgDensityError = N_contacts > 0 ? static_cast<float>(errorSum / N_contacts) : 0.0f;
-		rigidContactReport_.converged = rigidContactReport_.avgDensityError <= params.rigidContactDensityDevTarget;
-		if (rigidContactReport_.converged || rigidContactReport_.N_solverIters == params.rigidContactMaxSolverIters) { break; }
-		CPU::RigidContactPressureRelaxedJacobi(
-			densityErrorContactR_.data(),
-			diagElemContactR_.data(),
-			jacobiOmegaContactR_.data(),
-			N_R_,
-			pressureContactR_.data());
-		CPU::RigidContactPressureRelaxedJacobi(
-			densityErrorContactB_.data(),
-			diagElemContactB_.data(),
-			jacobiOmegaContactB_.data(),
-			N_contactB,
-			pressureContactB_.data());
-		rigidContactReport_.N_solverIters++;
+		throw std::runtime_error("Invalid CPU rigid contact solver iteration limit.");
 	}
+	const bool previouslyConverged = rigidContactReport_.converged;
+	if (!PrepareRigidContacts(params)) { return; }
+
+	while (true)
+	{
+		IterateRigidContacts(params, false);
+		if (rigidContactReport_.converged || rigidContactReport_.N_solverIters == params.rigidContactMaxSolverIters) { break; }
+		UpdateRigidContactPressures();
+	}
+	FinishRigidContacts(params, previouslyConverged);
+}
+
+void Sim::SimBackend_CPU::IterateRigidContacts(const SimParams& params, const bool interlinked)
+{
+	ComputeRigidContactLoads(params, interlinked);
+
+	// the pressure loads change the predicted rigid particle velocities by their pressure accelerations over the step
+	if (interlinked)
+	{
+		const float timeStepInv = 1.0f / params.timeStep;
+		tbb::parallel_for(tbb::blocked_range<uint32_t>(0, N_R_),
+			[&](const tbb::blocked_range<uint32_t>& r)
+			{
+				for (uint32_t i = r.begin(); i != r.end(); i++)
+				{
+					xAccPressR_[i] = xVelContactR_[i] * timeStepInv;
+					yAccPressR_[i] = yVelContactR_[i] * timeStepInv;
+					zAccPressR_[i] = zVelContactR_[i] * timeStepInv;
+				}
+			}, tbb::auto_partitioner{});
+	}
+
+	if (!hasRigidContacts_) { return; }
+	rigidContactReport_.avgDensityError = ComputeRigidContactDensityError(params, false);
+	rigidContactReport_.converged = rigidContactReport_.avgDensityError <= params.rigidContactDensityDevTarget;
+}
+
+void Sim::SimBackend_CPU::UpdateRigidContactPressures()
+{
+	if (!hasRigidContacts_) { return; }
+
+	const uint32_t N_contactB = static_cast<uint32_t>(rigidBoundaryContactNeighbors_.localIdxsB.size());
+	CPU::RigidContactPressureRelaxedJacobi(
+		densityErrorContactR_.data(),
+		diagElemContactR_.data(),
+		jacobiOmegaContactR_.data(),
+		N_R_,
+		pressureContactR_.data());
+	CPU::RigidContactPressureRelaxedJacobi(
+		densityErrorContactB_.data(),
+		diagElemContactB_.data(),
+		jacobiOmegaContactB_.data(),
+		N_contactB,
+		pressureContactB_.data());
+	rigidContactReport_.N_solverIters++;
+}
+
+void Sim::SimBackend_CPU::FinishRigidContacts(const SimParams& params, const bool previouslyConverged)
+{
+	if (!hasRigidContacts_) { return; }
+
+	// friction sees the motion of the final body loads plus the velocity changes of the final contact loads
+	ComputeRigidContactLoads(params, false);
+	PredictRigidBodies(params.timeStep);
+	PredictRigidParticleVelocities();
+
+	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
 
 	// add the friction forces of the final contact pressures to the contact loads
 	if (params.rigidContactFriction > 0.0f)
@@ -1033,4 +1044,85 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 		SPDLOG_WARN("CPU rigid contact solver reached {} iterations with density error {} (target {}).",
 			rigidContactReport_.N_solverIters, rigidContactReport_.avgDensityError, params.rigidContactDensityDevTarget);
 	}
+}
+
+void Sim::SimBackend_CPU::ComputeRigidContactLoads(const SimParams& params, const bool addFluidPressureForces)
+{
+	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
+
+	if (hasRigidContacts_)
+	{
+		CPU::RigidContactPressureForces(
+			xPosR_.data(), yPosR_.data(), zPosR_.data(),
+			xPosB_.data(), yPosB_.data(), zPosB_.data(),
+			volR_.data(), volB_.data(),
+			densityContactR_.data(), densityContactB_.data(),
+			pressureContactR_.data(), pressureContactB_.data(),
+			*neighborList_, rigidBoundaryContactNeighbors_,
+			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
+			N_R_,
+			xForceContactR_.data(), yForceContactR_.data(), zForceContactR_.data());
+	}
+	else
+	{
+		std::ranges::fill(xForceContactR_, 0.0f);
+		std::ranges::fill(yForceContactR_, 0.0f);
+		std::ranges::fill(zForceContactR_, 0.0f);
+	}
+
+	// interlinked coupling also loads the rigid bodies with the fluid pressure forces of the current fluid pressures
+	if (addFluidPressureForces)
+	{
+		CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
+			xPosF_.data(), yPosF_.data(), zPosF_.data(),
+			xPosR_.data(), yPosR_.data(), zPosR_.data(),
+			pressureF_.data(),
+			psiR_.data(),
+			*neighborList_,
+			constants.sizeInvF, constants.cubicSplineAlpha, params.restDensity,
+			params.massF, params.pressGamma, N_R_,
+			xForceContactR_.data(), yForceContactR_.data(), zForceContactR_.data());
+	}
+
+	std::ranges::fill(xForceContactRB_, 0.0f);
+	std::ranges::fill(yForceContactRB_, 0.0f);
+	std::ranges::fill(zForceContactRB_, 0.0f);
+	std::ranges::fill(xTorqueContactRB_, 0.0f);
+	std::ranges::fill(yTorqueContactRB_, 0.0f);
+	std::ranges::fill(zTorqueContactRB_, 0.0f);
+	ReduceRigidParticleForcesToBody(RigidForceSource::Contact);
+	CPU::RigidContactParticleVelocities(
+		xPosRelWorldR_.data(), yPosRelWorldR_.data(), zPosRelWorldR_.data(),
+		bodyIdR_.data(),
+		massInvRB_.data(),
+		iWorldInv00RB_.data(), iWorldInv01RB_.data(), iWorldInv02RB_.data(),
+		iWorldInv10RB_.data(), iWorldInv11RB_.data(), iWorldInv12RB_.data(),
+		iWorldInv20RB_.data(), iWorldInv21RB_.data(), iWorldInv22RB_.data(),
+		xForceContactRB_.data(), yForceContactRB_.data(), zForceContactRB_.data(),
+		xTorqueContactRB_.data(), yTorqueContactRB_.data(), zTorqueContactRB_.data(),
+		params.timeStep,
+		N_R_,
+		xVelContactR_.data(), yVelContactR_.data(), zVelContactR_.data());
+}
+
+float Sim::SimBackend_CPU::ComputeRigidContactDensityError(const SimParams& params, const bool predicted)
+{
+	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
+	const double errorSum = CPU::RigidContactDensityError(
+		xPosR_.data(), yPosR_.data(), zPosR_.data(),
+		xPosB_.data(), yPosB_.data(), zPosB_.data(),
+		volR_.data(), volB_.data(),
+		predicted ? xVelPredR_.data() : xVelContactR_.data(),
+		predicted ? yVelPredR_.data() : yVelContactR_.data(),
+		predicted ? zVelPredR_.data() : zVelContactR_.data(),
+		sourceTermContactR_.data(), sourceTermContactB_.data(),
+		pressureContactR_.data(), pressureContactB_.data(),
+		diagElemContactR_.data(), diagElemContactB_.data(),
+		*neighborList_,
+		rigidBoundaryContactNeighbors_,
+		constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
+		params.timeStep,
+		N_R_,
+		densityErrorContactR_.data(), densityErrorContactB_.data());
+	return N_rigidContacts_ > 0 ? static_cast<float>(errorSum / N_rigidContacts_) : 0.0f;
 }

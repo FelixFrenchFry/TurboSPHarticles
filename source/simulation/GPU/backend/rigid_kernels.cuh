@@ -308,6 +308,15 @@ namespace GPU
 		// destinations
 		float* xVelContactR, float* yVelContactR, float* zVelContactR);
 
+	// sets the rigid particle pressure accelerations from the contact velocity changes over the step
+	void Launch_RigidParticlePressureAccelerations(
+		const float* xVelContactR, const float* yVelContactR, const float* zVelContactR,
+		float timeStepInv,
+		uint32_t N_R,
+		cudaStream_t stream,
+		// destinations
+		float* xAccPressR, float* yAccPressR, float* zAccPressR);
+
 	// computes the contact density errors of the rigid particles, then of the contact boundary particles,
 	// with the sum of the errors counting toward convergence left in errorSum
 	void Launch_RigidContactDensityError(
