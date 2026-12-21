@@ -301,8 +301,6 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			if (v.is_string())
 			{
 				const std::string s = v.get<std::string>();
-				if (s == "MemoryHeur")
-					{ out = Base::LoadBalanceWeightModel::MemoryHeur; return true; }
 				if (s == "ComputeHeur")
 					{ out = Base::LoadBalanceWeightModel::ComputeHeur; return true; }
 				return false;
@@ -313,9 +311,6 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 				switch (i)
 				{
 				case 0:
-					out = Base::LoadBalanceWeightModel::MemoryHeur;
-					return true;
-				case 1:
 					out = Base::LoadBalanceWeightModel::ComputeHeur;
 					return true;
 				default:

@@ -246,7 +246,6 @@ bool LoadBalanceMgr::Configure(
 
 	// reset selected policies and the time measured averages
 	rebalanceTrigger_.reset();
-	weights_ = ParticleTypeWeightsOf(params.loadBalanceWeightModel, params.backendType);
 	cutFeedback_ = params.loadBalanceCutFeedback && params.domainDecompMethod == Base::DomainDecompMethod::AABB_Orb;
 	memoryLimit_ = params.loadBalanceMemoryLimit && params.domainDecompMethod == Base::DomainDecompMethod::AABB_Orb;
 	memoryCapacityBytes_ = memoryLimit_ ? Mem::QueryMemoryCapacityBytes() : 0;
@@ -262,6 +261,7 @@ bool LoadBalanceMgr::Configure(
 
 	try
 	{
+		weights_ = ParticleTypeWeightsOf(params.loadBalanceWeightModel, params.backendType);
 
 		// create trigger with the configured limits (none never rebalances)
 		rebalanceTrigger_ = MakeRebalanceTrigger(

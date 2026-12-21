@@ -185,15 +185,12 @@ namespace Base
 	// per-type particle weights that place the domain decomp walls
 	enum class LoadBalanceWeightModel : uint8_t
 	{
-		MemoryHeur,         // 0 estimated memory per particle type
-		ComputeHeur         // 1 estimated compute cost per particle type
+		ComputeHeur         // 0 estimated compute cost per particle type
 	};
 	constexpr const char* ToCString(const LoadBalanceWeightModel v) noexcept
 	{
 		switch (v)
 		{
-		case LoadBalanceWeightModel::MemoryHeur:
-			return "MemoryHeur";
 		case LoadBalanceWeightModel::ComputeHeur:
 			return "ComputeHeur";
 		}

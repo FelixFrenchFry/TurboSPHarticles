@@ -351,7 +351,7 @@ namespace
 	{
 		const nlohmann::json changes{
 			{ "domainDecompMethod", "AABB_Orb" }, { "distHaloMode", "DoubleHalo" },
-			{ "distHaloRadius", 0.04 }, { "loadBalanceWeightModel", "MemoryHeur" },
+			{ "distHaloRadius", 0.04 }, { "loadBalanceWeightModel", "OtherHeur" },
 			{ "loadBalanceTrigger", "Periodic" }, { "loadBalanceCooldownSteps", 30 },
 			{ "loadBalanceForceSteps", 75 }, { "loadBalanceIntervalSteps", 60 },
 			{ "loadBalanceCutFeedback", false }, { "loadBalanceMemoryLimit", true }, { "loadBalanceThreshold", 0.2 } };

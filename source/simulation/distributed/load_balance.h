@@ -188,7 +188,7 @@ namespace Dist
 	private:
 
 		std::unique_ptr<IRebalanceTrigger> rebalanceTrigger_{ nullptr };
-		ParticleTypeWeights weights_ = MEMORY_PARTICLE_WEIGHTS_CPU;
+		ParticleTypeWeights weights_ = COMPUTE_PARTICLE_WEIGHTS_CPU;
 
 		// cut feedback state, this rank's work time summed since the last rebalance plus every rank's mean of it
 		// (the two samples after a rebalance hold the old layout's last step, then the migration into the new layout)

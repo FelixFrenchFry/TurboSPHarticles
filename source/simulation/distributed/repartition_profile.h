@@ -191,15 +191,13 @@ namespace Dist
 		const Base::LoadBalanceWeightModel weightModel,
 		const Base::BackendType backendType)
 	{
-		const bool isCompute = weightModel == Base::LoadBalanceWeightModel::ComputeHeur;
-		if (backendType == Base::BackendType::GPU)
+		switch (weightModel)
 		{
-			return isCompute ? COMPUTE_PARTICLE_WEIGHTS_GPU : MEMORY_PARTICLE_WEIGHTS_GPU;
+		case Base::LoadBalanceWeightModel::ComputeHeur:
+			return backendType == Base::BackendType::GPU ? COMPUTE_PARTICLE_WEIGHTS_GPU : COMPUTE_PARTICLE_WEIGHTS_CPU;
 		}
-		else // CPU
-		{
-			return isCompute ? COMPUTE_PARTICLE_WEIGHTS_CPU : MEMORY_PARTICLE_WEIGHTS_CPU;
-		}
+
+		throw std::runtime_error("Unsupported load balance weight model requested.");
 	}
 
 	// weights of the F particles from their FF, FB, FR neighbor counts

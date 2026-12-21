@@ -50,7 +50,7 @@ namespace Bench
 		Dist_ParticleRedistribution,        // particle migration, halo exchange, and rebuild of rank-local particle state
 		Dist_PlanRebuild,                   // selection of solver work, construction of the sync plan, and backend reconfiguration
 		Dist_HaloFieldExchange,             // field values of halo particles repeatedly exchanged during the solver steps, and the pressure error reduction
-		Dist_LoadBalancing,                 // evaluation of rank loads, load balancing policy, and optional domain repartitioning
+		Dist_LoadBalancing,                 // evaluation of rank work times, load balancing policy, and optional domain repartitioning
 		Dist_Misc,                          // sim step barriers, metadata validation, and rigid body sync, etc...
 		Dist_RankBackendStep,               // rank-local backend step time (OVERLAPS WITH THE OTHERS)
 		Dist_RankStep,                      // rank-local time of the whole distributed step (OVERLAPS WITH THE OTHERS)

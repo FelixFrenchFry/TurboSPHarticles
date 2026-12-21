@@ -22,7 +22,7 @@ reps=2
 # distHaloMode: 0 single halo (2h), 1 double halo (4h)
 halo=0
 
-# loadBalanceWeightModel: MemoryHeur (estimated memory per particle type), ComputeHeur (estimated compute cost per particle type)
+# loadBalanceWeightModel: ComputeHeur (estimated compute cost per particle type)
 weightModels=(ComputeHeur)
 
 # loadBalanceTrigger: Periodic (every loadBalanceIntervalSteps), Imbalance (relative imbalance above loadBalanceThreshold)
