@@ -1,0 +1,10 @@
+{
+  "runDir": "M:/SimulationData/TurboSPHarticles/Grete/WP09_grete_N016_R064/run_000",
+  "resolution": [ 1920, 1080 ],
+  "camera": {
+    "eye": [ 44.0, 15.0, 90.0 ],
+    "target": [ 40.0, 2.0, 34.0 ],
+    "fovDeg": 55.0
+  },
+  "color": "speed"
+}
