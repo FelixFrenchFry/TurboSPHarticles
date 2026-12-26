@@ -208,7 +208,7 @@ def main(scenePath, visiblePath, imagePath, speedMax):
         waterMaterial = make_material("water", 0.1)
     else:
         colors = rank_colors(rank[isFluid])
-        waterMaterial = make_material("water", 0.35)
+        waterMaterial = make_material("water", 0.9)
 
     add_particles("water", pos[isFluid], radius[isFluid], waterMaterial, colors)
     add_particles("rigid", pos[isRigid], radius[isRigid], make_material("rigid", 0.35, RIGID_COLOR))
