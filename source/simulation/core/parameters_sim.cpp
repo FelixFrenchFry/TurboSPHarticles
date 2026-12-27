@@ -979,6 +979,11 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			params_.exportInterval = it->get<uint32_t>();
 		}
 
+		if (auto it = j.find("exportFullStep"); it != j.end())
+		{
+			params_.exportFullStep = it->get<int64_t>();
+		}
+
 		if (auto it = j.find("checkpointTime"); it != j.end())
 		{
 			if (!it->is_number())
@@ -1224,6 +1229,7 @@ nlohmann::json Sim::ToJson(const SimParams& par)
 	j["saveFinalState"] = par.saveFinalState;
 	j["exportDir"] = par.exportDir;
 	j["exportInterval"] = par.exportInterval;
+	j["exportFullStep"] = par.exportFullStep;
 	j["checkpointTime"] = par.checkpointTime;
 
 	// --- [ export surface classification ] ---------------------------------------------------------

@@ -21,6 +21,7 @@ bool Dist::SaveDistributedExportSnapshot(
 	const Export::SerializationMgr& serializationMgr,
 	const std::string& dir,
 	const bool includeB,
+	const bool fullExport,
 	const MpiContext& mpiContext,
 	std::vector<uint64_t>& rankCounts)
 {
@@ -129,11 +130,11 @@ bool Dist::SaveDistributedExportSnapshot(
 			writeBoundary = includeB && layout.N_total[1] > 0;
 			if (mpiContext.IsRoot())
 			{
-				paths[0] = serializationMgr.GetDistributedExportFilePaths(dir, exportSnap.simStep, false);
+				paths[0] = serializationMgr.GetDistributedExportFilePaths(dir, exportSnap.simStep, false, fullExport);
 				writePaths[0] = paths[0].writePath.string();
 				if (writeBoundary)
 				{
-					paths[1] = serializationMgr.GetDistributedExportFilePaths(dir, exportSnap.simStep, true);
+					paths[1] = serializationMgr.GetDistributedExportFilePaths(dir, exportSnap.simStep, true, fullExport);
 					writePaths[1] = paths[1].writePath.string();
 				}
 			}

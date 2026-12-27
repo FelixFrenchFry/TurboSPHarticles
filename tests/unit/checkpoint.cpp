@@ -314,6 +314,7 @@ namespace
 		params.saveFinalState = true;
 		params.exportDir = "restart_output";
 		params.exportInterval = 7;
+		params.exportFullStep = 50;
 		params.checkpointTime = 2.0;
 		params.maxBenchRecs = 10;
 		params.maxMemRecs = 20;

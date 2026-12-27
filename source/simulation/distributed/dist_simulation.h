@@ -162,7 +162,7 @@ namespace Dist
 		bool RebuildFluidSolverSyncPlan();
 
 		// [ rank-reduced ] gathers and serializes an export snapshot on the root rank
-		bool WriteExportSnapshot(const Sim::SimParams& params);
+		bool WriteExportSnapshot(const Sim::SimParams& params, bool fullExport);
 
 		// [ rank-reduced ] retires the backend and optionally saves a distributed checkpoint
 		bool WriteFinalState(const Sim::SimParams& params, bool enabled);

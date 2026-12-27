@@ -67,7 +67,7 @@ namespace Sim
 		// helpers
 		void SetConfigProfile(std::string profile, std::vector<std::string> sceneOverrides);
 
-		void WriteExportSnapshot(const SimParams& params);
+		void WriteExportSnapshot(const SimParams& params, bool fullExport);
 		void FinalizeRunState(const SimParams& params, bool checkpointDue = false);
 		bool PublishVisualSnapshot(bool force = false, bool includeAllParticles = false);
 		void HandleBenchMemStatSnapshots() const;

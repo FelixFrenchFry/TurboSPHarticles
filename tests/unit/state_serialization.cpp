@@ -498,6 +498,32 @@ namespace
 		EXPECT_EQ(std::vector<uint8_t>(bytes.begin() + 140, bytes.end()), expected);
 	}
 
+	// a full export of the same step gets its own file and stays out of the surface time series
+	TEST_F(StateSerializationTests, KeepsFullExportsSeparateFromSurfaceExports)
+	{
+		Sync::ExportSnapshot snap{};
+		snap.simStep = 7;
+		snap.simTime = 0.5;
+		snap.N_F = 1;
+		snap.xPosF = snap.yPosF = snap.zPosF = snap.velMagF = { 1.0f };
+		serializer_->SaveExportSnapshot(snap, "snap", false);
+
+		snap.N_F = 2;
+		snap.xPosF = snap.yPosF = snap.zPosF = snap.velMagF = { 1.0f, 2.0f };
+		serializer_->SaveExportSnapshot(snap, "snap", false, true);
+		serializer_->SaveExportSnapshotXdmfViews(snap, "snap");
+
+		// 80 header bytes, then 16 bytes per fluid particle
+		EXPECT_EQ(std::filesystem::file_size(directory_ / "snap" / "particle_data_step_000000007.bin"), 96u);
+		EXPECT_EQ(std::filesystem::file_size(directory_ / "snap" / "particle_data_full_step_000000007.bin"), 112u);
+
+		std::ifstream input(directory_ / "snap" / "fluid_surface.xdmf");
+		ASSERT_TRUE(input.is_open());
+		const std::string xdmf{ std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>() };
+		EXPECT_NE(xdmf.find("particle_data_step_000000007.bin"), std::string::npos);
+		EXPECT_EQ(xdmf.find("particle_data_full_step_"), std::string::npos);
+	}
+
 	// population offsets follow the wire widths without allocating any particle arrays
 	TEST(SimStateFormatTests, ComputesMixedPopulationOffsets)
 	{

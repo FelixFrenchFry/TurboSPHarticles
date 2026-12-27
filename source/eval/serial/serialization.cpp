@@ -424,6 +424,12 @@ namespace Export
 		return layout;
 	}
 
+	// full exports use their own prefix, which keeps them out of the time series of the surface exports
+	static std::string MakeExportSnapshotBinFileName(const uint64_t step, const bool fullExport)
+	{
+		return (fullExport ? "particle_data_full_step_" : "particle_data_step_") + FormatStepPadded(step) + ".bin";
+	}
+
 	static bool IsExportSnapshotBinFileName(const std::string& fileName)
 	{
 		constexpr char prefix[] = "particle_data_step_";
@@ -1354,11 +1360,11 @@ namespace Export
 	void SerializationMgr::SaveExportSnapshot(
 		const Sync::ExportSnapshot& snap,
 		const std::string& dir,
-		const bool includeB) const
+		const bool includeB,
+		const bool fullExport) const
 	{
 		// binary payload owns the data, XDMF only references offsets into it
-		const std::string binFileName =
-			"particle_data_step_" + FormatStepPadded(snap.simStep) + ".bin";
+		const std::string binFileName = MakeExportSnapshotBinFileName(snap.simStep, fullExport);
 
 		// ensure export directory exists
 		std::error_code ec;
@@ -1514,7 +1520,8 @@ namespace Export
 	ExportSnapshotFilePaths SerializationMgr::GetDistributedExportFilePaths(
 		const std::string& dir,
 		const uint64_t step,
-		const bool staticBoundary) const
+		const bool staticBoundary,
+		const bool fullExport) const
 	{
 		if (saveOptions_.tempSuffix.empty())
 		{
@@ -1523,7 +1530,7 @@ namespace Export
 
 		ExportSnapshotFilePaths paths;
 		paths.path = saveOptions_.baseDir / dir / (staticBoundary
-			? std::string(kStaticBoundaryBinFileName) : "particle_data_step_" + FormatStepPadded(step) + ".bin");
+			? std::string(kStaticBoundaryBinFileName) : MakeExportSnapshotBinFileName(step, fullExport));
 		paths.writePath = paths.path;
 		paths.writePath += saveOptions_.tempSuffix;
 		if (std::filesystem::exists(paths.path) || std::filesystem::exists(paths.writePath))
@@ -1557,7 +1564,7 @@ namespace Export
 	{
 		const DistributedExportLayout layout = ComputeDistributedExportLayout(rankCounts, 0);
 		const std::filesystem::path dirPath = saveOptions_.baseDir / dir;
-		const std::string binFileName = "particle_data_step_" + FormatStepPadded(step) + ".bin";
+		const std::string binFileName = MakeExportSnapshotBinFileName(step, false);
 		std::scoped_lock lock(exportDirStateMutex_);
 		if (distributedExportDir_ != dirPath)
 		{

@@ -27,6 +27,7 @@ namespace Dist
 		const Export::SerializationMgr& serializationMgr,
 		const std::string& dir,
 		bool includeB,
+		bool fullExport,
 		const MpiContext& mpiContext,
 		std::vector<uint64_t>& rankCounts);
 

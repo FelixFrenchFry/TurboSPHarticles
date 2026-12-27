@@ -60,6 +60,7 @@
   "saveFinalState": false,
   "exportDir": "F",
   "exportInterval": 20,
+  "exportFullStep": -1,
   "checkpointTime": 0,
   "surfaceNbrCountRatio": 0.67,
   "progressReportMode": "Auto"

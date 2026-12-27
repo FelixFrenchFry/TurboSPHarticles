@@ -2,6 +2,7 @@
 
 // external
 #include <chrono>
+#include <limits>
 #include <mutex>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
@@ -366,7 +367,8 @@ void SimulationMgr::RunSim(const std::stop_token& stopToken, const bool publishV
 	// pack and serialize the initial export snapshot
 	if (paramsInit.exportEnabled && simStep_ == 0)
 	{
-		WriteExportSnapshot(paramsInit);
+		WriteExportSnapshot(paramsInit, false);
+		if (paramsInit.exportFullStep == 0) { WriteExportSnapshot(paramsInit, true); }
 	}
 
 	AppendInitialMemoryMetricsLog();
@@ -458,7 +460,15 @@ void SimulationMgr::RunSim(const std::stop_token& stopToken, const bool publishV
 			params.exportEnabled)
 		{
 			benchmarksTracker_.StartBench(Bench::BenchOp::Serialization);
-			WriteExportSnapshot(params);
+			WriteExportSnapshot(params, false);
+			benchmarksTracker_.StopBench(Bench::BenchOp::Serialization);
+		}
+
+		// pack and serialize the full export snapshot, independent of the given frequency
+		if (static_cast<int64_t>(simStep_) == params.exportFullStep && params.exportEnabled)
+		{
+			benchmarksTracker_.StartBench(Bench::BenchOp::Serialization);
+			WriteExportSnapshot(params, true);
 			benchmarksTracker_.StopBench(Bench::BenchOp::Serialization);
 		}
 
@@ -536,7 +546,7 @@ void SimulationMgr::SetConfigProfile(std::string profile, std::vector<std::strin
 	scenariosFile_ = Base::ScenariosPathForProfile(configProfile_);
 }
 
-void SimulationMgr::WriteExportSnapshot(const SimParams& params)
+void SimulationMgr::WriteExportSnapshot(const SimParams& params, const bool fullExport)
 {
 	// reserve the export directory on the first snapshot of this session
 	if (exportSnapshotDir_.empty() || exportSnapshotBaseDir_ != params.exportDir)
@@ -548,16 +558,25 @@ void SimulationMgr::WriteExportSnapshot(const SimParams& params)
 		SPDLOG_INFO("Snapshots: {}", exportSnapshotDir_);
 	}
 
+	// a threshold above every neighbor count classifies all fluid particles as near-surface
+	auto packParams = simParams_;
+	if (fullExport) { packParams.surfaceNbrCountThreshold = std::numeric_limits<uint32_t>::max(); }
+
 	// fill export snapshot
-	auto& expSnap = exportSnapScratch_;
-	simBackend_->PackExportSnapshot(expSnap, simParams_, !exportBoundaryWritten_, meshIdBeginB_);
+	// (full exports free their large buffers after writing, the boundary belongs to the surface exports)
+	Sync::ExportSnapshot fullSnap{};
+	auto& expSnap = fullExport ? fullSnap : exportSnapScratch_;
+	const bool includeB = !fullExport && !exportBoundaryWritten_;
+	simBackend_->PackExportSnapshot(expSnap, packParams, includeB, meshIdBeginB_);
 
 	// the non-distributed path owns every fluid and rigid particle, so the ranks are not exported
 	expSnap.rankF.clear();
 	expSnap.rankR.clear();
 
 	// write export snapshot to files
-	serializationMgr_.SaveExportSnapshot(expSnap, exportSnapshotDir_, !exportBoundaryWritten_);
+	serializationMgr_.SaveExportSnapshot(expSnap, exportSnapshotDir_, includeB, fullExport);
+	if (fullExport) { return; }
+
 	serializationMgr_.SaveExportSnapshotXdmfViews(expSnap, exportSnapshotDir_);
 	exportBoundaryWritten_ = true;
 }

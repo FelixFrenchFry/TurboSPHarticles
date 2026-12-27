@@ -65,6 +65,7 @@
   "saveFinalState": false,
   "exportDir": "EEAAO09",
   "exportInterval": 45,
+  "exportFullStep": -1,
   "checkpointTime": 0,
   "surfaceNbrCountRatio": 0.67,
   "progressReportMode": "Auto"

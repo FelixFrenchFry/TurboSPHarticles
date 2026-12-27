@@ -83,6 +83,23 @@ namespace
 		return state;
 	}
 
+	// cubic fluid block with 7 particles per axis, whose center lies out of reach of the export surface
+	Sync::UniversalSimState MakeFluidBlock()
+	{
+		constexpr uint32_t N_axis = 7;
+		constexpr uint32_t N_F = N_axis * N_axis * N_axis;
+		Sync::UniversalSimState state;
+		state.ResizeFluid(N_F);
+		for (uint32_t i = 0; i < N_F; i++)
+		{
+			state.particlesF.id[i] = i;
+			state.particlesF.xPos[i] = 0.5f * static_cast<float>(i % N_axis);
+			state.particlesF.yPos[i] = 0.5f * static_cast<float>((i / N_axis) % N_axis);
+			state.particlesF.zPos[i] = 0.5f * static_cast<float>(i / (N_axis * N_axis));
+		}
+		return state;
+	}
+
 	// two slab ranks split at x = 0.75, each halo box reaching 0.3 past the wall
 	class TwoSlabDecomp final : public Dist::IDomainDecomp
 	{
@@ -250,10 +267,9 @@ namespace
 
 		// pulls the scene into a backend and runs one neighbor search, which re-orders the particles
 		template<typename Backend>
-		std::unique_ptr<Backend> MakeSearchedBackend()
+		std::unique_ptr<Backend> MakeSearchedBackend(Sync::UniversalSimState state = MakeScene())
 		{
 			auto backend = std::make_unique<Backend>(*benchmarks_);
-			auto state = MakeScene();
 			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
 			backend->PullFromUniversalSimState(state, params_);
 			backend->ExecuteNeighborSearch(params_);
@@ -402,6 +418,33 @@ namespace
 		{
 			SCOPED_TRACE("GPU");
 			expectPoses(*MakeSearchedBackend<Sim::SimBackend_GPU>());
+		}
+	}
+
+	// surface exports leave out the center of a fluid block, the full export threshold packs every particle
+	TEST_F(DistributedBackendGpuTests, FullExportsContainEveryFluidParticle)
+	{
+		const auto expectFullExport = [this](const auto& backend)
+		{
+			const uint32_t N_F = backend.GetFluidParticleView().N_;
+			Sync::ExportSnapshot snap{};
+			backend.PackExportSnapshot(snap, params_, false, std::nullopt);
+			EXPECT_GT(snap.N_F, 0u);
+			EXPECT_LT(snap.N_F, N_F);
+
+			auto fullParams = params_;
+			fullParams.surfaceNbrCountThreshold = std::numeric_limits<uint32_t>::max();
+			backend.PackExportSnapshot(snap, fullParams, false, std::nullopt);
+			EXPECT_EQ(snap.N_F, N_F);
+		};
+
+		{
+			SCOPED_TRACE("CPU");
+			expectFullExport(*MakeSearchedBackend<Sim::SimBackend_CPU>(MakeFluidBlock()));
+		}
+		{
+			SCOPED_TRACE("GPU");
+			expectFullExport(*MakeSearchedBackend<Sim::SimBackend_GPU>(MakeFluidBlock()));
 		}
 	}
 

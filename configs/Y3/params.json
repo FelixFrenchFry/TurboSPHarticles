@@ -62,6 +62,7 @@
   "saveFinalState": true,
   "exportDir": "Y3",
   "exportInterval": 10,
+  "exportFullStep": -1,
   "checkpointTime": 258600,
   "surfaceNbrCountRatio": 0.67,
   "progressReportMode": "Auto"

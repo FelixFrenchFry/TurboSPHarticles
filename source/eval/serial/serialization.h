@@ -90,7 +90,8 @@ namespace Export
 		void SaveExportSnapshot(
 			const Sync::ExportSnapshot& snap,
 			const std::string& dir,
-			bool includeB = true) const;
+			bool includeB = true,
+			bool fullExport = false) const;
 		void SaveExportSnapshotXdmfViews(const Sync::ExportSnapshot& snap, const std::string& dir) const;
 
 		// reserve a fresh run directory below the configured export directory
@@ -101,7 +102,8 @@ namespace Export
 		ExportSnapshotFilePaths GetDistributedExportFilePaths(
 			const std::string& dir,
 			uint64_t step,
-			bool staticBoundary) const;
+			bool staticBoundary,
+			bool fullExport) const;
 		// validate the completed file size after all writers have closed it
 		void PublishDistributedExportFile(
 			const ExportSnapshotFilePaths& paths, uint64_t N_expectedBytes) const;

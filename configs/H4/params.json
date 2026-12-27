@@ -60,6 +60,7 @@
   "saveFinalState": true,
   "exportDir": "H4",
   "exportInterval": 20,
+  "exportFullStep": -1,
   "checkpointTime": 258600,
   "surfaceNbrCountRatio": 0.67,
   "progressReportMode": "Auto"

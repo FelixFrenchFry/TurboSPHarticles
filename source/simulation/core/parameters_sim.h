@@ -164,6 +164,7 @@ namespace Sim
 		bool saveFinalState     = false;
 		std::string exportDir   = "A";
 		uint32_t exportInterval = 10;
+		int64_t exportFullStep  = -1;
 		double checkpointTime   = 0.0;
 
 		// export surface classification

@@ -26,8 +26,8 @@ namespace Export
 
 		// exclude output, diagnostics, run limits and scene generation settings
 		for (const char* key : { "maxSteps", "maxThreadsSim", "exportEnabled",
-			"saveFinalState", "exportDir", "exportInterval", "checkpointTime", "maxBenchRecs", "timeUnit", "maxMemRecs",
-			"byteUnit", "maxStatRecs", "statGroupsEnabled", "progressReportMode",
+			"saveFinalState", "exportDir", "exportInterval", "exportFullStep", "checkpointTime",
+			"maxBenchRecs", "timeUnit", "maxMemRecs", "byteUnit", "maxStatRecs", "statGroupsEnabled", "progressReportMode",
 			"surfaceNbrCountRatio", "surfaceNbrCountThreshold",
 			"jitterFracF", "jitterSeedF", "jitterFracB", "jitterSeedB",
 			"surfaceSamplingMinDistanceRatio", "surfaceSamplingMaxDistanceRatio",

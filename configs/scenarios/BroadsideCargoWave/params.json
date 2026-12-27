@@ -66,6 +66,7 @@
   "saveFinalState": false,
   "exportDir": "BroadsideCargoWave",
   "exportInterval": 10,
+  "exportFullStep": -1,
   "checkpointTime": 0,
   "surfaceNbrCountRatio": 0.67,
   "progressReportMode": "Auto"

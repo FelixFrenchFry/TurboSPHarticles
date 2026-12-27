@@ -65,6 +65,7 @@
   "saveFinalState": false,
   "exportDir": "WP25",
   "exportInterval": 250,
+  "exportFullStep": -1,
   "checkpointTime": 0,
   "surfaceNbrCountRatio": 0.67,
   "progressReportMode": "Auto"

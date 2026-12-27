@@ -715,7 +715,8 @@ bool DistSimulationMgr::RunSim()
 	if (params.exportEnabled && simStep_ == 0)
 	{
 		MarkTrace(Trace::TraceStage::Dist_ExportSnapshot);
-		if (!WriteExportSnapshot(params)) { runOk = false; }
+		if (!WriteExportSnapshot(params, false)) { runOk = false; }
+		if (runOk && params.exportFullStep == 0 && !WriteExportSnapshot(params, true)) { runOk = false; }
 	}
 
 	AppendInitialMemoryMetricsLog();
@@ -802,7 +803,15 @@ bool DistSimulationMgr::RunSim()
 		{
 			exportedStep = true;
 			MarkTrace(Trace::TraceStage::Dist_ExportSnapshot);
-			if (!WriteExportSnapshot(params)) { runOk = false; }
+			if (!WriteExportSnapshot(params, false)) { runOk = false; }
+		}
+
+		// pack and serialize the full export snapshot, independent of the given frequency
+		if (static_cast<int64_t>(simStep_) == params.exportFullStep && params.exportEnabled && runOk)
+		{
+			exportedStep = true;
+			MarkTrace(Trace::TraceStage::Dist_ExportSnapshot);
+			if (!WriteExportSnapshot(params, true)) { runOk = false; }
 		}
 
 		if (runOk)
@@ -1838,7 +1847,7 @@ bool DistSimulationMgr::RebuildFluidSolverSyncPlan()
 	return localOk;
 }
 
-bool DistSimulationMgr::WriteExportSnapshot(const Sim::SimParams& params)
+bool DistSimulationMgr::WriteExportSnapshot(const Sim::SimParams& params, const bool fullExport)
 {
 	benchmarksTracker_->StartBench(Bench::BenchOp::Serialization);
 
@@ -1877,16 +1886,23 @@ bool DistSimulationMgr::WriteExportSnapshot(const Sim::SimParams& params)
 		exportBoundaryWritten_ = false;
 	}
 
+	// a threshold above every neighbor count classifies all fluid particles as near-surface
+	auto packParams = params;
+	if (fullExport) { packParams.surfaceNbrCountThreshold = std::numeric_limits<uint32_t>::max(); }
+
 	// pack owned particles on each rank
 	// (failures inside the neighbor exchange abort every rank)
-	auto& expSnap = exportSnapScratch_;
+	// (full exports free their large buffers after writing, the boundary belongs to the surface exports)
+	Sync::ExportSnapshot fullSnap{};
+	auto& expSnap = fullExport ? fullSnap : exportSnapScratch_;
+	const bool includeB = !fullExport && !exportBoundaryWritten_;
 	try
 	{
 		MarkTrace(Trace::TraceStage::Dist_ExportSnapshotPack);
 		distParticleBackend_->PackOwnedExportSnapshot(
 			expSnap,
-			params,
-			!exportBoundaryWritten_,
+			packParams,
+			includeB,
 			meshIdBeginB_,
 			fluidSolverSyncMgr_);
 	}
@@ -1926,12 +1942,19 @@ bool DistSimulationMgr::WriteExportSnapshot(const Sim::SimParams& params)
 		expSnap,
 		serializationMgr_,
 		exportSnapshotDir_,
-		!exportBoundaryWritten_,
+		includeB,
+		fullExport,
 		mpiContext_,
 		rankCounts))
 	{
 		benchmarksTracker_->StopBench(Bench::BenchOp::Serialization);
 		return false;
+	}
+
+	if (fullExport)
+	{
+		benchmarksTracker_->StopBench(Bench::BenchOp::Serialization);
+		return true;
 	}
 
 	if (mpiContext_.IsRoot())
