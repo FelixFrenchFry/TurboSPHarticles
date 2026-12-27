@@ -36,6 +36,9 @@ module purge
 module load gcc/14.2.0
 module load openmpi/5.0.6
 
+# PSM2 retransmit timer of 10 to 40 ms (default 160 to 640 ms)
+export PSM2_ERRCHK_TIMEOUT=10:40:2
+
 # toolchain vars
 unset CFLAGS CXXFLAGS CPPFLAGS FFLAGS FCFLAGS LDFLAGS
 export CC=gcc
@@ -78,7 +81,7 @@ echo "--- [ run environment snapshot ] -----------------------------------------
 git log -1 --format="%h %cd %s" --date=iso
 git --no-optional-locks status --porcelain --untracked-files=no | head -20
 ls -l --time-style=full-iso ./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed
-env | grep -E "^(OMP_|TBB_|UCX_|OMPI_MCA_|PMIX_MCA_|I_MPI_)" | sort
+env | grep -E "^(OMP_|TBB_|UCX_|OMPI_MCA_|PMIX_MCA_|PSM2_|I_MPI_)" | sort
 grep -H . /sys/class/infiniband/*/ports/*/{state,rate,link_layer}
 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 cat /sys/kernel/mm/transparent_hugepage/enabled
