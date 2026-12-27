@@ -8,7 +8,7 @@
 #SBATCH --threads-per-core=2
 #SBATCH --exclusive
 #SBATCH --mem=0
-#SBATCH --time=07:00:00
+#SBATCH --time=06:00:00
 #SBATCH --output=job_%j.out
 #SBATCH --error=job_%j.err
 #SBATCH --export=NONE
@@ -103,7 +103,7 @@ for ranksPerNode in "${ranksPerNodeList[@]}"; do
 				echo "--- [ run $exportDir: $ranksPerNode ranks/node x $cpusPerRank cpus, halo mode $halo, trigger $trigger, weight model $weightModel ] ---"
 				echo "run start time       = $(date '+%Y-%m-%d %H:%M:%S')"
 				srun --nodes="$SLURM_NNODES" --ntasks="$N_ranks" --ntasks-per-node="$ranksPerNode" --cpus-per-task="$cpusPerRank" \
-					--threads-per-core="$threadsPerCore" --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=210 \
+					--threads-per-core="$threadsPerCore" --distribution=block:block --cpu-bind=verbose,threads --mpi=pmix --time=180 \
 					./out/build/Linux-x64-Release-Headless-CPU-MPI/bin/TSP_Distributed \
 					-p "$profile" \
 					--sim maxThreadsSim="$cpusPerRank" \
