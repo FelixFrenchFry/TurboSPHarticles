@@ -11,6 +11,7 @@
 #include "source/eval/serial/serialization.h"
 #include "source/simulation/core/diagnostics.h"
 #include "source/simulation/CPU/backend/cpu_backend.h"
+#include "source/simulation/CPU/simd.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 	#include "source/simulation/GPU/backend/gpu_backend.h"
 #endif
@@ -276,6 +277,9 @@ void SimulationMgr::Launch_Async()
 	// launch the controller thread
 	controllerThread_ = std::jthread([this](const std::stop_token& stopToken)
 		{
+			// new threads can start with denormals enabled
+			CPU::FlushDenormalsToZero();
+
 			try
 			{
 				RunSim(stopToken, true);

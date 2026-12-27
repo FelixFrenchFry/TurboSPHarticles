@@ -35,6 +35,16 @@ namespace CPU
 	static_assert(TSP_CPU_SIMD_WIDTH == N_SIMD_WIDTH);
 #endif
 
+	// treat denormal floats as zero on the calling thread and on the TBB workers of its later parallel work
+	// NOTE: has to run before the first TBB call of the thread, ARM keeps its denormals
+	inline void FlushDenormalsToZero() noexcept
+	{
+#if !defined(TSP_CPU_SIMD_ARCH_NEON64)
+		_MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
+		_MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+#endif
+	}
+
 	// broadcast one scalar float to all SIMD lanes
 	inline Float32xSIMD SetFloat32xSIMD(
 		const float v) noexcept

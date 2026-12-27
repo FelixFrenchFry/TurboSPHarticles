@@ -12,6 +12,7 @@
 #include "source/simulation/core/diagnostics.h"
 #include "source/simulation/core/parameters_sim.h"
 #include "source/simulation/core/simulation.h"
+#include "source/simulation/CPU/simd.h"
 #include "source/visualization/core/parameters_vis.h"
 #include "source/visualization/core/visualization.h"
 
@@ -19,6 +20,9 @@
 
 int main(int argc, char** argv)
 {
+	// denormal floats slow down the solver, set before the first TBB call
+	CPU::FlushDenormalsToZero();
+
 	App::PrintPlatformBanner();
 	App::SetupLogging();
 
