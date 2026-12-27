@@ -468,6 +468,24 @@ namespace GPU
 		// destinations
 		float* field0, float* field1, float* field2);
 
+	// packs the flags of the send slots
+	void Launch_PackFluidSyncFlags(
+		const uint32_t* sendLocalIdxs,
+		uint32_t N_sendLocalIdxs,
+		const uint8_t* flags,
+		cudaStream_t stream,
+		// destinations
+		uint8_t* sendFlags);
+
+	// writes received flags into the halo slots
+	void Launch_UnpackFluidSyncFlags(
+		const uint32_t* recvLocalIdxs,
+		uint32_t N_recvLocalIdxs,
+		const uint8_t* recvFlags,
+		cudaStream_t stream,
+		// destinations
+		uint8_t* flags);
+
 	// flags the owned particles plus the listed halo particles, and lists the SELL32 chunks holding any of them, ascending
 	void Launch_BuildPressureAccelerationChunkIdxs(
 		const uint32_t* haloLocalIdxs,

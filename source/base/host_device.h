@@ -35,6 +35,16 @@ namespace Base
 	#endif
 	}
 
+	// std::sqrt on the host, the CUDA function on the device
+	TSP_HOST_DEVICE inline float Sqrt(const float value)
+	{
+	#if defined(__CUDA_ARCH__)
+		return sqrtf(value);
+	#else
+		return std::sqrt(value);
+	#endif
+	}
+
 	// std::clamp usable on the device, NaN goes to the lower bound
 	template <typename T>
 	TSP_HOST_DEVICE inline T Clamp(const T value, const T lower, const T upper)

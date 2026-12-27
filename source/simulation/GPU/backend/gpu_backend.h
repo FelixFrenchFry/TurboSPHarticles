@@ -533,7 +533,7 @@ namespace Sim
 		uint64_t N_abs32RR_ = 0;
 
 		const float extraAllocCapacityPct_ = 2.0f; // TODO: fine-tune
-		DeviceBuffer<uint8_t> d_nsSharedScratch_; // shared scratch arena for neighbor search/query/finalize
+		mutable DeviceBuffer<uint8_t> d_nsSharedScratch_; // shared scratch arena for neighbor search/query/finalize
 		DeviceBuffer<uint8_t> d_scanTempStorage_; // prefix sum / set union temp storage, kept between steps
 
 		// distributed particle redistribution
@@ -586,7 +586,7 @@ namespace Sim
 		I_DistributedFluidSolverSync* distributedFluidSolverSync_ = nullptr;
 		// inverted particle re-order, written by the neighbor search for the solver sync lists
 		// (inside the shared neighbor search scratch, behind the cell IDs kept for the neighbor search construction)
-		uint32_t* d_newFluidLocalIdx_FromOldLocalIdx_ = nullptr;
+		mutable uint32_t* d_newFluidLocalIdx_FromOldLocalIdx_ = nullptr;
 		// peer-major send and receive local index lists of the solver sync plan per halo extent (single, double)
 		// (built on the device, the lists follow every re-order)
 		std::array<uint32_t, 2> N_solverSyncSendLocalIdxsF_{};
@@ -597,9 +597,6 @@ namespace Sim
 		// (CUDA-aware MPI reads and writes them directly)
 		DeviceBuffer<float> d_solverSyncSendPayloadF_;
 		DeviceBuffer<float> d_solverSyncRecvPayloadF_;
-		mutable std::vector<uint32_t> h_solverSyncLocalIdxsScratch_;
-		mutable std::vector<uint8_t> solverSyncSendFlagsF_;
-		mutable std::vector<uint8_t> solverSyncRecvFlagsF_;
 		std::array<float*, 3> solverSyncPendingFieldsF_{};
 		uint32_t N_solverSyncPendingFields_ = 0;
 		Base::DistHaloMode solverSyncPendingHaloExtent_ = Base::DistHaloMode::SingleHalo;
@@ -661,31 +658,11 @@ namespace Sim
 		};
 		RigidContactReadback* h_rigidContactReadback_ = nullptr;
 
-		// re-usable host staging buffers for export snapshot packing
-		// (reduces per-export allocations and allocator overhead)
-		mutable std::vector<uint16_t> h_expNbrCountFF_;
-		mutable std::vector<uint16_t> h_expNbrCountFB_;
-		mutable std::vector<uint16_t> h_expNbrCountFR_;
-		mutable std::vector<uint64_t> h_expNbrChunkOffsetsFF_;
-		mutable std::vector<uint32_t> h_expNbrChunkBaseIdxFF_;
-		mutable std::vector<uint32_t> h_expNbrChunkBaseIdx2FF_;
-		mutable std::vector<uint8_t> h_expNbrChunkFormatFF_;
-		mutable std::vector<uint16_t> h_expNbrListDelta16FF_;
-		mutable std::vector<uint32_t> h_expNbrListAbs32FF_;
-		mutable std::vector<float> h_expXPosF_;
-		mutable std::vector<float> h_expYPosF_;
-		mutable std::vector<float> h_expZPosF_;
-		mutable std::vector<float> h_expXVelF_;
-		mutable std::vector<float> h_expYVelF_;
-		mutable std::vector<float> h_expZVelF_;
-		mutable std::vector<uint8_t> h_expSurfaceFlagsScratch_;
-		mutable std::vector<uint8_t> h_expNearSurfaceFlagsScratch_;
-
 		// host copies behind the distributed particle views
 		mutable Sync::FluidParticles h_viewParticlesF_;
 		mutable Sync::BoundaryParticles h_viewParticlesB_;
 		mutable Sync::RigidParticles h_viewParticlesR_;
-		mutable std::vector<float> h_viewXPosR_, h_viewYPosR_, h_viewZPosR_;
+		mutable std::vector<float> h_xPosViewR_, h_yPosViewR_, h_zPosViewR_;
 
 		// operation benchmarking order
 		Bench::BenchOpList benchOps_ = Bench::MakeDefaultSimBenchOps();
@@ -785,7 +762,8 @@ namespace Sim
 
 		// overwrites halo flags with the values held by their owning ranks
 		void SynchronizeFluidParticleFlagsToHalos(
-			std::vector<uint8_t>& flags,
+			uint8_t* d_flags,
+			uint8_t* d_payloadScratch,
 			Base::DistHaloMode haloExtent,
 			I_DistributedFluidSolverSync& distributedFluidSolverSync) const;
 
@@ -952,7 +930,7 @@ namespace Sim
 		// and ensures list-storage capacity for the fill-query.
 		void FinalizeNeighborLists_Count();
 
-		void EnsureNsSharedScratchCapacity(const uint64_t N_requiredBytes)
+		void EnsureNsSharedScratchCapacity(const uint64_t N_requiredBytes) const
 		{
 			if (N_requiredBytes <= d_nsSharedScratch_.Size()) { return; }
 

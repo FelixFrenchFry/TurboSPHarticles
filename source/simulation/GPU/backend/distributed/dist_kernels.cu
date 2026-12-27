@@ -9,10 +9,12 @@
 #include <thrust/count.h>
 #include <thrust/device_ptr.h>
 #include <thrust/execution_policy.h>
+#include <thrust/gather.h>
 #include <thrust/iterator/counting_iterator.h>
 #include <thrust/iterator/permutation_iterator.h>
 #include <thrust/iterator/zip_iterator.h>
 #include <thrust/scan.h>
+#include <thrust/scatter.h>
 #include <thrust/sequence.h>
 #include <thrust/sort.h>
 #include <thrust/transform_reduce.h>
@@ -1323,6 +1325,32 @@ namespace GPU
 			recvLocalIdxs, N_recvLocalIdxs, recvPayload, N_fields, field0, field1, field2);
 
 		GPU::CheckLastKernel("K_UnpackFluidSyncPayload()");
+	}
+
+	void Launch_PackFluidSyncFlags(
+		const uint32_t* sendLocalIdxs,
+		const uint32_t N_sendLocalIdxs,
+		const uint8_t* flags,
+		cudaStream_t stream,
+		// destinations
+		uint8_t* sendFlags)
+	{
+		thrust::gather(
+			thrust::cuda::par_nosync.on(stream),
+			sendLocalIdxs, sendLocalIdxs + N_sendLocalIdxs, flags, sendFlags);
+	}
+
+	void Launch_UnpackFluidSyncFlags(
+		const uint32_t* recvLocalIdxs,
+		const uint32_t N_recvLocalIdxs,
+		const uint8_t* recvFlags,
+		cudaStream_t stream,
+		// destinations
+		uint8_t* flags)
+	{
+		thrust::scatter(
+			thrust::cuda::par_nosync.on(stream),
+			recvFlags, recvFlags + N_recvLocalIdxs, recvLocalIdxs, flags);
 	}
 
 	void Launch_BuildPressureAccelerationChunkIdxs(

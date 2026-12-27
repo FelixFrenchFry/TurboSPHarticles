@@ -448,6 +448,28 @@ namespace
 		}
 	}
 
+	// both backends pick the same surface particles for the export
+	TEST_F(DistributedBackendGpuTests, ExportsTheSameSurfaceParticlesOnBothBackends)
+	{
+		const auto surfacePositions = [this](const auto& backend)
+		{
+			Sync::ExportSnapshot snap{};
+			backend.PackExportSnapshot(snap, params_, false, std::nullopt);
+			std::vector<std::array<float, 3>> positions(snap.N_F);
+			for (uint32_t i = 0; i < snap.N_F; i++)
+			{
+				positions[i] = { snap.xPosF[i], snap.yPosF[i], snap.zPosF[i] };
+			}
+			std::ranges::sort(positions);
+			return positions;
+		};
+
+		const auto positionsCPU = surfacePositions(*MakeSearchedBackend<Sim::SimBackend_CPU>(MakeFluidBlock()));
+		const auto positionsGPU = surfacePositions(*MakeSearchedBackend<Sim::SimBackend_GPU>(MakeFluidBlock()));
+		EXPECT_FALSE(positionsCPU.empty());
+		EXPECT_EQ(positionsGPU, positionsCPU);
+	}
+
 	// externally reduced body force and torque integrate like the CPU rigid-body integrator
 	TEST_F(DistributedBackendGpuTests, AppliesRigidBodyForceTorqueLikeCpu)
 	{

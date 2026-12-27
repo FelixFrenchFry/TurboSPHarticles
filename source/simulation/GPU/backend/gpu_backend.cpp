@@ -35,30 +35,6 @@ namespace
 		return Mem::MemUsage{ N_bytes, N_bytes };
 	}
 
-	inline uint32_t ReadCompressedSell32Neighbor(
-		const std::vector<uint64_t>& chunkOffsets,
-		const std::vector<uint32_t>& chunkBaseIdx,
-		const std::vector<uint32_t>& chunkBaseIdx2,
-		const std::vector<uint8_t>& chunkFormat,
-		const std::vector<uint16_t>& nbrListDelta16,
-		const std::vector<uint32_t>& nbrListAbs32,
-		const uint32_t i, const uint32_t k) noexcept
-	{
-		const uint32_t chunk = i / GPU::N_SELL_WIDTH;
-		const uint32_t lane = i % GPU::N_SELL_WIDTH;
-		const uint64_t linearIdx = GPU::SellEntryIdx(k, lane);
-		const uint64_t base = chunkOffsets[chunk];
-
-		if (chunkFormat[chunk] == static_cast<uint8_t>(GPU::NbrChunkFormat::Delta16x2))
-		{
-			// the top bit selects the second base index
-			const uint32_t delta = static_cast<uint32_t>(nbrListDelta16[base + linearIdx]);
-			return ((delta & 0x8000u) ? chunkBaseIdx2[chunk] : chunkBaseIdx[chunk]) + (delta & 0x7fffu);
-		}
-
-		return nbrListAbs32[base + linearIdx];
-	}
-
 } // namespace anonymous
 
 SimBackend_GPU::SimBackend_GPU(
@@ -496,176 +472,62 @@ void SimBackend_GPU::PackLocalExportSnapshot(
 	}
 	GPU::StreamSync(stream_);
 
-	// host staging for fluid neighbor list data
-	auto& h_nbrCountFF = h_expNbrCountFF_;
-	auto& h_nbrCountFB = h_expNbrCountFB_;
-	auto& h_nbrCountFR = h_expNbrCountFR_;
-	auto& h_nbrChunkOffsetsFF = h_expNbrChunkOffsetsFF_;
-	auto& h_nbrChunkBaseIdxFF = h_expNbrChunkBaseIdxFF_;
-	auto& h_nbrChunkBaseIdx2FF = h_expNbrChunkBaseIdx2FF_;
-	auto& h_nbrChunkFormatFF = h_expNbrChunkFormatFF_;
-	auto& h_nbrListDelta16FF = h_expNbrListDelta16FF_;
-	auto& h_nbrListAbs32FF = h_expNbrListAbs32FF_;
-	const uint32_t N_sellChunks = GPU::SellChunkNumTotal(N_F_);
-
-	h_nbrCountFF.resize(N_F_);
-	h_nbrCountFB.resize(N_F_);
-	h_nbrCountFR.resize(N_F_);
-	h_nbrChunkOffsetsFF.resize(static_cast<size_t>(N_sellChunks) + 1ull);
-	h_nbrChunkBaseIdxFF.resize(N_sellChunks);
-	h_nbrChunkBaseIdx2FF.resize(N_sellChunks);
-	h_nbrChunkFormatFF.resize(N_sellChunks);
-	h_nbrListDelta16FF.resize(static_cast<size_t>(N_delta16FF_));
-	h_nbrListAbs32FF.resize(static_cast<size_t>(N_abs32FF_));
-
-	// host staging for fluid positions and velocities
-	auto& h_xPosF = h_expXPosF_;
-	auto& h_yPosF = h_expYPosF_;
-	auto& h_zPosF = h_expZPosF_;
-	auto& h_xVelF = h_expXVelF_;
-	auto& h_yVelF = h_expYVelF_;
-	auto& h_zVelF = h_expZVelF_;
-
-	h_xPosF.resize(N_F_);
-	h_yPosF.resize(N_F_);
-	h_zPosF.resize(N_F_);
-	h_xVelF.resize(N_F_);
-	h_yVelF.resize(N_F_);
-	h_zVelF.resize(N_F_);
-
-	// launch async device to host copies
-	// (a distributed rank without fluid particles still joins the flag exchange below)
-	if (N_F_ > 0)
-	{
-		GPU::Copy_DeviceToHost(h_nbrCountFF.data(), d_nbrCountFF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(h_nbrCountFB.data(), d_nbrCountFB_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(h_nbrCountFR.data(), d_nbrCountFR_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(h_nbrChunkOffsetsFF.data(), d_nbrChunkOffsetsFF_.Data(),
-							   static_cast<size_t>(N_sellChunks) + 1ull, stream_);
-		GPU::Copy_DeviceToHost(h_nbrChunkBaseIdxFF.data(), d_nbrChunkBaseIdxFF_.Data(),
-							   N_sellChunks, stream_);
-		GPU::Copy_DeviceToHost(h_nbrChunkBaseIdx2FF.data(), d_nbrChunkBaseIdx2FF_.Data(),
-							   N_sellChunks, stream_);
-		GPU::Copy_DeviceToHost(h_nbrChunkFormatFF.data(), d_nbrChunkFormatFF_.Data(),
-							   N_sellChunks, stream_);
-		GPU::Copy_DeviceToHost(h_nbrListDelta16FF.data(), d_nbrListDelta16FF_.Data(),
-							   N_delta16FF_, stream_);
-		GPU::Copy_DeviceToHost(h_nbrListAbs32FF.data(), d_nbrListAbs32FF_.Data(),
-							   N_abs32FF_, stream_);
-
-		GPU::Copy_DeviceToHost(h_xPosF.data(), d_xPosF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(h_yPosF.data(), d_yPosF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(h_zPosF.data(), d_zPosF_.Data(), N_F_, stream_);
-
-		GPU::Copy_DeviceToHost(h_xVelF.data(), d_xVelF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(h_yVelF.data(), d_yVelF_.Data(), N_F_, stream_);
-		GPU::Copy_DeviceToHost(h_zVelF.data(), d_zVelF_.Data(), N_F_, stream_);
-	}
-
-	// wait for all copies to finish
-	GPU::StreamSync(stream_);
-
 	// classify fluid particles wanted for export
 	// (distributed halos take their near-surface flags from their owners, so every rank joins the exchange)
-	const uint32_t nbrCountThreshold = simParams.surfaceNbrCountThreshold;
+	// (in the shared neighbor search scratch, the packed particles overlay the flag exchange payloads)
+	const uint8_t haloExtentIdx = Base::GetIdx(simParams.distHaloMode);
+	const uint64_t N_payloadBytes = ownedOnly
+		? static_cast<uint64_t>(N_solverSyncSendLocalIdxsF_[haloExtentIdx]) + N_solverSyncRecvLocalIdxsF_[haloExtentIdx] : 0;
+	const uint64_t N_packBytes = std::max(static_cast<uint64_t>(N_packF) * 4 * sizeof(float), N_payloadBytes);
+	EnsureNsSharedScratchCapacity(N_packBytes + 2ull * N_F_);
+	float* const d_packedF = reinterpret_cast<float*>(d_nsSharedScratch_.Data());
+	uint8_t* const d_nearSurfaceFlags = d_nsSharedScratch_.Data() + N_packBytes;
+	uint8_t* const d_surfaceFlags = d_nearSurfaceFlags + N_F_;
 
-	auto& nearSurfaceFlags = h_expNearSurfaceFlagsScratch_;
-	nearSurfaceFlags.resize(N_F_);
-	tbb::parallel_for(
-		tbb::blocked_range<uint32_t>(0, N_F_),
-		[&](const tbb::blocked_range<uint32_t>& r)
-		{
-			for (uint32_t i = r.begin(); i != r.end(); i++)
-			{
-				nearSurfaceFlags[i] = static_cast<uint8_t>(IsNearSurfaceFluidParticle(
-					i, h_nbrCountFF[i], h_nbrCountFB[i], h_nbrCountFR[i], nbrCountThreshold,
-					h_xPosF.data(), h_yPosF.data(), h_zPosF.data(),
-					[&](const uint32_t k) noexcept
-					{
-						return ReadCompressedSell32Neighbor(
-							h_nbrChunkOffsetsFF, h_nbrChunkBaseIdxFF, h_nbrChunkBaseIdx2FF,
-							h_nbrChunkFormatFF,
-							h_nbrListDelta16FF, h_nbrListAbs32FF,
-							i, k);
-					}));
-			}
-		},
-		tbb::auto_partitioner{});
+	GPU::Launch_FillFluidParticleNearSurfaceFlags(
+		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
+		d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+		d_nbrChunkOffsetsFF_.Data(), d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdx2FF_.Data(),
+		d_nbrChunkFormatFF_.Data(), d_nbrListDelta16FF_.Data(), d_nbrListAbs32FF_.Data(),
+		simParams.surfaceNbrCountThreshold, N_F_, stream_,
+		d_nearSurfaceFlags);
 	if (ownedOnly)
 	{
 		SynchronizeFluidParticleFlagsToHalos(
-			nearSurfaceFlags, simParams.distHaloMode, *distributedFluidSolverSync);
+			d_nearSurfaceFlags, d_nsSharedScratch_.Data(), simParams.distHaloMode, *distributedFluidSolverSync);
 	}
 
 	const float wideningRadius = SurfaceWideningRadiusRatio * simParams.particleSizeF;
 	const float wideningRadiusSqu = wideningRadius * wideningRadius;
-
-	auto& surfaceFlags = h_expSurfaceFlagsScratch_;
-	surfaceFlags.assign(N_F_, 0);
-
-	// each packed particle checks itself and its fluid neighbors for a near-surface particle
-	// (distributed halo particles carry near-surface flags, but no neighbor lists to mark from)
-	tbb::parallel_for(
-		tbb::blocked_range<uint32_t>(0, N_packF),
-		[&](const tbb::blocked_range<uint32_t>& r)
-		{
-			for (uint32_t i = r.begin(); i != r.end(); i++)
-			{
-				surfaceFlags[i] = static_cast<uint8_t>(IsExportSurfaceFluidParticle(
-					i, h_nbrCountFF[i], nearSurfaceFlags.data(), wideningRadiusSqu,
-					h_xPosF.data(), h_yPosF.data(), h_zPosF.data(),
-					[&](const uint32_t k) noexcept
-					{
-						return ReadCompressedSell32Neighbor(
-							h_nbrChunkOffsetsFF, h_nbrChunkBaseIdxFF, h_nbrChunkBaseIdx2FF,
-							h_nbrChunkFormatFF,
-							h_nbrListDelta16FF, h_nbrListAbs32FF,
-							i, k);
-					}));
-			}
-		},
-		tbb::auto_partitioner{});
-
-	const uint32_t N_surface = static_cast<uint32_t>(
-		std::count(surfaceFlags.begin(), surfaceFlags.begin() + N_packF, uint8_t{ 1 }));
-
-	if (N_surface == 0) // no particles to export
-	{
-		snap.N_F = 0;
-		snap.xPosF.clear();
-		snap.yPosF.clear();
-		snap.zPosF.clear();
-		snap.velMagF.clear();
-
-		return;
-	}
-
-	// prepare snapshot buffers
-	snap.N_F = N_surface;
-
-	snap.xPosF.resize(N_surface);
-	snap.yPosF.resize(N_surface);
-	snap.zPosF.resize(N_surface);
-	snap.velMagF.resize(N_surface);
+	GPU::Launch_ClassifyExportSurfaceParticles(
+		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), d_nbrCountFF_.Data(),
+		d_nbrChunkOffsetsFF_.Data(), d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdx2FF_.Data(),
+		d_nbrChunkFormatFF_.Data(), d_nbrListDelta16FF_.Data(), d_nbrListAbs32FF_.Data(),
+		d_nearSurfaceFlags, wideningRadiusSqu, N_packF, stream_,
+		d_surfaceFlags);
 
 	// copy only surface particles
-	uint32_t dst = 0;
-	for (uint32_t i = 0; i < N_packF; i++)
-	{
-		if (!surfaceFlags[i]) { continue; }
+	float* const d_xPosPackedF = d_packedF;
+	float* const d_yPosPackedF = d_packedF + N_packF;
+	float* const d_zPosPackedF = d_packedF + 2ull * N_packF;
+	float* const d_velMagPackedF = d_packedF + 3ull * N_packF;
+	GPU::Launch_PackExportFluidParticles(
+		d_surfaceFlags,
+		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(),
+		d_xVelF_.Data(), d_yVelF_.Data(), d_zVelF_.Data(),
+		N_packF, stream_,
+		d_xPosPackedF, d_yPosPackedF, d_zPosPackedF, d_velMagPackedF, snap.N_F);
 
-		snap.xPosF[dst] = h_xPosF[i];
-		snap.yPosF[dst] = h_yPosF[i];
-		snap.zPosF[dst] = h_zPosF[i];
-
-		const float vx = h_xVelF[i];
-		const float vy = h_yVelF[i];
-		const float vz = h_zVelF[i];
-
-		snap.velMagF[dst] = std::sqrt(vx * vx + vy * vy + vz * vz);
-
-		dst++;
-	}
+	// prepare snapshot buffers
+	snap.xPosF.resize(snap.N_F);
+	snap.yPosF.resize(snap.N_F);
+	snap.zPosF.resize(snap.N_F);
+	snap.velMagF.resize(snap.N_F);
+	GPU::Copy_DeviceToHost(snap.xPosF.data(), d_xPosPackedF, snap.N_F, stream_);
+	GPU::Copy_DeviceToHost(snap.yPosF.data(), d_yPosPackedF, snap.N_F, stream_);
+	GPU::Copy_DeviceToHost(snap.zPosF.data(), d_zPosPackedF, snap.N_F, stream_);
+	GPU::Copy_DeviceToHost(snap.velMagF.data(), d_velMagPackedF, snap.N_F, stream_);
+	GPU::StreamSync(stream_);
 }
 
 void SimBackend_GPU::PackVisualSnapshot(
@@ -912,18 +774,6 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		MemUsage usageB{};
 		MemUsage usageR{};
 
-		// fluid
-		Add(usageF, MemUsageOf_Vector(h_expXPosF_));
-		Add(usageF, MemUsageOf_Vector(h_expYPosF_));
-		Add(usageF, MemUsageOf_Vector(h_expZPosF_));
-		Add(usageF, MemUsageOf_Vector(h_expXVelF_));
-		Add(usageF, MemUsageOf_Vector(h_expYVelF_));
-		Add(usageF, MemUsageOf_Vector(h_expZVelF_));
-
-		// boundary
-
-		// rigid
-
 		// finalize
 		Set(record, memSpaceRAM, MemBucket::ParticlePropertiesF, usageF);
 		Set(record, memSpaceRAM, MemBucket::ParticlePropertiesB, usageB);
@@ -937,21 +787,6 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 		MemUsage usageB{};
 		MemUsage usageR{};
 
-		// FF export neighbor list memory usage
-		Add(usageF, MemUsageOf_Vector(h_expNbrCountFF_));
-		Add(usageF, MemUsageOf_Vector(h_expNbrChunkOffsetsFF_));
-		Add(usageF, MemUsageOf_Vector(h_expNbrChunkBaseIdxFF_));
-		Add(usageF, MemUsageOf_Vector(h_expNbrChunkBaseIdx2FF_));
-		Add(usageF, MemUsageOf_Vector(h_expNbrChunkFormatFF_));
-		Add(usageF, MemUsageOf_Vector(h_expNbrListDelta16FF_));
-		Add(usageF, MemUsageOf_Vector(h_expNbrListAbs32FF_));
-
-		// FB export neighbor list memory usage
-		Add(usageB, MemUsageOf_Vector(h_expNbrCountFB_));
-
-		// FR export neighbor list memory usage
-		Add(usageR, MemUsageOf_Vector(h_expNbrCountFR_));
-
 		// finalize
 		Set(record, memSpaceRAM, MemBucket::Neighbors_ListStorageF, usageF);
 		Set(record, memSpaceRAM, MemBucket::Neighbors_ListStorageB, usageB);
@@ -963,7 +798,6 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 	{
 		MemUsage usage{};
 
-		Add(usage, MemUsageOf_Vector(h_expSurfaceFlagsScratch_));
 		for (const PayloadSegmentDeviceStorage* payloads : { &redistPayloadsF_, &redistPayloadsB_, &redistPayloadsR_ })
 		{
 			Add(usage, MemUsageOf_Vector(payloads->h_sendSegmentBegins));

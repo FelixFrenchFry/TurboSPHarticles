@@ -184,18 +184,18 @@ Sync::RigidConstView SimBackend_GPU::GetRigidParticleView() const
 
 Sync::ParticlePositionConstView SimBackend_GPU::GetRigidParticleWorldPositionView() const
 {
-	h_viewXPosR_.resize(N_R_);
-	h_viewYPosR_.resize(N_R_);
-	h_viewZPosR_.resize(N_R_);
+	h_xPosViewR_.resize(N_R_);
+	h_yPosViewR_.resize(N_R_);
+	h_zPosViewR_.resize(N_R_);
 	if (N_R_ > 0)
 	{
-		GPU::Copy_DeviceToHost(h_viewXPosR_.data(), d_xPosR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(h_viewYPosR_.data(), d_yPosR_.Data(), N_R_, stream_);
-		GPU::Copy_DeviceToHost(h_viewZPosR_.data(), d_zPosR_.Data(), N_R_, stream_);
+		GPU::Copy_DeviceToHost(h_xPosViewR_.data(), d_xPosR_.Data(), N_R_, stream_);
+		GPU::Copy_DeviceToHost(h_yPosViewR_.data(), d_yPosR_.Data(), N_R_, stream_);
+		GPU::Copy_DeviceToHost(h_zPosViewR_.data(), d_zPosR_.Data(), N_R_, stream_);
 		GPU::StreamSync(stream_);
 	}
 
-	return { h_viewXPosR_, h_viewYPosR_, h_viewZPosR_ };
+	return { h_xPosViewR_, h_yPosViewR_, h_zPosViewR_ };
 }
 
 void SimBackend_GPU::SetDomainDecomp(
@@ -1557,38 +1557,29 @@ void SimBackend_GPU::EndFluidFieldSync(const Bench::BenchOp innerOp)
 }
 
 void SimBackend_GPU::SynchronizeFluidParticleFlagsToHalos(
-	std::vector<uint8_t>& flags,
+	uint8_t* const d_flags,
+	uint8_t* const d_payloadScratch,
 	const Base::DistHaloMode haloExtent,
 	I_DistributedFluidSolverSync& distributedFluidSolverSync) const
 {
-	// the current local indices live on the device, since they follow every re-order
 	const uint8_t haloExtentIdx = Base::GetIdx(haloExtent);
-	const uint64_t N_sendLocalIdxs = N_solverSyncSendLocalIdxsF_[haloExtentIdx];
-	const uint64_t N_recvLocalIdxs = N_solverSyncRecvLocalIdxsF_[haloExtentIdx];
-	std::vector<uint32_t>& localIdxs = h_solverSyncLocalIdxsScratch_;
-	Base::ResizeGrowScratchVector(solverSyncSendFlagsF_, N_sendLocalIdxs);
-	Base::ResizeGrowScratchVector(solverSyncRecvFlagsF_, N_recvLocalIdxs);
+	const uint32_t N_sendLocalIdxs = N_solverSyncSendLocalIdxsF_[haloExtentIdx];
+	const uint32_t N_recvLocalIdxs = N_solverSyncRecvLocalIdxsF_[haloExtentIdx];
+	uint8_t* const d_sendFlags = d_payloadScratch;
+	uint8_t* const d_recvFlags = d_payloadScratch + N_sendLocalIdxs;
 
-	Base::ResizeGrowScratchVector(localIdxs, N_sendLocalIdxs);
-	GPU::Copy_DeviceToHost(localIdxs.data(), d_solverSyncSendLocalIdxsF_[haloExtentIdx].Data(), N_sendLocalIdxs, stream_);
+	GPU::Launch_PackFluidSyncFlags(
+		d_solverSyncSendLocalIdxsF_[haloExtentIdx].Data(), N_sendLocalIdxs, d_flags, stream_, d_sendFlags);
 	GPU::StreamSync(stream_);
-	for (uint64_t i = 0; i != N_sendLocalIdxs; i++)
-	{
-		solverSyncSendFlagsF_[i] = flags[localIdxs[i]];
-	}
 
+	// CUDA-aware MPI reads and writes the device payloads
 	distributedFluidSolverSync.BeginFluidHaloExchange(
-		std::as_bytes(std::span<const uint8_t>(solverSyncSendFlagsF_.data(), N_sendLocalIdxs)),
-		std::as_writable_bytes(std::span<uint8_t>(solverSyncRecvFlagsF_.data(), N_recvLocalIdxs)),
+		std::as_bytes(std::span<const uint8_t>(d_sendFlags, N_sendLocalIdxs)),
+		std::as_writable_bytes(std::span<uint8_t>(d_recvFlags, N_recvLocalIdxs)),
 		haloExtent,
 		FluidSolverSyncPhase::ExportSurfaceFlags);
 	distributedFluidSolverSync.EndFluidHaloExchange();
 
-	Base::ResizeGrowScratchVector(localIdxs, N_recvLocalIdxs);
-	GPU::Copy_DeviceToHost(localIdxs.data(), d_solverSyncRecvLocalIdxsF_[haloExtentIdx].Data(), N_recvLocalIdxs, stream_);
-	GPU::StreamSync(stream_);
-	for (uint64_t i = 0; i != N_recvLocalIdxs; i++)
-	{
-		flags[localIdxs[i]] = solverSyncRecvFlagsF_[i];
-	}
+	GPU::Launch_UnpackFluidSyncFlags(
+		d_solverSyncRecvLocalIdxsF_[haloExtentIdx].Data(), N_recvLocalIdxs, d_recvFlags, stream_, d_flags);
 }

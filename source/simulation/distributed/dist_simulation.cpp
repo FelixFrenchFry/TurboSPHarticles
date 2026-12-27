@@ -1043,9 +1043,9 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 	bool localOk = true;
 
 	Sync::UniversalSimState probeState{};
-	std::vector<float> probeXPosR{};
-	std::vector<float> probeYPosR{};
-	std::vector<float> probeZPosR{};
+	std::vector<float> xPosProbeR{};
+	std::vector<float> yPosProbeR{};
+	std::vector<float> zPosProbeR{};
 
 	try
 	{
@@ -1054,20 +1054,20 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 
 		const auto& R = probeState.particlesR;
 		const auto& RB = probeState.rigidBodies;
-		probeXPosR.resize(R.N_);
-		probeYPosR.resize(R.N_);
-		probeZPosR.resize(R.N_);
+		xPosProbeR.resize(R.N_);
+		yPosProbeR.resize(R.N_);
+		zPosProbeR.resize(R.N_);
 		for (uint32_t i = 0; i != R.N_; i++)
 		{
 			const uint32_t bodyIdx = R.bodyId[i];
 			const float x = R.xPosRel[i];
 			const float y = R.yPosRel[i];
 			const float z = R.zPosRel[i];
-			probeXPosR[i] = RB.xCM[bodyIdx] + std::fmaf(RB.a00[bodyIdx], x,
+			xPosProbeR[i] = RB.xCM[bodyIdx] + std::fmaf(RB.a00[bodyIdx], x,
 				std::fmaf(RB.a01[bodyIdx], y, RB.a02[bodyIdx] * z));
-			probeYPosR[i] = RB.yCM[bodyIdx] + std::fmaf(RB.a10[bodyIdx], x,
+			yPosProbeR[i] = RB.yCM[bodyIdx] + std::fmaf(RB.a10[bodyIdx], x,
 				std::fmaf(RB.a11[bodyIdx], y, RB.a12[bodyIdx] * z));
-			probeZPosR[i] = RB.zCM[bodyIdx] + std::fmaf(RB.a20[bodyIdx], x,
+			zPosProbeR[i] = RB.zCM[bodyIdx] + std::fmaf(RB.a20[bodyIdx], x,
 				std::fmaf(RB.a21[bodyIdx], y, RB.a22[bodyIdx] * z));
 		}
 	}
@@ -1088,9 +1088,9 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 
 		// every rank bins the probe particles it owns, halo copies are binned by their owner
 		const int rank = mpiContext_.Rank();
-		std::vector<float> ownedXPos;
-		std::vector<float> ownedYPos;
-		std::vector<float> ownedZPos;
+		std::vector<float> xPosOwned;
+		std::vector<float> yPosOwned;
+		std::vector<float> zPosOwned;
 
 		// probe particles carry no neighbor counts, only the base weights apply
 		const ParticleTypeWeights weights =
@@ -1100,25 +1100,25 @@ bool DistSimulationMgr::BuildInitialDomainDecomp()
 			const ParticleWeightView& particleWeights,
 			std::vector<uint64_t>& profileByUnit, const char* particleTypeName)
 			{
-				ownedXPos.clear();
-				ownedYPos.clear();
-				ownedZPos.clear();
+				xPosOwned.clear();
+				yPosOwned.clear();
+				zPosOwned.clear();
 				for (size_t i = 0; i != xPos.size(); i++)
 				{
 					if (domainDecomp_->OwnerRank(glm::vec3(xPos[i], yPos[i], zPos[i])) != rank) { continue; }
-					ownedXPos.push_back(xPos[i]);
-					ownedYPos.push_back(yPos[i]);
-					ownedZPos.push_back(zPos[i]);
+					xPosOwned.push_back(xPos[i]);
+					yPosOwned.push_back(yPos[i]);
+					zPosOwned.push_back(zPos[i]);
 				}
 				AccumulateRepartitionProfile(
-					{ .x = ownedXPos, .y = ownedYPos, .z = ownedZPos }, particleWeights, binning,
+					{ .x = xPosOwned, .y = yPosOwned, .z = zPosOwned }, particleWeights, binning,
 					profileByUnit, particleTypeName);
 			};
 		AccumulateOwned(probeState.particlesF.xPos, probeState.particlesF.yPos, probeState.particlesF.zPos,
 			ParticleWeightsFluid(weights, nullptr, nullptr, nullptr), profile.ownedWeightByUnitF, "fluid");
 		AccumulateOwned(probeState.particlesB.xPos, probeState.particlesB.yPos, probeState.particlesB.zPos,
 			ParticleWeightsBoundary(weights), profile.ownedWeightByUnitB, "boundary");
-		AccumulateOwned(probeXPosR, probeYPosR, probeZPosR,
+		AccumulateOwned(xPosProbeR, yPosProbeR, zPosProbeR,
 			ParticleWeightsRigid(weights, nullptr, nullptr, nullptr), profile.ownedWeightByUnitR, "rigid");
 
 		// the probe thins volumes by the particle size multiplier cubed and surfaces by its square,

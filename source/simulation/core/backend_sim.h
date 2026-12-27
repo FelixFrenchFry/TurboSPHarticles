@@ -13,6 +13,7 @@
 
 // internal
 #include "source/base/enum_hub.h"
+#include "source/base/host_device.h"
 #include "source/eval/bench/benchmarks.h"
 #include "source/eval/memory/memory.h"
 #include "source/eval/stats/statistics.h"
@@ -124,7 +125,7 @@ namespace Sim
 	// shared export surface criteria, so every backend classifies fluid particles identically
 	// (scan cone around the cover vector of Barecasco et al. 2013, nbrIdxFF(k) returns the k-th fluid neighbor)
 	template <typename NbrIdxFn>
-	inline bool IsNearSurfaceFluidParticle(
+	TSP_HOST_DEVICE inline bool IsNearSurfaceFluidParticle(
 		const uint32_t i,
 		const uint32_t N_nbrsFF,
 		const uint32_t nbrCountFB,
@@ -151,7 +152,7 @@ namespace Sim
 			const float distSqu = xDiff * xDiff + yDiff * yDiff + zDiff * zDiff;
 			if (distSqu == 0.0f) { continue; }
 
-			const float distInv = 1.0f / std::sqrt(distSqu);
+			const float distInv = 1.0f / Base::Sqrt(distSqu);
 			xCover += xDiff * distInv;
 			yCover += yDiff * distInv;
 			zCover += zDiff * distInv;
@@ -176,7 +177,7 @@ namespace Sim
 	}
 
 	template <typename NbrIdxFn>
-	inline bool IsExportSurfaceFluidParticle(
+	TSP_HOST_DEVICE inline bool IsExportSurfaceFluidParticle(
 		const uint32_t i,
 		const uint32_t N_nbrsFF,
 		const uint8_t* nearSurfaceFlags,
