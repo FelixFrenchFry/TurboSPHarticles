@@ -2250,8 +2250,6 @@ DistRankStepReport DistSimulationMgr::BuildRankStepReport(
 	report.N_sentHaloR = redistributionStats.N_sentHaloR;
 	report.N_recvHaloR = redistributionStats.N_recvHaloR;
 
-	report.totalStepLatestNs =
-		benchmarksTracker_->GetBench_Latest(Bench::BenchOp::Total);
 	report.totalStepAvgNs =
 		benchmarksTracker_->GetBench_Avg_OverAll(Bench::BenchOp::Total);
 

@@ -78,7 +78,6 @@ namespace Dist
 		uint64_t N_sentHaloR = 0;
 		uint64_t N_recvHaloR = 0;
 
-		uint64_t totalStepLatestNs = 0;
 		uint64_t totalStepAvgNs = 0;
 
 		uint64_t N_latestMemUsedBytes = 0;

@@ -475,7 +475,7 @@ namespace Sim
 
         char latestLabel[32];
         char avgLabel[32];
-        snprintf(latestLabel, sizeof(latestLabel), "latest [%s]", unitStr);
+        snprintf(latestLabel, sizeof(latestLabel), "cur [%s]", unitStr);
         snprintf(avgLabel, sizeof(avgLabel), "avg [%s]", unitStr);
 
         std::printf("\n");

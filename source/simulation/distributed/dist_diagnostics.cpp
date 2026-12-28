@@ -368,31 +368,38 @@ namespace
 		return { sum, minValue, sum / static_cast<uint64_t>(reports.size()), maxValue };
 	}
 
-	uint64_t SumReportField(
-		const std::vector<DistRankStepReport>& reports,
-		uint64_t DistRankStepReport::* field)
-	{
-		uint64_t sum = 0;
-		for (const DistRankStepReport& report : reports)
-		{
-			sum += report.*field;
-		}
-		return sum;
-	}
-
+	// first rank with the maximum of a report field
+	template <typename Report>
 	int RankWithMax(
-		const std::vector<DistRankStepReport>& reports,
-		uint64_t DistRankStepReport::* field)
+		const std::vector<Report>& reports,
+		uint64_t Report::* field)
 	{
 		if (reports.empty()) { return -1; }
 
 		const auto it = std::max_element(
 			reports.begin(), reports.end(),
-			[field](const DistRankStepReport& a, const DistRankStepReport& b)
+			[field](const Report& a, const Report& b)
 			{
 				return a.*field < b.*field;
 			});
 		return it != reports.end() ? it->rank : -1;
+	}
+
+	// median of a report field over all ranks, the mean of the middle two for an even rank count
+	template <typename Report>
+	uint64_t MedianReportField(
+		const std::vector<Report>& reports,
+		uint64_t Report::* field)
+	{
+		if (reports.empty()) { return 0; }
+
+		std::vector<uint64_t> values{};
+		values.reserve(reports.size());
+		for (const Report& report : reports) { values.push_back(report.*field); }
+		std::sort(values.begin(), values.end());
+
+		const size_t mid = values.size() / 2;
+		return values.size() % 2 != 0 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
 	}
 
 	uint64_t MaxReportField(
@@ -405,30 +412,6 @@ namespace
 			maxValue = std::max(maxValue, report.*field);
 		}
 		return maxValue;
-	}
-
-	uint64_t MinReportField(
-		const std::vector<DistRankStepReport>& reports,
-		uint64_t DistRankStepReport::* field)
-	{
-		if (reports.empty()) { return 0; }
-
-		uint64_t minValue = reports.front().*field;
-		for (const DistRankStepReport& report : reports)
-		{
-			minValue = std::min(minValue, report.*field);
-		}
-		return minValue;
-	}
-
-	double AvgReportField(
-		const std::vector<DistRankStepReport>& reports,
-		uint64_t DistRankStepReport::* field)
-	{
-		if (reports.empty()) { return 0.0; }
-
-		const uint64_t sum = SumReportField(reports, field);
-		return static_cast<double>(sum) / static_cast<double>(reports.size());
 	}
 
 	uint64_t SaturatingSubtract(const uint64_t a, const uint64_t b)
@@ -604,53 +587,64 @@ namespace
 		return tableSummary;
 	}
 
-	struct DistRankTimingSummary
+	// work time of a rank next to its time blocked in MPI, both together are its distributed step
+	struct DistRankBalance
 	{
 		int rank = 0;
 
-		uint64_t redistributionAvgNs = 0;
-		uint64_t planRebuildAvgNs = 0;
-		uint64_t haloFieldExchangeAvgNs = 0;
-		uint64_t loadBalancingAvgNs = 0;
-		uint64_t miscAvgNs = 0;
+		uint64_t workLatestNs = 0;
+		uint64_t mpiLatestNs = 0;
+		uint64_t workAvgNs = 0;
+		uint64_t mpiAvgNs = 0;
 	};
 
-	std::vector<DistRankTimingSummary> BuildRankTimingSummaries(
-		const std::vector<DistRankBenchReport>& reports,
-		const Bench::BenchOpList& benchOps)
+	std::vector<DistRankBalance> BuildRankBalances(
+		const std::vector<DistRankBenchReport>& reports)
 	{
-		std::vector<DistRankTimingSummary> summaries{};
-		if (reports.empty() || benchOps.empty()) { return summaries; }
-
-		if (FindTotalOpIdx(benchOps) < 0) { return summaries; }
-
-		summaries.reserve(reports.size());
+		std::vector<DistRankBalance> balances{};
+		balances.reserve(reports.size());
 
 		for (const DistRankBenchReport& report : reports)
 		{
-			DistRankTimingSummary summary{};
-			summary.rank = report.rank;
-
-			summary.redistributionAvgNs =
-				BenchOpTimeNs(report, Bench::BenchOp::Dist_ParticleRedistribution, true);
-			summary.planRebuildAvgNs =
-				BenchOpTimeNs(report, Bench::BenchOp::Dist_PlanRebuild, true);
-			summary.haloFieldExchangeAvgNs =
-				BenchOpTimeNs(report, Bench::BenchOp::Dist_HaloFieldExchange, true);
-			summary.loadBalancingAvgNs =
-				BenchOpTimeNs(report, Bench::BenchOp::Dist_LoadBalancing, true);
-			summary.miscAvgNs =
-				BenchOpTimeNs(report, Bench::BenchOp::Dist_Misc, true);
-
-			summaries.push_back(summary);
+			DistRankBalance balance{};
+			balance.rank = report.rank;
+			balance.mpiLatestNs = BenchOpTimeNs(report, Bench::BenchOp::Dist_RankMpi, false);
+			balance.mpiAvgNs = BenchOpTimeNs(report, Bench::BenchOp::Dist_RankMpi, true);
+			balance.workLatestNs = SaturatingSubtract(
+				BenchOpTimeNs(report, Bench::BenchOp::Dist_RankStep, false), balance.mpiLatestNs);
+			balance.workAvgNs = SaturatingSubtract(
+				BenchOpTimeNs(report, Bench::BenchOp::Dist_RankStep, true), balance.mpiAvgNs);
+			balances.push_back(balance);
 		}
 
-		return summaries;
+		return balances;
 	}
 
 	void FormatPercentLabel(char* buffer, const size_t bufferSize, const double pct)
 	{
 		std::snprintf(buffer, bufferSize, "%.1f %%", std::max(0.0, pct));
+	}
+
+	// signed difference of a rank's value to the mean over all ranks
+	std::string MeanDifferenceLabel(const uint64_t value, const uint64_t mean)
+	{
+		if (mean == 0) { return "-"; }
+
+		char buffer[32];
+		std::snprintf(buffer, sizeof(buffer), "%+.1f %%",
+			100.0 * (static_cast<double>(value) / static_cast<double>(mean) - 1.0));
+		return buffer;
+	}
+
+	// ratio of a value to the mean over all ranks
+	std::string MeanRatioLabel(const uint64_t value, const uint64_t mean)
+	{
+		if (mean == 0) { return "-"; }
+
+		char buffer[32];
+		std::snprintf(buffer, sizeof(buffer), "%.3f",
+			static_cast<double>(value) / static_cast<double>(mean));
+		return buffer;
 	}
 
 	void PrintStartupParticleTable(const std::vector<DistStartupRankReport>& reports)
@@ -885,7 +879,7 @@ namespace
 
 		char latestLabel[32];
 		char avgLabel[32];
-		std::snprintf(latestLabel, sizeof(latestLabel), "latest [%s]", unitStr);
+		std::snprintf(latestLabel, sizeof(latestLabel), "cur [%s]", unitStr);
 		std::snprintf(avgLabel, sizeof(avgLabel), "avg [%s]", unitStr);
 
 		PrintLine(N_lines,
@@ -960,78 +954,79 @@ namespace
 				true);
 			PrintLine(N_lines,
 				"%-*.*s | %12d  %8s | %12d  %8s",
-				Sim::N_CLI_BENCH_LABEL_CHARS, Sim::N_CLI_BENCH_LABEL_CHARS, "critical rank for latest/avg",
+				Sim::N_CLI_BENCH_LABEL_CHARS, Sim::N_CLI_BENCH_LABEL_CHARS, "critical rank for cur/avg",
 				tableSummary.latestCriticalRank, "---",
 				tableSummary.avgCriticalRank, "---");
 		}
 	}
 
-	void PrintRankTimingTable(
+	void PrintRankBalanceTable(
 		int& N_lines,
 		const std::vector<DistRankBenchReport>& reports,
-		const Bench::BenchOpList& benchOps,
 		const Bench::TimeUnit unit)
 	{
-		const std::vector<DistRankTimingSummary> summaries =
-			BuildRankTimingSummaries(reports, benchOps);
-		if (summaries.empty()) { return; }
+		if (reports.empty()) { return; }
 
-		char unitLabel[32];
-		std::snprintf(unitLabel, sizeof(unitLabel), "avg [%s]", Bench::UnitLabel(unit));
+		const std::vector<DistRankBalance> balances = BuildRankBalances(reports);
+		const std::string unitLabel = "[" + std::string(Bench::UnitLabel(unit)) + "]";
 
+		// index 0 of the field statistics is the sum, followed by min, mean, max
+		const auto workLatest = ReportFieldStats(balances, &DistRankBalance::workLatestNs);
+		const auto workAvg = ReportFieldStats(balances, &DistRankBalance::workAvgNs);
+
+		if (static_cast<int>(balances.size()) <= DIST_DIAGNOSTICS_RANK_TABLE_LIMIT)
+		{
+			// one row per rank
+			PrintLine(N_lines,
+				"%-3s | %13s | %8s | %13s || %13s | %8s | %13s",
+				"r", ("cur work " + unitLabel).c_str(), "vs mean", ("cur mpi " + unitLabel).c_str(),
+				("avg work " + unitLabel).c_str(), "vs mean", ("avg mpi " + unitLabel).c_str());
+			PrintLine(N_lines, "%s", Sim::CLI_SEPARATOR.c_str());
+			for (const DistRankBalance& balance : balances)
+			{
+				char rankLabel[32];
+				FormatRankLabel(rankLabel, sizeof(rankLabel), balance.rank);
+				PrintLine(N_lines,
+					"%-3s | %13.2f | %8s | %13.2f || %13.2f | %8s | %13.2f",
+					rankLabel,
+					Bench::ConvertFromNs(unit, balance.workLatestNs),
+					MeanDifferenceLabel(balance.workLatestNs, workLatest[2]).c_str(),
+					Bench::ConvertFromNs(unit, balance.mpiLatestNs),
+					Bench::ConvertFromNs(unit, balance.workAvgNs),
+					MeanDifferenceLabel(balance.workAvgNs, workAvg[2]).c_str(),
+					Bench::ConvertFromNs(unit, balance.mpiAvgNs));
+			}
+			return;
+		}
+
+		// one row per time, with its statistics over all ranks
 		PrintLine(N_lines,
-			"%-3s | %12s | %12s | %12s | %12s | %12s | %9s",
-			"r", "redist", "plan", "halo", "load", "misc", "");
+			"%-9s | %12s | %12s | %12s | %12s | %10s | %5s",
+			"metric", ("min " + unitLabel).c_str(), ("median " + unitLabel).c_str(),
+			("mean " + unitLabel).c_str(), ("max " + unitLabel).c_str(),
+			"max/mean", "max r");
 		PrintLine(N_lines, "%s", Sim::CLI_SEPARATOR.c_str());
 
 		auto PrintRow = [&](const char* label,
-			const uint64_t redistributionAvgNs, const uint64_t planRebuildAvgNs,
-			const uint64_t haloFieldExchangeAvgNs, const uint64_t loadBalancingAvgNs,
-			const uint64_t miscAvgNs)
+			const std::array<uint64_t, 4>& stats,
+			uint64_t DistRankBalance::* field)
 		{
 			PrintLine(N_lines,
-				"%-3s | %12.2f | %12.2f | %12.2f | %12.2f | %12.2f | %9s",
+				"%-9s | %12.2f | %12.2f | %12.2f | %12.2f | %10s | %5d",
 				label,
-				Bench::ConvertFromNs(unit, redistributionAvgNs),
-				Bench::ConvertFromNs(unit, planRebuildAvgNs),
-				Bench::ConvertFromNs(unit, haloFieldExchangeAvgNs),
-				Bench::ConvertFromNs(unit, loadBalancingAvgNs),
-				Bench::ConvertFromNs(unit, miscAvgNs),
-				unitLabel);
+				Bench::ConvertFromNs(unit, stats[1]),
+				Bench::ConvertFromNs(unit, MedianReportField(balances, field)),
+				Bench::ConvertFromNs(unit, stats[2]),
+				Bench::ConvertFromNs(unit, stats[3]),
+				MeanRatioLabel(stats[3], stats[2]).c_str(),
+				RankWithMax(balances, field));
 		};
-
-		if (static_cast<int>(summaries.size()) <= DIST_DIAGNOSTICS_RANK_TABLE_LIMIT)
-		{
-			// one row per rank
-			for (const DistRankTimingSummary& summary : summaries)
-			{
-				char rankLabel[32];
-				FormatRankLabel(rankLabel, sizeof(rankLabel), summary.rank);
-				PrintRow(rankLabel,
-					summary.redistributionAvgNs, summary.planRebuildAvgNs,
-					summary.haloFieldExchangeAvgNs, summary.loadBalancingAvgNs,
-					summary.miscAvgNs);
-			}
-		}
-		else
-		{
-			// one row per statistic over all ranks
-			const auto redistribution = ReportFieldStats(summaries, &DistRankTimingSummary::redistributionAvgNs);
-			const auto planRebuild = ReportFieldStats(summaries, &DistRankTimingSummary::planRebuildAvgNs);
-			const auto haloFieldExchange = ReportFieldStats(summaries, &DistRankTimingSummary::haloFieldExchangeAvgNs);
-			const auto loadBalancing = ReportFieldStats(summaries, &DistRankTimingSummary::loadBalancingAvgNs);
-			const auto misc = ReportFieldStats(summaries, &DistRankTimingSummary::miscAvgNs);
-
-			// index 0 of the field statistics is the sum
-			const std::array<const char*, 3> statLabels{ "min", "avg", "max" };
-			for (size_t s = 0; s < statLabels.size(); s++)
-			{
-				PrintRow(statLabels[s],
-					redistribution[s + 1], planRebuild[s + 1],
-					haloFieldExchange[s + 1], loadBalancing[s + 1],
-					misc[s + 1]);
-			}
-		}
+		PrintRow("cur work", workLatest, &DistRankBalance::workLatestNs);
+		PrintRow("avg work", workAvg, &DistRankBalance::workAvgNs);
+		PrintRow("cur mpi",
+			ReportFieldStats(balances, &DistRankBalance::mpiLatestNs), &DistRankBalance::mpiLatestNs);
+		PrintRow("avg mpi",
+			ReportFieldStats(balances, &DistRankBalance::mpiAvgNs), &DistRankBalance::mpiAvgNs);
 	}
 
 	std::string BuildMemoryTable(
@@ -1087,28 +1082,6 @@ namespace
 		std::printf("%s", table.c_str());
 	}
 
-	void PrintStepTimeLine(
-		int& N_lines,
-		const std::vector<DistRankStepReport>& reports,
-		const Sim::SimParams& params)
-	{
-		const double latestMin =
-			Bench::ConvertFromNs(params.timeUnit,
-				MinReportField(reports, &DistRankStepReport::totalStepLatestNs));
-		const double latestAvg =
-			Bench::ConvertFromNs(params.timeUnit,
-				static_cast<uint64_t>(AvgReportField(reports, &DistRankStepReport::totalStepLatestNs)));
-		const double latestMax =
-			Bench::ConvertFromNs(params.timeUnit,
-				MaxReportField(reports, &DistRankStepReport::totalStepLatestNs));
-		const int slowestRank = RankWithMax(reports, &DistRankStepReport::totalStepLatestNs);
-
-		const char* timeUnitStr = Bench::UnitLabel(params.timeUnit);
-		PrintLine(N_lines,
-			"step time | min/avg/max %.3f / %.3f / %.3f %s | slowest rank %d",
-			latestMin, latestAvg, latestMax, timeUnitStr, slowestRank);
-	}
-
 	void PrintDashboard(
 		const std::vector<DistRankStepReport>& reports,
 		const std::vector<DistRankBenchReport>& benchReports,
@@ -1148,16 +1121,10 @@ namespace
 
 		int N_lines = 0;
 		PrintParticleTable(N_lines, reports);
-		if (static_cast<int>(reports.size()) > DIST_DIAGNOSTICS_RANK_TABLE_LIMIT)
-		{
-			PrintLine(N_lines);
-			PrintStepTimeLine(N_lines, reports, params);
-		}
-
 		PrintLine(N_lines);
 		PrintBenchmarkSummaryTable(N_lines, benchReports, benchOps, params.timeUnit);
 		PrintLine(N_lines);
-		PrintRankTimingTable(N_lines, benchReports, benchOps, params.timeUnit);
+		PrintRankBalanceTable(N_lines, benchReports, params.timeUnit);
 		PrintLine(N_lines);
 		const uint64_t processResidentMax = MaxReportField(
 			reports, &DistRankStepReport::N_processResidentBytes);
