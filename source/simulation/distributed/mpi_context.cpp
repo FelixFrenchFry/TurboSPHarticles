@@ -337,39 +337,31 @@ bool MpiContext::AllTrue(
 	return global != 0;
 }
 
-uint64_t MpiContext::AllReduceSumUint64(const uint64_t value) const
+void MpiContext::AllReduceInPlace(
+	void* values,
+	const int N_values,
+	const MPI_Datatype type,
+	const MPI_Op op,
+	const char* context) const
 {
-	uint64_t result = 0;
-	MPI_Request request = MPI_REQUEST_NULL;
+	const auto waitStart = std::chrono::steady_clock::now();
 	CheckMpiResult(
-		MPI_Iallreduce(
-			&value,
-			&result,
-			1,
-			MPI_UINT64_T,
-			MPI_SUM,
-			MPI_COMM_WORLD,
-			&request),
-		"MPI_Iallreduce(uint64 sum)");
-	Wait(&request, 1, "MPI uint64-sum reduction", nullptr);
-	return result;
+		MPI_Allreduce(MPI_IN_PLACE, values, N_values, type, op, MPI_COMM_WORLD), context);
+	waitNs_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now() - waitStart).count());
+}
+
+uint64_t MpiContext::AllReduceSumUint64(uint64_t value) const
+{
+	AllReduceInPlace(&value, 1, MPI_UINT64_T, MPI_SUM, "MPI uint64-sum reduction");
+	return value;
 }
 
 void MpiContext::AllReduceSumUint64s(
 	const std::span<uint64_t> values) const
 {
-	MPI_Request request = MPI_REQUEST_NULL;
-	CheckMpiResult(
-		MPI_Iallreduce(
-			MPI_IN_PLACE,
-			values.data(),
-			CheckedMpiCount(values.size()),
-			MPI_UINT64_T,
-			MPI_SUM,
-			MPI_COMM_WORLD,
-			&request),
-		"MPI_Iallreduce(uint64 sum)");
-	Wait(&request, 1, "MPI uint64-array sum reduction", nullptr);
+	AllReduceInPlace(
+		values.data(), CheckedMpiCount(values.size()), MPI_UINT64_T, MPI_SUM, "MPI uint64-array sum reduction");
 }
 
 void MpiContext::AllReduceSumUint64s(std::vector<uint64_t>& values) const
@@ -378,18 +370,7 @@ void MpiContext::AllReduceSumUint64s(std::vector<uint64_t>& values) const
 		values,
 		[this](uint64_t* chunkData, const int N_chunkValues)
 		{
-			MPI_Request request = MPI_REQUEST_NULL;
-			CheckMpiResult(
-				MPI_Iallreduce(
-					MPI_IN_PLACE,
-					chunkData,
-					N_chunkValues,
-					MPI_UINT64_T,
-					MPI_SUM,
-					MPI_COMM_WORLD,
-					&request),
-				"MPI_Iallreduce(uint64s)");
-			Wait(&request, 1, "MPI uint64-vector sum reduction", nullptr);
+			AllReduceInPlace(chunkData, N_chunkValues, MPI_UINT64_T, MPI_SUM, "MPI uint64-vector sum reduction");
 		});
 }
 
@@ -397,62 +378,24 @@ void MpiContext::AllReduceSumDoubles(
 	const std::span<double> values,
 	const char* context) const
 {
-	MPI_Request request = MPI_REQUEST_NULL;
-	CheckMpiResult(
-		MPI_Iallreduce(
-			MPI_IN_PLACE,
-			values.data(),
-			CheckedMpiCount(values.size()),
-			MPI_DOUBLE,
-			MPI_SUM,
-			MPI_COMM_WORLD,
-			&request),
-		"MPI_Iallreduce(double sum)");
-	Wait(&request, 1, context ? context : "MPI double-sum reduction", nullptr);
+	AllReduceInPlace(
+		values.data(), CheckedMpiCount(values.size()), MPI_DOUBLE, MPI_SUM,
+		context ? context : "MPI double-sum reduction");
 }
 
 void MpiContext::AllReduceMaxUint32s(const std::span<uint32_t> values) const
 {
-	MPI_Request request = MPI_REQUEST_NULL;
-	CheckMpiResult(
-		MPI_Iallreduce(
-			MPI_IN_PLACE,
-			values.data(),
-			CheckedMpiCount(values.size()),
-			MPI_UINT32_T,
-			MPI_MAX,
-			MPI_COMM_WORLD,
-			&request),
-		"MPI_Iallreduce(uint32 max)");
-	Wait(&request, 1, "MPI uint32-array max reduction", nullptr);
+	AllReduceInPlace(
+		values.data(), CheckedMpiCount(values.size()), MPI_UINT32_T, MPI_MAX, "MPI uint32-array max reduction");
 }
 
 void MpiContext::AllReduceMaxSumUint64s(
 	const std::span<uint64_t> maxValues,
 	const std::span<uint64_t> sumValues) const
 {
-	std::array<MPI_Request, 2> requests{ MPI_REQUEST_NULL, MPI_REQUEST_NULL };
-	CheckMpiResult(
-		MPI_Iallreduce(
-			MPI_IN_PLACE,
-			maxValues.data(),
-			CheckedMpiCount(maxValues.size()),
-			MPI_UINT64_T,
-			MPI_MAX,
-			MPI_COMM_WORLD,
-			&requests[0]),
-		"MPI_Iallreduce(uint64 max)");
-	CheckMpiResult(
-		MPI_Iallreduce(
-			MPI_IN_PLACE,
-			sumValues.data(),
-			CheckedMpiCount(sumValues.size()),
-			MPI_UINT64_T,
-			MPI_SUM,
-			MPI_COMM_WORLD,
-			&requests[1]),
-		"MPI_Iallreduce(uint64 sum)");
-	Wait(requests.data(), requests.size(), "MPI uint64-array max and sum reduction", nullptr);
+	AllReduceInPlace(
+		maxValues.data(), CheckedMpiCount(maxValues.size()), MPI_UINT64_T, MPI_MAX, "MPI uint64-array max reduction");
+	AllReduceSumUint64s(sumValues);
 }
 
 void MpiContext::GatherBytesToRoot(
@@ -477,40 +420,16 @@ void MpiContext::GatherBytesToRoot(
 	Wait(&request, 1, context, nullptr);
 }
 
-float MpiContext::AllReduceMinFloat(const float value) const
+float MpiContext::AllReduceMinFloat(float value) const
 {
-	float result = 0.0f;
-	MPI_Request request = MPI_REQUEST_NULL;
-	CheckMpiResult(
-		MPI_Iallreduce(
-			&value,
-			&result,
-			1,
-			MPI_FLOAT,
-			MPI_MIN,
-			MPI_COMM_WORLD,
-			&request),
-		"MPI_Iallreduce(float min)");
-	Wait(&request, 1, "MPI float-min reduction", nullptr);
-	return result;
+	AllReduceInPlace(&value, 1, MPI_FLOAT, MPI_MIN, "MPI float-min reduction");
+	return value;
 }
 
-float MpiContext::AllReduceMaxFloat(const float value) const
+float MpiContext::AllReduceMaxFloat(float value) const
 {
-	float result = 0.0f;
-	MPI_Request request = MPI_REQUEST_NULL;
-	CheckMpiResult(
-		MPI_Iallreduce(
-			&value,
-			&result,
-			1,
-			MPI_FLOAT,
-			MPI_MAX,
-			MPI_COMM_WORLD,
-			&request),
-		"MPI_Iallreduce(float max)");
-	Wait(&request, 1, "MPI float-max reduction", nullptr);
-	return result;
+	AllReduceInPlace(&value, 1, MPI_FLOAT, MPI_MAX, "MPI float-max reduction");
+	return value;
 }
 
 void MpiContext::AllGatherDouble(
@@ -539,18 +458,7 @@ void MpiContext::AllReduceSumUint32s(std::vector<uint32_t>& values) const
 		values,
 		[this](uint32_t* chunkData, const int N_chunkValues)
 		{
-			MPI_Request request = MPI_REQUEST_NULL;
-			CheckMpiResult(
-				MPI_Iallreduce(
-					MPI_IN_PLACE,
-					chunkData,
-					N_chunkValues,
-					MPI_UINT32_T,
-					MPI_SUM,
-					MPI_COMM_WORLD,
-					&request),
-				"MPI_Iallreduce(uint32s)");
-			Wait(&request, 1, "MPI uint32-vector sum reduction", nullptr);
+			AllReduceInPlace(chunkData, N_chunkValues, MPI_UINT32_T, MPI_SUM, "MPI uint32-vector sum reduction");
 		});
 }
 
@@ -560,18 +468,7 @@ void MpiContext::AllReduceSumFloats(std::vector<float>& values) const
 		values,
 		[this](float* chunkData, const int N_chunkValues)
 		{
-			MPI_Request request = MPI_REQUEST_NULL;
-			CheckMpiResult(
-				MPI_Iallreduce(
-					MPI_IN_PLACE,
-					chunkData,
-					N_chunkValues,
-					MPI_FLOAT,
-					MPI_SUM,
-					MPI_COMM_WORLD,
-					&request),
-				"MPI_Iallreduce(floats)");
-			Wait(&request, 1, "MPI float-vector sum reduction", nullptr);
+			AllReduceInPlace(chunkData, N_chunkValues, MPI_FLOAT, MPI_SUM, "MPI float-vector sum reduction");
 		});
 }
 

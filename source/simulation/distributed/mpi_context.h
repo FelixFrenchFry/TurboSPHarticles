@@ -153,6 +153,8 @@ namespace Dist
 	private:
 
 		static void CheckMpiResult(int result, const char* opName);
+		// uses MPI's tuned blocking reduction, which gives up the hang warning of Wait()
+		void AllReduceInPlace(void* values, int N_values, MPI_Datatype type, MPI_Op op, const char* context) const;
 		void Wait(
 			MPI_Request* requests,
 			uint64_t N_requests,
