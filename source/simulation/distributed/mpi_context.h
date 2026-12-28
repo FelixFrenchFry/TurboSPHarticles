@@ -104,7 +104,7 @@ namespace Dist
 			const void* data,
 			int N_bytes,
 			const char* context) const;
-		void CloseFile(MPI_File& file) const;
+		void CloseFile(MPI_File& file, bool syncToDisk) const;
 
 		// point-to-point helpers for neighbor communication
 		void IRecvBytes(

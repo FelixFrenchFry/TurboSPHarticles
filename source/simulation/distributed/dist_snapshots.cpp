@@ -247,7 +247,7 @@ bool Dist::SaveDistributedExportSnapshot(
 					off.cmRB, exportSnap.N_RB);
 				WriteValues(file, aRB, off.aRB, 9ull * exportSnap.N_RB);
 			}
-			mpiContext.CloseFile(file);
+			mpiContext.CloseFile(file, false);
 			// every rank must close the file before root checks its size and publishes it
 			mpiContext.Barrier();
 			if (mpiContext.IsRoot())

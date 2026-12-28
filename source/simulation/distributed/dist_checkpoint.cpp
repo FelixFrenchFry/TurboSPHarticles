@@ -241,7 +241,7 @@ Export::BinHeaderSim Dist::SaveDistributedCheckpointState(
 			state.rigidBodies, off.rigidBodies, header.N_RB, 0, header.N_RB,
 			mpiContext.IsRoot(), VisitBodyFields);
 
-		mpiContext.CloseFile(file);
+		mpiContext.CloseFile(file, true);
 		// every rank must close the file before root checks its size and publishes it
 		mpiContext.Barrier();
 		return header;

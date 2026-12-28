@@ -1002,11 +1002,11 @@ void MpiContext::WriteFileBytesAtAll(
 	}
 }
 
-void MpiContext::CloseFile(MPI_File& file) const
+void MpiContext::CloseFile(MPI_File& file, const bool syncToDisk) const
 {
 	try
 	{
-		CheckMpiResult(MPI_File_sync(file), "MPI_File_sync");
+		if (syncToDisk) { CheckMpiResult(MPI_File_sync(file), "MPI_File_sync"); }
 		CheckMpiResult(MPI_File_close(&file), "MPI_File_close");
 	}
 	catch (...)
