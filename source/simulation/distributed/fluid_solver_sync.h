@@ -50,8 +50,7 @@ namespace Dist
 	public:
 
 		// builds the peer exchange plan, the backend lists the outer particles and the peer slices of its own particles
-		// (collective peer-count validation is enabled in every build,
-		// full peer-plan validation is enabled in debug/validation builds)
+		// (peer-count validation is enabled in every build, full peer-plan validation is enabled in debug/validation builds)
 		bool Rebuild(
 			Sim::I_DistributedParticleBackend& distParticleBackend,
 			DistParticleState& particleStateF,

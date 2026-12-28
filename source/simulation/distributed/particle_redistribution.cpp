@@ -564,14 +564,6 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		lapStart = lapEnd;
 	};
 
-	// ensure explicit agreement between ranks independently of local work
-	const auto AllRanksTrue = [&](const bool value)
-	{
-		const bool allTrue = mpiContext.AllTrue(value);
-		Lap(redistStats_.agreementNs);
-		return allTrue;
-	};
-
 	// build exchange routes through the backend, which routes and gathers the particles itself
 	try
 	{
@@ -605,8 +597,7 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 	}
 	Lap(redistStats_.routePackNs);
 
-	// no rank may enter the count exchange while another rank failed validation
-	if (!AllRanksTrue(localOk)) { return false; }
+	if (!localOk) { return false; }
 
 	// exchange migration and halo particle counts and resize all receive buffers accordingly
 	try
@@ -623,7 +614,7 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		localOk = false;
 	}
 	Lap(redistStats_.rebuildNs);
-	if (!AllRanksTrue(localOk)) { return false; }
+	if (!localOk) { return false; }
 
 	// transfer migration and halo payloads together
 	{
@@ -689,7 +680,7 @@ bool ParticleRedistributionMgr::RedistributeParticles(
 		localOk = false;
 	}
 	Lap(redistStats_.rebuildNs);
-	if (!AllRanksTrue(localOk)) { return false; }
+	if (!localOk) { return false; }
 
 	// publish matching metadata only after every backend mutation succeeded
 	std::swap(particleStateF, rebuiltParticleStateF_);

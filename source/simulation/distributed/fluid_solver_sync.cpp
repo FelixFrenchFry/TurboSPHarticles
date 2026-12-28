@@ -96,22 +96,14 @@ namespace
 		return false;
 	}
 
-	// report validation failures consistently on every rank
-	bool FinishCollectiveValidation(
-		const MpiContext& mpiContext,
+	// hand a local validation failure to the caller
+	bool FinishValidation(
 		const bool localOk,
 		const std::string& localFailMsg,
 		std::string* failMsg)
 	{
-		if (mpiContext.AllTrue(localOk)) { return true; }
-
-		if (failMsg)
-		{
-			*failMsg = localOk
-				? "Fluid solver synchronization validation failed on another rank."
-				: localFailMsg;
-		}
-		return false;
+		if (!localOk && failMsg) { *failMsg = localFailMsg; }
+		return localOk;
 	}
 
 } // namespace anonymous
@@ -157,11 +149,7 @@ bool FluidSolverSyncMgr::Rebuild(
 		}
 	}
 
-	if (!FinishCollectiveValidation(
-		mpiContext, localOk, localFailMsg, failMsg))
-	{
-		return false;
-	}
+	if (!FinishValidation(localOk, localFailMsg, failMsg)) { return false; }
 
 	// --- [ local peer-list construction ] ----------------------------------------------------------
 
@@ -218,11 +206,7 @@ bool FluidSolverSyncMgr::Rebuild(
 		localOk = false;
 	}
 
-	if (!FinishCollectiveValidation(
-		mpiContext, localOk, localFailMsg, failMsg))
-	{
-		return false;
-	}
+	if (!FinishValidation(localOk, localFailMsg, failMsg)) { return false; }
 	particleStateF.N_outer = listOutput_.N_outerF;
 
 	// --- [ peer count exchange ] ------------------------------------------------------------------
@@ -287,11 +271,7 @@ bool FluidSolverSyncMgr::Rebuild(
 			}
 		}
 	}
-	if (!FinishCollectiveValidation(
-		mpiContext, localOk, localFailMsg, failMsg))
-	{
-		return false;
-	}
+	if (!FinishValidation(localOk, localFailMsg, failMsg)) { return false; }
 
 	#if defined(_DEBUG)
 	const auto ValidatePeerParticleIds = [&](const Base::DistHaloMode haloExtent) -> bool
@@ -340,8 +320,7 @@ bool FluidSolverSyncMgr::Rebuild(
 					"Fluid solver synchronization peer particle IDs do not match the local halo plan.");
 			}
 		}
-		return FinishCollectiveValidation(
-			mpiContext, localOk, localFailMsg, failMsg);
+		return FinishValidation(localOk, localFailMsg, failMsg);
 	};
 
 	if (!ValidatePeerParticleIds(Base::DistHaloMode::SingleHalo) ||

@@ -159,7 +159,8 @@ namespace Dist
 		bool RunRankLocalBackendStartupCheck();
 
 		// rebuilds the fluid solver synchronization plan from the current rank-local particle state
-		bool RebuildFluidSolverSyncPlan();
+		// (aborts the job on failure)
+		void RebuildFluidSolverSyncPlan();
 
 		// [ rank-reduced ] gathers and serializes an export snapshot on the root rank
 		bool WriteExportSnapshot(const Sim::SimParams& params, bool fullExport);
@@ -211,18 +212,20 @@ namespace Dist
 		// logs the split axis of slab decomps when it differs from the last logged one
 		void LogSlabSplitAxis();
 
-		// [ rank-reduced ] routes owned particles and replaces backend [ owned ][ halo ] storage
-		bool RedistributeRankLocalParticles(const Sim::SimParams& params);
+		// routes owned particles and replaces backend [ owned ][ halo ] storage
+		// (aborts the job on failure)
+		void RedistributeRankLocalParticles(const Sim::SimParams& params);
 
 		// [ rank-reduced ] copies backend state into localSimState_ for checkpoint output
 		bool MaterializeRankLocalState(bool backendWillBeRetired = false);
 
-		// [ rank-reduced ] prepares rank-authoritative particle work and backend state for the next step
-		bool PrepareRankLocalBackendStep();
+		// prepares rank-authoritative particle work and backend state for the next step
+		// (aborts the job on failure)
+		void PrepareRankLocalBackendStep();
 
 		// [ rank-reduced ] reduces rigid loads, integrates on root, and broadcasts body dynamics
-		// (a rank that rejects the broadcast body state clears localOk for the step reduction)
-		bool FinishRankLocalBackendStep(const Sim::SimParams& params, bool& localOk);
+		// (a rank that rejects the broadcast body state aborts the job)
+		bool FinishRankLocalBackendStep(const Sim::SimParams& params);
 
 		// validates particle identity metadata without comparing changed solver payload
 		bool ValidateRankLocalParticleMetadata() const;

@@ -318,8 +318,7 @@ namespace Export
 								<< record.redistRoutePackNs / 1000 << ','
 								<< record.redistCountExchangeNs / 1000 << ','
 								<< record.redistPayloadExchangeNs / 1000 << ','
-								<< record.redistRebuildNs / 1000 << ','
-								<< record.redistAgreementNs / 1000
+								<< record.redistRebuildNs / 1000
 								<< '\n';
 		distParticleMetricsCsv_.flush();
 
@@ -694,7 +693,7 @@ namespace Export
 			<< "ownedF,outerF,haloF,ownedB,haloB,ownedR,haloR,"
 			<< "sentMigratedF,recvMigratedF,sentMigratedB,recvMigratedB,sentMigratedR,recvMigratedR,"
 			<< "sentHaloF,recvHaloF,sentHaloB,recvHaloB,sentHaloR,recvHaloR,"
-			<< "redistRoutePackUs,redistCountExchangeUs,redistPayloadExchangeUs,redistRebuildUs,redistAgreementUs\n";
+			<< "redistRoutePackUs,redistCountExchangeUs,redistPayloadExchangeUs,redistRebuildUs\n";
 	}
 
 	void LoggingMgr::WriteStatisticsMetricsHeader()

@@ -64,7 +64,6 @@ namespace Dist
 		uint64_t countExchangeNs = 0;    // sparse all-to-all of the particle counts
 		uint64_t payloadExchangeNs = 0;  // payload sends, receives, completion wait
 		uint64_t rebuildNs = 0;          // receive buffers, metadata, backend mutation
-		uint64_t agreementNs = 0;        // the three all-ranks-ok reductions
 	};
 
 	class ParticleRedistributionMgr final

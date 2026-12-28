@@ -386,13 +386,13 @@ bool DistSimulationMgr::Init(
 	if (!restartCheckpoint.empty())
 	{
 		// redistribute restored particles and rebuild halos in backend storage
-		if (!RedistributeRankLocalParticles(simParams_)) { return false; }
+		RedistributeRankLocalParticles(simParams_);
 		if (!ValidateGlobalOwnedParticleCounts()) { return false; }
 	}
 	if (!RunRankLocalBackendStartupCheck()) { return false; }
 
 	// build the fluid solver synchronization plan required by the initial export
-	if (!RebuildFluidSolverSyncPlan()) { return false; }
+	RebuildFluidSolverSyncPlan();
 
 	if (localSimState_.rigidBodies.N_ > 0)
 	{
@@ -1806,9 +1806,8 @@ bool DistSimulationMgr::RunRankLocalBackendStartupCheck()
 	return mpiContext_.AllTrue(localOk);
 }
 
-bool DistSimulationMgr::RebuildFluidSolverSyncPlan()
+void DistSimulationMgr::RebuildFluidSolverSyncPlan()
 {
-	bool localOk = true;
 	std::string failMsg{};
 
 	try
@@ -1823,7 +1822,8 @@ bool DistSimulationMgr::RebuildFluidSolverSyncPlan()
 			mpiContext_,
 			&failMsg))
 		{
-			localOk = false;
+			mpiContext_.Abort(
+				"Failed to rebuild distributed fluid solver synchronization: " + failMsg);
 		}
 	}
 	catch (const std::exception& ex)
@@ -1837,14 +1837,6 @@ bool DistSimulationMgr::RebuildFluidSolverSyncPlan()
 		mpiContext_.Abort(
 			"Failed to rebuild distributed fluid solver synchronization: unknown error.");
 	}
-
-	if (!localOk)
-	{
-		SPDLOG_ERROR(
-			"[rank {}/{}] Failed to rebuild distributed fluid solver synchronization: {}",
-			mpiContext_.Rank(), mpiContext_.Size(), failMsg);
-	}
-	return localOk;
 }
 
 bool DistSimulationMgr::WriteExportSnapshot(const Sim::SimParams& params, const bool fullExport)
@@ -2147,7 +2139,6 @@ void DistSimulationMgr::AppendLatestDistParticleMetricsLog() const
 	record.redistCountExchangeNs = redistributionStats.countExchangeNs;
 	record.redistPayloadExchangeNs = redistributionStats.payloadExchangeNs;
 	record.redistRebuildNs = redistributionStats.rebuildNs;
-	record.redistAgreementNs = redistributionStats.agreementNs;
 
 	loggingMgr_.AppendDistParticleRecord(record);
 }
@@ -2389,8 +2380,7 @@ bool DistSimulationMgr::UpdateLoadBalancing()
 bool DistSimulationMgr::ExecuteDistributedStep(const Sim::SimParams& params)
 {
 	// results of [ rank-reduced ] helpers are returned directly, because every rank already
-	// agrees on them, while rank-local results are reduced before the next collective runs
-	bool localOk = true;
+	// agrees on them, while a rank-local failure aborts the job
 
 	// MPI waits of the step, minus the ones inside the backend step, which the backend adds itself
 	const uint64_t stepWaitBeginNs = mpiContext_.WaitNs();
@@ -2401,9 +2391,8 @@ bool DistSimulationMgr::ExecuteDistributedStep(const Sim::SimParams& params)
 	{
 		MarkTrace(Trace::TraceStage::Dist_ParticleRedistribution);
 		benchmarksTracker_->StartBench(Bench::BenchOp::Dist_ParticleRedistribution);
-		const bool redistributionOk = RedistributeRankLocalParticles(params);
+		RedistributeRankLocalParticles(params);
 		benchmarksTracker_->StopBench(Bench::BenchOp::Dist_ParticleRedistribution);
-		if (!redistributionOk) { return false; }
 
 		MarkTrace(Trace::TraceStage::Dist_GlobalCountValidation);
 		benchmarksTracker_->StartBench(Bench::BenchOp::Dist_Misc);
@@ -2413,7 +2402,7 @@ bool DistSimulationMgr::ExecuteDistributedStep(const Sim::SimParams& params)
 		if (!globalCountsOk) { return false; }
 
 		MarkTrace(Trace::TraceStage::Dist_RankParticlePreparation);
-		if (!PrepareRankLocalBackendStep()) { return false; }
+		PrepareRankLocalBackendStep();
 
 		MarkTrace(Trace::TraceStage::Dist_RankBackendStep);
 		const uint64_t backendWaitBeginNs = mpiContext_.WaitNs();
@@ -2437,13 +2426,16 @@ bool DistSimulationMgr::ExecuteDistributedStep(const Sim::SimParams& params)
 		MarkTrace(Trace::TraceStage::Dist_RankBackendStepComplete);
 
 		benchmarksTracker_->StartBench(Bench::BenchOp::Dist_Misc);
-		const bool finishOk = FinishRankLocalBackendStep(params, localOk);
+		const bool finishOk = FinishRankLocalBackendStep(params);
 		benchmarksTracker_->StopBench(Bench::BenchOp::Dist_Misc);
 		if (!finishOk) { return false; }
 
 		MarkTrace(Trace::TraceStage::Dist_ParticleMetadataValidation);
 		benchmarksTracker_->StartBench(Bench::BenchOp::Dist_Misc);
-		if (!ValidateRankLocalParticleMetadata()) { localOk = false; }
+		if (!ValidateRankLocalParticleMetadata())
+		{
+			mpiContext_.Abort("Invalid rank-local particle metadata");
+		}
 		benchmarksTracker_->StopBench(Bench::BenchOp::Dist_Misc);
 	}
 	catch (const std::exception& ex)
@@ -2456,18 +2448,15 @@ bool DistSimulationMgr::ExecuteDistributedStep(const Sim::SimParams& params)
 		mpiContext_.Abort("Failed distributed step: unknown error.");
 	}
 
-	const bool stepOk = mpiContext_.AllTrue(localOk);
 	benchmarksTracker_->StopBench(Bench::BenchOp::Dist_RankStep);
 	benchmarksTracker_->AddTimingSample(
 		Bench::BenchOp::Dist_RankMpi, mpiContext_.WaitNs() - stepWaitBeginNs - backendWaitNs);
-	return stepOk;
+	return true;
 }
 
-bool DistSimulationMgr::RedistributeRankLocalParticles(
+void DistSimulationMgr::RedistributeRankLocalParticles(
 	const Sim::SimParams& params)
 {
-	bool localOk = true;
-
 	try
 	{
 		std::string failMsg{};
@@ -2486,15 +2475,9 @@ bool DistSimulationMgr::RedistributeRankLocalParticles(
 			N_expectedGlobalR_,
 			&failMsg))
 		{
-			SPDLOG_ERROR(
-				"[rank {}/{}] Failed to redistribute particles: {}",
-				mpiContext_.Rank(), mpiContext_.Size(), failMsg);
-			localOk = false;
+			mpiContext_.Abort("Failed to redistribute particles: " + failMsg);
 		}
-		else if (redistributeParticlesB)
-		{
-			boundaryRedistributionRequired_ = false;
-		}
+		if (redistributeParticlesB) { boundaryRedistributionRequired_ = false; }
 	}
 	catch (const std::exception& ex)
 	{
@@ -2505,8 +2488,6 @@ bool DistSimulationMgr::RedistributeRankLocalParticles(
 	{
 		mpiContext_.Abort("Failed to redistribute particles: unknown error.");
 	}
-
-	return localOk;
 }
 
 bool DistSimulationMgr::MaterializeRankLocalState(const bool backendWillBeRetired)
@@ -2532,47 +2513,24 @@ bool DistSimulationMgr::MaterializeRankLocalState(const bool backendWillBeRetire
 	return mpiContext_.AllTrue(localOk);
 }
 
-bool DistSimulationMgr::PrepareRankLocalBackendStep()
+void DistSimulationMgr::PrepareRankLocalBackendStep()
 {
 	benchmarksTracker_->StartBench(Bench::BenchOp::Dist_PlanRebuild);
 
-	bool localOk = true;
+	MarkTrace(Trace::TraceStage::Dist_FluidSyncPlanRebuild);
+	RebuildFluidSolverSyncPlan();
 
-	try
+	// exceptions abort the job in the calling step
+	MarkTrace(Trace::TraceStage::Dist_BackendConfiguration);
+	if (!distParticleBackend_->ConfigureDistributedStep(fluidSolverSyncMgr_))
 	{
-		MarkTrace(Trace::TraceStage::Dist_FluidSyncPlanRebuild);
-		if (!RebuildFluidSolverSyncPlan()) { localOk = false; }
-
-		bool configured = false;
-		if (localOk)
-		{
-			MarkTrace(Trace::TraceStage::Dist_BackendConfiguration);
-			configured = distParticleBackend_->ConfigureDistributedStep(
-				fluidSolverSyncMgr_);
-		}
-		if (localOk && !configured)
-		{
-			SPDLOG_ERROR(
-				"[rank {}/{}] Failed to configure rank-local distributed backend step.",
-				mpiContext_.Rank(), mpiContext_.Size());
-			localOk = false;
-		}
-	}
-	catch (const std::exception& ex)
-	{
-		SPDLOG_ERROR(
-			"[rank {}/{}] Failed to configure rank-local distributed backend step: {}",
-			mpiContext_.Rank(), mpiContext_.Size(), ex.what());
-		localOk = false;
+		mpiContext_.Abort("Failed to configure rank-local distributed backend step");
 	}
 	benchmarksTracker_->StopBench(Bench::BenchOp::Dist_PlanRebuild);
-
-	return mpiContext_.AllTrue(localOk);
 }
 
 bool DistSimulationMgr::FinishRankLocalBackendStep(
-	const Sim::SimParams& params,
-	bool& localOk)
+	const Sim::SimParams& params)
 {
 	MarkTrace(Trace::TraceStage::Dist_RigidBodySynchronization);
 
@@ -2668,10 +2626,7 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 		if (!distParticleBackend_->ApplyRigidBodyStateFrom(
 			localSimState_.rigidBodies))
 		{
-			SPDLOG_ERROR(
-				"[rank {}/{}] Backend rejected synchronized rigid body state.",
-				mpiContext_.Rank(), mpiContext_.Size());
-			localOk = false;
+			mpiContext_.Abort("Backend rejected synchronized rigid body state");
 		}
 	}
 	catch (const std::exception& ex)
@@ -2685,7 +2640,6 @@ bool DistSimulationMgr::FinishRankLocalBackendStep(
 			"Failed to synchronize rigid body state: unknown error.");
 	}
 
-	// a rank that rejected the state fails with the step result
 	return true;
 }
 
