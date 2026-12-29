@@ -497,13 +497,11 @@ void SimBackend_GPU_CUDA::PackLocalExportSnapshot(
 			d_nearSurfaceFlags, d_nsSharedScratch_.Data(), simParams.distHaloMode, *distributedFluidSolverSync);
 	}
 
-	const float wideningRadius = SurfaceWideningRadiusRatio * simParams.particleSizeF;
-	const float wideningRadiusSqu = wideningRadius * wideningRadius;
 	GPU::Launch_ClassifyExportSurfaceParticles(
-		d_xPosF_.Data(), d_yPosF_.Data(), d_zPosF_.Data(), d_nbrCountFF_.Data(),
-		d_nbrChunkOffsetsFF_.Data(), d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdx2FF_.Data(),
+		d_nbrCountFF_.Data(), d_nbrChunkOffsetsFF_.Data(),
+		d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdx2FF_.Data(),
 		d_nbrChunkFormatFF_.Data(), d_nbrListDelta16FF_.Data(), d_nbrListAbs32FF_.Data(),
-		d_nearSurfaceFlags, wideningRadiusSqu, N_packF, stream_,
+		d_nearSurfaceFlags, N_packF, stream_,
 		d_surfaceFlags);
 
 	// copy only surface particles

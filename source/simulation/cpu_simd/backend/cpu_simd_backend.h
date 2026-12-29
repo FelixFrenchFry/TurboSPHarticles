@@ -237,7 +237,6 @@ namespace Sim
 			I_DistributedFluidSolverSync& distributedFluidSolverSync) const;
 
 		void ClassifyExportSurfaceParticles(
-			const SimParams& simParams,
 			const std::vector<uint8_t>& nearSurfaceFlags,
 			uint32_t N_packF) const;
 

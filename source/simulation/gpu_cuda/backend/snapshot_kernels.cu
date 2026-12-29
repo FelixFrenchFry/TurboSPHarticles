@@ -145,9 +145,6 @@ namespace GPU
 		// (distributed halo particles carry near-surface flags, but no neighbor lists to mark from)
 		__global__
 		void K_ClassifyExportSurfaceParticles(
-			const float* __restrict__ xPosF,
-			const float* __restrict__ yPosF,
-			const float* __restrict__ zPosF,
 			const uint16_t* __restrict__ nbrCountFF,
 			const uint64_t* __restrict__ nbrChunkOffsetsFF,
 			const uint32_t* __restrict__ nbrChunkBaseIdxFF,
@@ -156,7 +153,6 @@ namespace GPU
 			const uint16_t* __restrict__ nbrListDelta16FF,
 			const uint32_t* __restrict__ nbrListAbs32FF,
 			const uint8_t* __restrict__ nearSurfaceFlags,
-			const float wideningRadiusSqu,
 			const uint32_t N_packF,
 			// destinations
 			uint8_t* __restrict__ surfaceFlags)
@@ -173,8 +169,7 @@ namespace GPU
 				nbrChunkBaseIdxFF[chunk], baseIdx2FF, formatFF,
 				nbrListDelta16FF, nbrListAbs32FF };
 			surfaceFlags[i] = static_cast<uint8_t>(Sim::IsExportSurfaceFluidParticle(
-				i, nbrCountFF[i], nearSurfaceFlags, wideningRadiusSqu,
-				xPosF, yPosF, zPosF, nbrIdxFF));
+				i, nbrCountFF[i], nearSurfaceFlags, nbrIdxFF));
 		}
 
 		struct IsSurfaceParticle
@@ -255,14 +250,12 @@ namespace GPU
 	}
 
 	void Launch_ClassifyExportSurfaceParticles(
-		const float* xPosF, const float* yPosF, const float* zPosF,
 		const uint16_t* nbrCountFF,
 		const uint64_t* nbrChunkOffsetsFF,
 		const uint32_t* nbrChunkBaseIdxFF, const uint32_t* nbrChunkBaseIdx2FF,
 		const uint8_t* nbrChunkFormatFF,
 		const uint16_t* nbrListDelta16FF, const uint32_t* nbrListAbs32FF,
 		const uint8_t* nearSurfaceFlags,
-		const float wideningRadiusSqu,
 		const uint32_t N_packF,
 		cudaStream_t stream,
 		// destinations
@@ -273,9 +266,8 @@ namespace GPU
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_packF + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 		K_ClassifyExportSurfaceParticles<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			xPosF, yPosF, zPosF, nbrCountFF,
-			nbrChunkOffsetsFF, nbrChunkBaseIdxFF, nbrChunkBaseIdx2FF, nbrChunkFormatFF,
-			nbrListDelta16FF, nbrListAbs32FF, nearSurfaceFlags, wideningRadiusSqu, N_packF, surfaceFlags);
+			nbrCountFF, nbrChunkOffsetsFF, nbrChunkBaseIdxFF, nbrChunkBaseIdx2FF, nbrChunkFormatFF,
+			nbrListDelta16FF, nbrListAbs32FF, nearSurfaceFlags, N_packF, surfaceFlags);
 		GPU::CheckLastKernel("K_ClassifyExportSurfaceParticles()");
 	}
 

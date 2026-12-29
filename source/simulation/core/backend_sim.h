@@ -119,8 +119,6 @@ namespace Sim
 
 	// squared cosine of the 45 degree half-angle of the export surface scan cone
 	inline constexpr float SurfaceScanConeCosSqu = 0.5f;
-	// reach of the export surface widening around near-surface particles, relative to the fluid particle size
-	inline constexpr float SurfaceWideningRadiusRatio = 1.5f;
 
 	// shared export surface criteria, so every backend classifies fluid particles identically
 	// (scan cone around the cover vector of Barecasco et al. 2013, nbrIdxFF(k) returns the k-th fluid neighbor)
@@ -181,22 +179,14 @@ namespace Sim
 		const uint32_t i,
 		const uint32_t N_nbrsFF,
 		const uint8_t* nearSurfaceFlags,
-		const float wideningRadiusSqu,
-		const float* xPosF, const float* yPosF, const float* zPosF,
 		const NbrIdxFn& nbrIdxFF) noexcept
 	{
-		// export surface particle IF near-surface OR any near-surface fluid neighbor within the widening radius
+		// export surface particle IF near-surface OR any near-surface fluid neighbor
 		if (nearSurfaceFlags[i] != 0) { return true; }
 
 		for (uint32_t k = 0; k < N_nbrsFF; k++)
 		{
-			const uint32_t j = nbrIdxFF(k);
-			if (nearSurfaceFlags[j] == 0) { continue; }
-
-			const float xDiff = xPosF[j] - xPosF[i];
-			const float yDiff = yPosF[j] - yPosF[i];
-			const float zDiff = zPosF[j] - zPosF[i];
-			if (xDiff * xDiff + yDiff * yDiff + zDiff * zDiff <= wideningRadiusSqu) { return true; }
+			if (nearSurfaceFlags[nbrIdxFF(k)] != 0) { return true; }
 		}
 
 		return false;

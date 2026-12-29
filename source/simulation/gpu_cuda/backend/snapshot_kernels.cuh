@@ -41,14 +41,12 @@ namespace GPU
 		uint8_t* nearSurfaceFlags);
 
 	void Launch_ClassifyExportSurfaceParticles(
-		const float* xPosF, const float* yPosF, const float* zPosF,
 		const uint16_t* nbrCountFF,
 		const uint64_t* nbrChunkOffsetsFF,
 		const uint32_t* nbrChunkBaseIdxFF, const uint32_t* nbrChunkBaseIdx2FF,
 		const uint8_t* nbrChunkFormatFF,
 		const uint16_t* nbrListDelta16FF, const uint32_t* nbrListAbs32FF,
 		const uint8_t* nearSurfaceFlags,
-		const float wideningRadiusSqu,
 		const uint32_t N_packF,
 		cudaStream_t stream,
 		// destinations
