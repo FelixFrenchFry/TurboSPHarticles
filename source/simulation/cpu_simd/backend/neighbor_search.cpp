@@ -2592,40 +2592,6 @@ inline bool NeighborSearch_CellLinkedList_Compact_CPU_SIMD::IsInsideCellFrame(
 		&& lz >= 0 && lz < static_cast<int>(cellFrame_.N_dimZ);
 }
 
-inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapToCellId_Morton(
-	int cx, int cy, int cz) const noexcept
-{
-	// shift to local cell frame
-	const int lx = cx - static_cast<int>(cellFrame_.cellOrigX);
-	const int ly = cy - static_cast<int>(cellFrame_.cellOrigY);
-	const int lz = cz - static_cast<int>(cellFrame_.cellOrigZ);
-	assert(lx >= 0 && lx < static_cast<int>(cellFrame_.N_dimX));
-	assert(ly >= 0 && ly < static_cast<int>(cellFrame_.N_dimY));
-	assert(lz >= 0 && lz < static_cast<int>(cellFrame_.N_dimZ));
-
-	const uint32_t ux = static_cast<uint32_t>(lx);
-	const uint32_t uy = static_cast<uint32_t>(ly);
-	const uint32_t uz = static_cast<uint32_t>(lz);
-	assert(ux < N_MAX_CELL_FRAME_AXIS_CELLS);
-	assert(uy < N_MAX_CELL_FRAME_AXIS_CELLS);
-	assert(uz < N_MAX_CELL_FRAME_AXIS_CELLS);
-
-	const uint64_t xx = SpreadBitsWithGaps_20to60(ux); // bits at pos 0,3,6,...
-	const uint64_t yy = SpreadBitsWithGaps_20to60(uy) << 1; // bits at pos 1,4,7,...
-	const uint64_t zz = SpreadBitsWithGaps_20to60(uz) << 2; // bits at pos 2,5,8,...
-
-	return xx | yy | zz; // interleaving for 3D Morton code
-}
-
-// local cell coordinates of a Morton cell ID (inverse of MapToCellId_Morton)
-inline void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapCellIdToLocal_Morton(
-	const uint64_t cellId, uint32_t& lx, uint32_t& ly, uint32_t& lz) noexcept
-{
-	lx = CompactBitsWithGaps_60to20(cellId);
-	ly = CompactBitsWithGaps_60to20(cellId >> 1);
-	lz = CompactBitsWithGaps_60to20(cellId >> 2);
-}
-
 inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapToCellId_Hilbert(
 	int cx, int cy, int cz) const noexcept
 {

@@ -181,10 +181,8 @@ namespace Sim
 
 		inline bool IsInsideSimDomain(float x, float y, float z) const noexcept;
 		inline bool IsInsideCellFrame(int cx, int cy, int cz) const noexcept;
-		inline uint64_t MapToCellId_Morton(int cx, int cy, int cz) const noexcept;
 		inline uint64_t MapToCellId_Hilbert(int cx, int cy, int cz) const noexcept;
 		inline uint64_t MapLocalToCellId_Hilbert(uint32_t lx, uint32_t ly, uint32_t lz) const noexcept;
-		static inline void MapCellIdToLocal_Morton(uint64_t cellId, uint32_t& lx, uint32_t& ly, uint32_t& lz) noexcept;
 		inline void MapCellIdToLocal_Hilbert(uint64_t cellId, uint32_t& lx, uint32_t& ly, uint32_t& lz) const noexcept;
 		static inline uint64_t SpreadBitsWithGaps_20to60(uint32_t v) noexcept;
 		static inline uint32_t CompactBitsWithGaps_60to20(uint64_t x) noexcept;
