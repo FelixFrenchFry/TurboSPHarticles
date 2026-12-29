@@ -12,7 +12,7 @@
 // internal
 #include "source/base/host_device.h"
 #include "source/simulation/core/backend_sim.h"
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #include "common.cuh"
 #include "snapshot_kernels.cuh"
 

@@ -1,4 +1,4 @@
-// gpu_backend.h
+// gpu_cuda_backend.h
 #pragma once
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 
@@ -20,7 +20,7 @@
 #include "source/eval/bench/benchmarks.h"
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/parameters_sim.h"
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #include "rigid_kernels.cuh"
 #include "statistics_kernels.cuh"
 
@@ -29,7 +29,7 @@
 namespace Sim
 {
 	// forward declarations
-	class NeighborSearch_CellLinkedList_Compact_GPU;
+	class NeighborSearch_CellLinkedList_Compact_GPU_CUDA;
 
 	// vector struct for device-side 3D floats
 	struct Vec3f
@@ -171,12 +171,12 @@ namespace Sim
 		GPU::DomainDecompLookupDevice Upload(const Dist::DomainDecompLookupData& data, cudaStream_t stream);
 	};
 
-	class SimBackend_GPU final : public I_SimBackend, public I_DistributedParticleBackend
+	class SimBackend_GPU_CUDA final : public I_SimBackend, public I_DistributedParticleBackend
 	{
 	public:
 
-		explicit SimBackend_GPU(Bench::BenchmarksTracker& benchmarksTracker);
-		~SimBackend_GPU() override;
+		explicit SimBackend_GPU_CUDA(Bench::BenchmarksTracker& benchmarksTracker);
+		~SimBackend_GPU_CUDA() override;
 
 		const char* Name() const override
 			{ return "GPU"; }
@@ -330,8 +330,8 @@ namespace Sim
 		Bench::BenchmarksTracker& benchmarksTracker_;
 
 		// neighbor search
-		std::unique_ptr<NeighborSearch_CellLinkedList_Compact_GPU> neighborSearch_;
-		friend class NeighborSearch_CellLinkedList_Compact_GPU;
+		std::unique_ptr<NeighborSearch_CellLinkedList_Compact_GPU_CUDA> neighborSearch_;
+		friend class NeighborSearch_CellLinkedList_Compact_GPU_CUDA;
 		friend class NeighborSearchTestAccess;
 
 		// CUDA stream

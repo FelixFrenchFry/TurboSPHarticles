@@ -19,10 +19,10 @@
 
 // internal
 #include "common.cuh"
-#include "gpu_backend.h"
+#include "gpu_cuda_backend.h"
 #include "surface_sampling_kernels.cuh"
 #include "source/simulation/core/particle_types.h"
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #include "source/simulation/scene/geometry/surface_sampling.h"
 
 
@@ -127,11 +127,11 @@ namespace
 	}
 
 	// GPU Poisson selection and coverage repair of one preprocessed triangle surface
-	class SurfaceSampler_GPU
+	class SurfaceSampler_GPU_CUDA
 	{
 	public:
 
-		SurfaceSampler_GPU(
+		SurfaceSampler_GPU_CUDA(
 			const std::vector<Scene::TriangleData>& triangles,
 			double surfaceArea,
 			const Sim::SimParams& params,
@@ -189,7 +189,7 @@ namespace
 // --- [ GPU surface sampler ] ---------------------------------------------------------------------
 // -------------------------------------------------------------------------------------------------
 
-SurfaceSampler_GPU::SurfaceSampler_GPU(
+SurfaceSampler_GPU_CUDA::SurfaceSampler_GPU_CUDA(
 	const std::vector<Scene::TriangleData>& triangles,
 	const double surfaceArea,
 	const Sim::SimParams& params,
@@ -252,7 +252,7 @@ SurfaceSampler_GPU::SurfaceSampler_GPU(
 	ReserveCells(N_estimatedSamples_);
 }
 
-void SurfaceSampler_GPU::SelectPoissonSamples(Scene::SurfaceSamplingStats& stats)
+void SurfaceSampler_GPU_CUDA::SelectPoissonSamples(Scene::SurfaceSamplingStats& stats)
 {
 	stats.N_candidates = N_candidates_;
 
@@ -378,7 +378,7 @@ void SurfaceSampler_GPU::SelectPoissonSamples(Scene::SurfaceSamplingStats& stats
 	stats.N_initialSamples = counters_[GPU::SamplingCounter_N_samples];
 }
 
-void SurfaceSampler_GPU::RepairCoverage(Scene::SurfaceSamplingStats& stats)
+void SurfaceSampler_GPU_CUDA::RepairCoverage(Scene::SurfaceSamplingStats& stats)
 {
 	// count barycentric coverage probes per triangle with checked uint64 totals
 	std::vector<uint32_t> triangleSubdivisions(triangles_.size());
@@ -480,7 +480,7 @@ void SurfaceSampler_GPU::RepairCoverage(Scene::SurfaceSamplingStats& stats)
 	d_nextSampleIdxs_.Release();
 }
 
-void SurfaceSampler_GPU::CopyOrderedSamples(std::vector<glm::vec3>& acceptedSamples)
+void SurfaceSampler_GPU_CUDA::CopyOrderedSamples(std::vector<glm::vec3>& acceptedSamples)
 {
 	const uint32_t N_samples = counters_[GPU::SamplingCounter_N_samples];
 
@@ -527,13 +527,13 @@ void SurfaceSampler_GPU::CopyOrderedSamples(std::vector<glm::vec3>& acceptedSamp
 	GPU::StreamSync(stream_);
 }
 
-void SurfaceSampler_GPU::ReadCounters()
+void SurfaceSampler_GPU_CUDA::ReadCounters()
 {
 	GPU::Copy_DeviceToHost(counters_.data(), d_counters_.Data(), GPU::N_SAMPLING_COUNTERS, stream_);
 	GPU::StreamSync(stream_);
 }
 
-void SurfaceSampler_GPU::UpdateGridBuffers()
+void SurfaceSampler_GPU_CUDA::UpdateGridBuffers()
 {
 	grid_.N_slots = d_cellKeys_.Size();
 	grid_.cellKeys = d_cellKeys_.Data();
@@ -544,7 +544,7 @@ void SurfaceSampler_GPU::UpdateGridBuffers()
 }
 
 // grows the sample buffers to hold N_samplesMax samples
-void SurfaceSampler_GPU::ReserveSamples(const uint64_t N_samplesMax)
+void SurfaceSampler_GPU_CUDA::ReserveSamples(const uint64_t N_samplesMax)
 {
 	if (N_samplesMax <= d_samples_.Size()) { return; }
 
@@ -557,7 +557,7 @@ void SurfaceSampler_GPU::ReserveSamples(const uint64_t N_samplesMax)
 }
 
 // grows the cell table to keep N_cellsMax cells within two thirds of its slots
-void SurfaceSampler_GPU::ReserveCells(const uint64_t N_cellsMax)
+void SurfaceSampler_GPU_CUDA::ReserveCells(const uint64_t N_cellsMax)
 {
 	const uint64_t N_slotsMin = N_cellsMax + N_cellsMax / 2ull + 1ull;
 	if (N_slotsMin <= d_cellKeys_.Size()) { return; }
@@ -588,7 +588,7 @@ void SurfaceSampler_GPU::ReserveCells(const uint64_t N_cellsMax)
 
 namespace Scene
 {
-	void SampleSurface_GPU(
+	void SampleSurface_GPU_CUDA(
 		const std::vector<TriangleData>& triangles,
 		const double surfaceArea,
 		const Sim::SimParams& params,
@@ -598,7 +598,7 @@ namespace Scene
 		std::vector<glm::vec3>& acceptedSamples,
 		SurfaceSamplingStats& stats)
 	{
-		SurfaceSampler_GPU sampler(
+		SurfaceSampler_GPU_CUDA sampler(
 			triangles, surfaceArea, params,
 			minDistance, maxDistance, coverageProbeSpacing);
 

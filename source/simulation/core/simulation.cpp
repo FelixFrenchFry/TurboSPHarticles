@@ -11,10 +11,10 @@
 #include "source/eval/memory/memory.h"
 #include "source/eval/serial/serialization.h"
 #include "source/simulation/core/diagnostics.h"
-#include "source/simulation/CPU/backend/cpu_backend.h"
-#include "source/simulation/CPU/simd.h"
+#include "source/simulation/cpu_simd/backend/cpu_simd_backend.h"
+#include "source/simulation/cpu_simd/simd.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
-	#include "source/simulation/GPU/backend/gpu_backend.h"
+	#include "source/simulation/gpu_cuda/backend/gpu_cuda_backend.h"
 #endif
 #include "simulation.h"
 

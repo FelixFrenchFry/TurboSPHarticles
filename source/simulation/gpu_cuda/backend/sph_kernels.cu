@@ -10,7 +10,7 @@
 
 // internal
 #include "source/simulation/core/solver_constants.h"
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #include "sph_kernels.cuh"
 
 

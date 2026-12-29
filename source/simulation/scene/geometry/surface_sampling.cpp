@@ -1153,11 +1153,11 @@ namespace Scene
 		storage_->acceptedSamples.clear();
 
 	#ifdef TURBOSPHARTICLES_WITH_CUDA
-		const bool isSampledOnGpu = params_.backendType == Base::BackendType::GPU;
+		const bool isSampledOnGpu = params_.backendType == Base::BackendType::GPU_CUDA;
 		if (isSampledOnGpu)
 		{
 			// generate, select, and repair the sample set on the GPU
-			SampleSurface_GPU(
+			SampleSurface_GPU_CUDA(
 				storage_->triangles,
 				storage_->surfaceArea,
 				params_,

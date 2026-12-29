@@ -59,7 +59,7 @@ namespace CPU
 
 	// returns whether any rigid particle has a rigid or boundary neighbor
 	bool BuildRigidBoundaryNeighbors(
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 		const uint32_t N_R,
 		RigidBoundaryContactNeighbors& contactNeighbors);
 
@@ -126,7 +126,7 @@ namespace CPU
 		const float* RESTRICT iWorldInv20RB,
 		const float* RESTRICT iWorldInv21RB,
 		const float* RESTRICT iWorldInv22RB,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 		const RigidBoundaryContactNeighbors& contactNeighbors,
 		const float particleSizeInvF,
 		const float kernelRadiusSqu,
@@ -172,7 +172,7 @@ namespace CPU
 		const float* RESTRICT densityContactB,
 		const float* RESTRICT pressureContactR,
 		const float* RESTRICT pressureContactB,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 		const RigidBoundaryContactNeighbors& contactNeighbors,
 		const float particleSizeInvF,
 		const float kernelRadiusSqu,
@@ -229,7 +229,7 @@ namespace CPU
 		const float* RESTRICT pressureContactB,
 		const float* RESTRICT diagElemContactR,
 		const float* RESTRICT diagElemContactB,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 		const RigidBoundaryContactNeighbors& contactNeighbors,
 		const float particleSizeInvF,
 		const float kernelRadiusSqu,
@@ -284,7 +284,7 @@ namespace CPU
 		const float* RESTRICT iWorldInv21RB,
 		const float* RESTRICT iWorldInv22RB,
 		const float* RESTRICT jacobiOmegaContactR,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 		const RigidBoundaryContactNeighbors& contactNeighbors,
 		const float particleSizeInvF,
 		const float kernelRadiusSqu,

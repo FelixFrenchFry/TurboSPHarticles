@@ -360,7 +360,7 @@ bool MemoryTracker::SampleProcessMemory()
 
 bool MemoryTracker::SampleDeviceMemory()
 {
-	if (backendType_ != Base::BackendType::GPU) { return false; }
+	if (backendType_ != Base::BackendType::GPU_CUDA) { return false; }
 
 	DeviceMemUsage device = GetTrackedDeviceAllocations();
 #ifdef TURBOSPHARTICLES_WITH_CUDA

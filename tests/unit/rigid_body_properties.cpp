@@ -12,7 +12,7 @@
 #include <vector>
 
 // internal
-#include "source/simulation/CPU/backend/rigid_solver.h"
+#include "source/simulation/cpu_simd/backend/rigid_solver.h"
 #include "source/simulation/scene/geometry/rigid_body_properties.h"
 #include "source/simulation/scene/rigid_mesh_helpers.h"
 #include "source/simulation/sync/state_sim.h"

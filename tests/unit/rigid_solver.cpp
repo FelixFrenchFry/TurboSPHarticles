@@ -13,7 +13,7 @@
 
 // internal
 #include "source/eval/bench/benchmarks.h"
-#include "source/simulation/CPU/backend/cpu_backend.h"
+#include "source/simulation/cpu_simd/backend/cpu_simd_backend.h"
 #include "tests/unit/rigid_contact_scene.h"
 
 
@@ -50,16 +50,16 @@ namespace
 			benchmarks_ = std::make_unique<Bench::BenchmarksTracker>(params_);
 		}
 
-		std::unique_ptr<Sim::SimBackend_CPU> MakeBackend(Sync::UniversalSimState state)
+		std::unique_ptr<Sim::SimBackend_CPU_SIMD> MakeBackend(Sync::UniversalSimState state)
 		{
-			auto backend = std::make_unique<Sim::SimBackend_CPU>(*benchmarks_);
+			auto backend = std::make_unique<Sim::SimBackend_CPU_SIMD>(*benchmarks_);
 			backend->SetSimDomainBounds(glm::vec3{ -4.0f }, glm::vec3{ 4.0f });
 			backend->PullFromUniversalSimState(state, params_);
 			return backend;
 		}
 
 		// runs full steps, then returns the body state
-		Sync::RigidBodies Run(Sim::SimBackend_CPU& backend, const uint32_t N_steps)
+		Sync::RigidBodies Run(Sim::SimBackend_CPU_SIMD& backend, const uint32_t N_steps)
 		{
 			for (uint32_t step = 0; step < N_steps; step++) { backend.ExecuteFullSimStep(params_, 1); }
 			Sync::RigidBodies bodies;

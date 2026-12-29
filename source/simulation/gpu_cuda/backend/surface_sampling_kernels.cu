@@ -9,7 +9,7 @@
 #include <stdexcept>
 
 // internal
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #include "common.cuh"
 #include "surface_sampling_kernels.cuh"
 

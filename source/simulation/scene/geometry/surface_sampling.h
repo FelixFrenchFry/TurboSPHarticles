@@ -81,7 +81,7 @@ namespace Scene
 
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 	// GPU Poisson selection and coverage repair, samples ordered by candidate stream index
-	void SampleSurface_GPU(
+	void SampleSurface_GPU_CUDA(
 		const std::vector<TriangleData>& triangles,
 		double surfaceArea,
 		const Sim::SimParams& params,

@@ -27,7 +27,7 @@
 #include "neighbor_search.cuh"
 #include "neighbor_search_kernels.cuh"
 #include "source/base/helpers.h"
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 
 
 
@@ -499,7 +499,7 @@ namespace
 
 } // namespace anonymous
 
-void SimBackend_GPU::FinalizeNeighborLists_Count()
+void SimBackend_GPU_CUDA::FinalizeNeighborLists_Count()
 {
 	const uint32_t N_chunks = GPU::SellChunkNumTotal(N_F_);
 	const uint32_t N_chunksR = GPU::SellChunkNumTotal(N_R_);
@@ -660,7 +660,7 @@ void SimBackend_GPU::FinalizeNeighborLists_Count()
 	}
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::Init()
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::Init()
 {
 	cellSize_ = 0.0f;
 	cellSizeInv_ = 0.0f;
@@ -692,7 +692,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Init()
 	d_cellRangeRByAny_.Release();
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::UpdateStaticBoundaryState()
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::UpdateStaticBoundaryState()
 {
 	const bool sameBoundary = !be_.useDistributedParticleLayout_ &&
 		staticBoundaryCellSize_ == cellSize_ &&
@@ -704,7 +704,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::UpdateStaticBoundaryState()
 	staticBoundaryCellFrame_ = cellFrame_;
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::UpdateCellFrame()
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::UpdateCellFrame()
 {
 	cellFrame_ = {};
 
@@ -752,7 +752,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::UpdateCellFrame()
 	cellFrame_ = nextFrame;
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& params)
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::Construct(const SimParams& params)
 {
 	const uint32_t N_F = be_.N_F_;
 	const uint32_t N_B = be_.N_B_;
@@ -922,7 +922,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Construct(const SimParams& param
 	cellIdsAvailableForReuse_ = false;
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::Query_Count(const SimParams& params)
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::Query_Count(const SimParams& params)
 {
 	// distributed steps only build neighbor lists for the owned particles,
 	// plus the first halo layer in DoubleHalo mode, which computes its own pressure accelerations
@@ -985,7 +985,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Count(const SimParams& par
 		be_.d_nbrChunkFormatRF_.Data(), be_.d_nbrChunkFormatRB_.Data(), be_.d_nbrChunkFormatRR_.Data());
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::Query_Fill(const SimParams& params)
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::Query_Fill(const SimParams& params)
 {
 	// distributed steps only build neighbor lists for the owned particles,
 	// plus the first halo layer in DoubleHalo mode, which computes its own pressure accelerations
@@ -1060,17 +1060,17 @@ void NeighborSearch_CellLinkedList_Compact_GPU::Query_Fill(const SimParams& para
 	#endif
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::DataReOrder(const SimParams& params)
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::DataReOrder(const SimParams& params)
 {
 	ReOrderParticleData(params, true);
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::DataReOrder_SolverStep(const SimParams& params)
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::DataReOrder_SolverStep(const SimParams& params)
 {
 	ReOrderParticleData(params, false);
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::ReOrderParticleData(
 	const SimParams& params,
 	const bool permuteSolverFields)
 {
@@ -1280,7 +1280,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::ReOrderParticleData(
 	}
 }
 
-Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_GPU::GetMemUsage() const
+Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_GPU_CUDA::GetMemUsage() const
 {
 	Mem::MemUsage usageF{};
 	Mem::MemUsage usageB{};
@@ -1312,7 +1312,7 @@ Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_GPU::GetMemUsag
 	return { usageF, usageB, usageR };
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::EnsureStorageAllocation()
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::EnsureStorageAllocation()
 {
 	const uint32_t N_F = be_.N_F_;
 	const uint32_t N_B = be_.N_B_;
@@ -1337,7 +1337,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::EnsureStorageAllocation()
 		GPU::QueryBuildRigidParticleIndicesByBodyScratchBytes(N_R, be_.N_RB_) }));
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::BuildCompactCellList(
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::BuildCompactCellList(
 	DeviceBuffer<uint64_t>& d_uniqueCellId,
 	DeviceBuffer<uint32_t>& d_cellStartIdx,
 	uint32_t* d_markerScanScratch,
@@ -1396,7 +1396,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildCompactCellList(
 		d_uniqueCellId.Data(), d_cellStartIdx.Data());
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::BuildMergedCompactCellRanges()
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::BuildMergedCompactCellRanges()
 {
 	N_nonEmptyCellsAny_ = 0;
 
@@ -1487,7 +1487,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildMergedCompactCellRanges()
 		d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data());
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::BuildCellPrefixStartIdx()
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::BuildCellPrefixStartIdx()
 {
 	// the Hilbert cell IDs reach every cell of the cube around the frame
 	const uint32_t N_cellIdBits = MortonCellIdBits(cellFrame_);
@@ -1516,7 +1516,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU::BuildCellPrefixStartIdx()
 	}
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU::BuildQueryCellRefCache()
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::BuildQueryCellRefCache()
 {
 	if (N_nonEmptyCellsAny_ == 0)
 	{

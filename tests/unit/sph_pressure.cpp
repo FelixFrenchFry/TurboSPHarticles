@@ -17,8 +17,8 @@
 
 // internal
 #include "source/eval/stats/statistics.h"
-#include "source/simulation/CPU/backend/cpu_backend.h"
-#include "source/simulation/CPU/backend/sph_solver.h"
+#include "source/simulation/cpu_simd/backend/cpu_simd_backend.h"
+#include "source/simulation/cpu_simd/backend/sph_solver.h"
 
 
 
@@ -36,7 +36,7 @@ namespace
 	using PressureScene = std::array<std::vector<PressureParticle>, 3>;
 	using PressureNeighbors = std::array<std::vector<std::vector<uint32_t>>, 3>;
 	constexpr float untouchedOutput = -12345.0f;
-	using NeighborLists = Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU;
+	using NeighborLists = Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD;
 	constexpr std::array writeChunks{
 		&NeighborLists::FFChunkWrite, &NeighborLists::FBChunkWrite,
 		&NeighborLists::FRChunkWrite };
@@ -708,7 +708,7 @@ namespace
 		state.particlesF.id = { 1, 2 };
 		state.particlesF.xPos = { -0.25f, 0.25f };
 		Bench::BenchmarksTracker benchmarks(params);
-		Sim::SimBackend_CPU backend(benchmarks);
+		Sim::SimBackend_CPU_SIMD backend(benchmarks);
 		backend.PullFromUniversalSimState(state, params);
 		backend.ExecuteFullSimStep(params, 1);
 

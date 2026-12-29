@@ -16,7 +16,7 @@
 
 // internal
 #include "source/simulation/core/backend_sim.h"
-#include "source/simulation/CPU/simd.h"
+#include "source/simulation/cpu_simd/simd.h"
 
 
 
@@ -223,7 +223,7 @@ namespace Sim
 		const uint32_t* distinctLaneMasks = nullptr; // the lanes of each of them, nullptr leaves the chunk a normal chunk
 	};
 
-	class NeighborLists_ChunkedSELL_AdaptCompress_CPU final
+	class NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD final
 	{
 	public:
 
@@ -432,25 +432,25 @@ namespace Sim
 
 	// per-chunk read views, defined inline for the solver kernels
 
-	inline uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkBegin(
+	inline uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::ChunkBegin(
 		const uint32_t chunk) noexcept
 	{
 		return chunk * chunkWidth;
 	}
 
-	inline uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkEnd(
+	inline uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::ChunkEnd(
 		const uint32_t chunk, const uint32_t N_sources) noexcept
 	{
 		return std::min(ChunkBegin(chunk) + chunkWidth, N_sources);
 	}
 
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::FFChunk(
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FFChunk(
 		const uint32_t chunk) const noexcept
 	{
 		return MakeReadSpanFF(chunk);
 	}
 
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::FBChunk(
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FBChunk(
 		const uint32_t chunk) const noexcept
 	{
 		return MakeReadSpan(chunk, N_F_,
@@ -458,7 +458,7 @@ namespace Sim
 			nbrChunkOffsetsFB_, nbrList16FB_, nbrList32FB_);
 	}
 
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::FRChunk(
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FRChunk(
 		const uint32_t chunk) const noexcept
 	{
 		return MakeReadSpan(chunk, N_F_,
@@ -466,7 +466,7 @@ namespace Sim
 			nbrChunkOffsetsFR_, nbrList16FR_, nbrList32FR_);
 	}
 
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpanFF(
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::MakeReadSpanFF(
 		const uint32_t chunk) const noexcept
 	{
 		const uint32_t begin = ChunkBegin(chunk);
@@ -498,7 +498,7 @@ namespace Sim
 		};
 	}
 
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeReadSpan(
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::MakeReadSpan(
 		const uint32_t chunk, const uint32_t N_sources,
 		const std::vector<SELLNeighborCount>& nbrCount,
 		const std::vector<SELLNeighborCount>& nbrChunkMaxCount,
@@ -527,7 +527,7 @@ namespace Sim
 		};
 	}
 
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::RFChunk(
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RFChunk(
 		const uint32_t chunk) const noexcept
 	{
 		return MakeReadSpan(chunk, N_R_,
@@ -535,7 +535,7 @@ namespace Sim
 			nbrChunkOffsetsRF_, nbrList16RF_, nbrList32RF_);
 	}
 
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::RBChunk(
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RBChunk(
 		const uint32_t chunk) const noexcept
 	{
 		return MakeReadSpan(chunk, N_R_,
@@ -543,7 +543,7 @@ namespace Sim
 			nbrChunkOffsetsRB_, nbrList16RB_, nbrList32RB_);
 	}
 
-	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU::RRChunk(
+	inline ChunkedSELLNeighborSpan_Read NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RRChunk(
 		const uint32_t chunk) const noexcept
 	{
 		return MakeReadSpan(chunk, N_R_,

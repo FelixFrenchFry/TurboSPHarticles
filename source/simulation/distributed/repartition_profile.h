@@ -194,7 +194,7 @@ namespace Dist
 		switch (weightModel)
 		{
 		case Base::LoadBalanceWeightModel::ComputeHeur:
-			return backendType == Base::BackendType::GPU ? COMPUTE_PARTICLE_WEIGHTS_GPU : COMPUTE_PARTICLE_WEIGHTS_CPU;
+			return backendType == Base::BackendType::GPU_CUDA ? COMPUTE_PARTICLE_WEIGHTS_GPU : COMPUTE_PARTICLE_WEIGHTS_CPU;
 		}
 
 		throw std::runtime_error("Unsupported load balance weight model requested.");

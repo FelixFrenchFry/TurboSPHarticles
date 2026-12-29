@@ -13,10 +13,10 @@
 
 // internal
 #include "rigid_solver.h"
-#include "cpu_backend.h"
+#include "cpu_simd_backend.h"
 #include "sph_solver.h"
 #include "source/simulation/core/solver_constants.h"
-#include "source/simulation/CPU/simd.h"
+#include "source/simulation/cpu_simd/simd.h"
 
 
 
@@ -24,7 +24,7 @@ namespace
 {
 	template<class Function>
 	void ForEachContactNeighbor(const bool boundary, const uint32_t i,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 		const CPU::RigidBoundaryContactNeighbors& contactNeighbors,
 		const Function& function)
 	{
@@ -92,7 +92,7 @@ namespace
 } // namespace anonymous
 
 bool CPU::BuildRigidBoundaryNeighbors(
-	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const uint32_t N_R,
 	RigidBoundaryContactNeighbors& contactNeighbors)
 {
@@ -327,7 +327,7 @@ void CPU::RigidContactDensityAndDiagonal(
 	const float* RESTRICT iWorldInv20RB,
 	const float* RESTRICT iWorldInv21RB,
 	const float* RESTRICT iWorldInv22RB,
-	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const RigidBoundaryContactNeighbors& contactNeighbors,
 	const float particleSizeInvF,
 	const float kernelRadiusSqu,
@@ -497,7 +497,7 @@ void CPU::RigidContactPressureForces(
 	const float* RESTRICT densityContactB,
 	const float* RESTRICT pressureContactR,
 	const float* RESTRICT pressureContactB,
-	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const RigidBoundaryContactNeighbors& contactNeighbors,
 	const float particleSizeInvF,
 	const float kernelRadiusSqu,
@@ -601,7 +601,7 @@ double CPU::RigidContactDensityError(
 	const float* RESTRICT pressureContactB,
 	const float* RESTRICT diagElemContactR,
 	const float* RESTRICT diagElemContactB,
-	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const RigidBoundaryContactNeighbors& contactNeighbors,
 	const float particleSizeInvF,
 	const float kernelRadiusSqu,
@@ -716,7 +716,7 @@ void CPU::RigidContactFrictionForces(
 	const float* RESTRICT iWorldInv21RB,
 	const float* RESTRICT iWorldInv22RB,
 	const float* RESTRICT jacobiOmegaContactR,
-	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const RigidBoundaryContactNeighbors& contactNeighbors,
 	const float particleSizeInvF,
 	const float kernelRadiusSqu,
@@ -806,7 +806,7 @@ void CPU::RigidContactFrictionForces(
 		}, tbb::auto_partitioner{});
 }
 
-bool Sim::SimBackend_CPU::PrepareRigidContacts(const SimParams& params)
+bool Sim::SimBackend_CPU_SIMD::PrepareRigidContacts(const SimParams& params)
 {
 	if (!std::isfinite(params.rigidContactDensityDevTarget) ||
 		params.rigidContactDensityDevTarget <= 0.0f)
@@ -927,7 +927,7 @@ bool Sim::SimBackend_CPU::PrepareRigidContacts(const SimParams& params)
 	return true;
 }
 
-void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
+void Sim::SimBackend_CPU_SIMD::SolveRigidContacts(const SimParams& params)
 {
 	if (params.rigidContactMaxSolverIters == 0)
 	{
@@ -945,7 +945,7 @@ void Sim::SimBackend_CPU::SolveRigidContacts(const SimParams& params)
 	FinishRigidContacts(params, previouslyConverged);
 }
 
-void Sim::SimBackend_CPU::IterateRigidContacts(const SimParams& params, const bool interlinked)
+void Sim::SimBackend_CPU_SIMD::IterateRigidContacts(const SimParams& params, const bool interlinked)
 {
 	ComputeRigidContactLoads(params, interlinked);
 
@@ -970,7 +970,7 @@ void Sim::SimBackend_CPU::IterateRigidContacts(const SimParams& params, const bo
 	rigidContactReport_.converged = rigidContactReport_.avgDensityError <= params.rigidContactDensityDevTarget;
 }
 
-void Sim::SimBackend_CPU::UpdateRigidContactPressures()
+void Sim::SimBackend_CPU_SIMD::UpdateRigidContactPressures()
 {
 	if (!hasRigidContacts_) { return; }
 
@@ -990,7 +990,7 @@ void Sim::SimBackend_CPU::UpdateRigidContactPressures()
 	rigidContactReport_.N_solverIters++;
 }
 
-void Sim::SimBackend_CPU::FinishRigidContacts(const SimParams& params, const bool previouslyConverged)
+void Sim::SimBackend_CPU_SIMD::FinishRigidContacts(const SimParams& params, const bool previouslyConverged)
 {
 	if (!hasRigidContacts_) { return; }
 
@@ -1049,7 +1049,7 @@ void Sim::SimBackend_CPU::FinishRigidContacts(const SimParams& params, const boo
 	}
 }
 
-void Sim::SimBackend_CPU::ComputeRigidContactLoads(const SimParams& params, const bool addFluidPressureForces)
+void Sim::SimBackend_CPU_SIMD::ComputeRigidContactLoads(const SimParams& params, const bool addFluidPressureForces)
 {
 	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
 
@@ -1108,7 +1108,7 @@ void Sim::SimBackend_CPU::ComputeRigidContactLoads(const SimParams& params, cons
 		xVelContactR_.data(), yVelContactR_.data(), zVelContactR_.data());
 }
 
-float Sim::SimBackend_CPU::ComputeRigidContactDensityError(const SimParams& params, const bool predicted)
+float Sim::SimBackend_CPU_SIMD::ComputeRigidContactDensityError(const SimParams& params, const bool predicted)
 {
 	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
 	const double errorSum = CPU::RigidContactDensityError(

@@ -13,7 +13,7 @@
 // internal
 #include "common.cuh"
 #include "rigid_kernels.cuh"
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 
 
 

@@ -167,7 +167,7 @@ namespace
 
 	Mem::MemSpace PrimaryMemSpace(const Base::BackendType backendType)
 	{
-		return backendType == Base::BackendType::GPU
+		return backendType == Base::BackendType::GPU_CUDA
 			? Mem::MemSpace::VRAM
 			: Mem::MemSpace::RAM;
 	}
@@ -446,7 +446,7 @@ void DistSimulationMgr::CreateSimBackend(const Base::BackendType backendType)
 	curBenchOps_.clear();
 
 	#if defined(TURBOSPHARTICLES_WITH_CUDA)
-	if (backendType == Base::BackendType::GPU)
+	if (backendType == Base::BackendType::GPU_CUDA)
 	{
 		// one CUDA device per node-local rank, selected before any CUDA allocation
 		if (!SelectNodeLocalCudaDevice(mpiContext_)) { return; }

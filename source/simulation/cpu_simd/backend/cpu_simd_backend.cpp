@@ -1,4 +1,4 @@
-// cpu_backend.cpp
+// cpu_simd_backend.cpp
 
 // external
 #include <algorithm>
@@ -15,7 +15,7 @@
 // internal
 #include "source/base/helpers.h"
 #include "source/base/parallel_checks.h"
-#include "cpu_backend.h"
+#include "cpu_simd_backend.h"
 #include "neighbor_lists.h"
 #include "neighbor_search.h"
 
@@ -79,21 +79,21 @@ namespace
 
 // ---------------------------------------------------------------------------------------------------
 
-SimBackend_CPU::SimBackend_CPU(
+SimBackend_CPU_SIMD::SimBackend_CPU_SIMD(
 	Bench::BenchmarksTracker& benchmarksTracker)
 	: benchmarksTracker_{ benchmarksTracker }
 {
 	affinityParts_ = std::make_unique<StepAffinityPartitioners>();
 
-	neighborSearch_ = std::make_unique<NeighborSearch_CellLinkedList_Compact_CPU>(*this);
+	neighborSearch_ = std::make_unique<NeighborSearch_CellLinkedList_Compact_CPU_SIMD>(*this);
 	neighborSearch_->Init();
 
-	neighborList_ = std::make_unique<NeighborLists_ChunkedSELL_AdaptCompress_CPU>();
+	neighborList_ = std::make_unique<NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD>();
 }
 
-SimBackend_CPU::~SimBackend_CPU() = default;
+SimBackend_CPU_SIMD::~SimBackend_CPU_SIMD() = default;
 
-void SimBackend_CPU::PullFromUniversalSimState(
+void SimBackend_CPU_SIMD::PullFromUniversalSimState(
 	Sync::UniversalSimState& src, const SimParams& params)
 {
 	affinityParts_ = std::make_unique<StepAffinityPartitioners>(); // reset mapping
@@ -288,7 +288,7 @@ void SimBackend_CPU::PullFromUniversalSimState(
 	neighborList_->Resize(N_F_, N_B_, N_R_);
 }
 
-void SimBackend_CPU::PushToUniversalSimState(
+void SimBackend_CPU_SIMD::PushToUniversalSimState(
 	Sync::UniversalSimState& dst,
 	const bool backendWillBeRetired)
 {
@@ -394,7 +394,7 @@ void SimBackend_CPU::PushToUniversalSimState(
 	transferField(RB.iBodyInv22, iBodyInv22RB_);
 }
 
-void SimBackend_CPU::PackExportSnapshot(
+void SimBackend_CPU_SIMD::PackExportSnapshot(
 	Sync::ExportSnapshot& snap,
 	const SimParams& simParams,
 	const bool includeB,
@@ -403,7 +403,7 @@ void SimBackend_CPU::PackExportSnapshot(
 	PackLocalExportSnapshot(snap, simParams, includeB, meshIdBeginB, nullptr);
 }
 
-void SimBackend_CPU::PackOwnedExportSnapshot(
+void SimBackend_CPU_SIMD::PackOwnedExportSnapshot(
 	Sync::ExportSnapshot& snap,
 	const SimParams& simParams,
 	const bool includeB,
@@ -419,7 +419,7 @@ void SimBackend_CPU::PackOwnedExportSnapshot(
 	PackLocalExportSnapshot(snap, simParams, includeB, meshIdBeginB, &distributedFluidSolverSync);
 }
 
-void SimBackend_CPU::PackLocalExportSnapshot(
+void SimBackend_CPU_SIMD::PackLocalExportSnapshot(
 	Sync::ExportSnapshot& snap,
 	const SimParams& simParams,
 	const bool includeB,
@@ -518,7 +518,7 @@ void SimBackend_CPU::PackLocalExportSnapshot(
 	}
 }
 
-bool SimBackend_CPU::FillFluidParticleNearSurfaceFlags(
+bool SimBackend_CPU_SIMD::FillFluidParticleNearSurfaceFlags(
 	const SimParams& simParams,
 	std::vector<uint8_t>& nearSurfaceFlags) const
 {
@@ -551,7 +551,7 @@ bool SimBackend_CPU::FillFluidParticleNearSurfaceFlags(
 	return true;
 }
 
-void SimBackend_CPU::ClassifyExportSurfaceParticles(
+void SimBackend_CPU_SIMD::ClassifyExportSurfaceParticles(
 	const SimParams& simParams,
 	const std::vector<uint8_t>& nearSurfaceFlags,
 	const uint32_t N_packF) const
@@ -592,7 +592,7 @@ void SimBackend_CPU::ClassifyExportSurfaceParticles(
 		tbb::auto_partitioner{});
 }
 
-void SimBackend_CPU::PackVisualSnapshot(
+void SimBackend_CPU_SIMD::PackVisualSnapshot(
 	Sync::VisualSnapshot& snap, const bool includeF, const bool includeR) const
 {
 	snap.simStep = simStep_;
@@ -651,7 +651,7 @@ void SimBackend_CPU::PackVisualSnapshot(
 	}
 }
 
-void SimBackend_CPU::FillScalarData(
+void SimBackend_CPU_SIMD::FillScalarData(
 	Sync::VisualSnapshot& snap, Base::ColorCodingMode mode) const
 {
 	if (N_F_ == 0) // empty sim
@@ -704,7 +704,7 @@ void SimBackend_CPU::FillScalarData(
 	throw std::runtime_error("Unsupported scalar data mode in CPU.");
 }
 
-void SimBackend_CPU::FillMemoryRecord(Mem::MemRecordStep& record) const
+void SimBackend_CPU_SIMD::FillMemoryRecord(Mem::MemRecordStep& record) const
 {
 	using namespace Mem;
 	constexpr MemSpace memSpace = MemSpace::RAM;
@@ -984,7 +984,7 @@ void SimBackend_CPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 	}
 }
 
-void SimBackend_CPU::FillStatisticsRecord(
+void SimBackend_CPU_SIMD::FillStatisticsRecord(
 	Stats::StatRecordStep& record,
 	const SimParams& simParams) const
 {
@@ -993,7 +993,7 @@ void SimBackend_CPU::FillStatisticsRecord(
 	Stats::StatisticsTracker::FinalizeStatisticsRecord(record, partial, simParams);
 }
 
-bool SimBackend_CPU::FillStatisticsPartial(
+bool SimBackend_CPU_SIMD::FillStatisticsPartial(
 	Stats::StatisticsPartial& partial,
 	const SimParams& simParams) const
 {
@@ -1001,7 +1001,7 @@ bool SimBackend_CPU::FillStatisticsPartial(
 	return true;
 }
 
-void SimBackend_CPU::ComputeStatisticsPartial(
+void SimBackend_CPU_SIMD::ComputeStatisticsPartial(
 	Stats::StatisticsPartial& partial,
 	const SimParams& simParams,
 	const bool ownedOnly) const
@@ -1228,7 +1228,7 @@ void SimBackend_CPU::ComputeStatisticsPartial(
 	benchmarksTracker_.StopBench(Bench::BenchOp::Statistics_Computation);
 }
 
-void SimBackend_CPU::ExecuteNeighborSearch(const SimParams& params, const bool bench)
+void SimBackend_CPU_SIMD::ExecuteNeighborSearch(const SimParams& params, const bool bench)
 {
 	// initial re-ordering of the data before the initial neighbor search
 	if (bench)
@@ -1262,12 +1262,12 @@ void SimBackend_CPU::ExecuteNeighborSearch(const SimParams& params, const bool b
 	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
 }
 
-void SimBackend_CPU::PredictRigidParticleVelocities()
+void SimBackend_CPU_SIMD::PredictRigidParticleVelocities()
 {
 	UpdateRigidParticles(true);
 }
 
-void SimBackend_CPU::UpdateRigidParticles(const bool predicted)
+void SimBackend_CPU_SIMD::UpdateRigidParticles(const bool predicted)
 {
 	const auto& xVelRB = predicted ? xVelPredRB_ : xVelRB_;
 	const auto& yVelRB = predicted ? yVelPredRB_ : yVelRB_;
@@ -1323,7 +1323,7 @@ void SimBackend_CPU::UpdateRigidParticles(const bool predicted)
 	);
 }
 
-void SimBackend_CPU::ClearRigidForcesAndAddGravity(const SimParams& params)
+void SimBackend_CPU_SIMD::ClearRigidForcesAndAddGravity(const SimParams& params)
 {
 	std::ranges::fill(xForceRB_, 0.0f);
 	std::ranges::fill(yForceRB_, 0.0f);
@@ -1357,7 +1357,7 @@ void SimBackend_CPU::ClearRigidForcesAndAddGravity(const SimParams& params)
 	}
 }
 
-void SimBackend_CPU::ReduceRigidParticleForcesToBody(const RigidForceSource source)
+void SimBackend_CPU_SIMD::ReduceRigidParticleForcesToBody(const RigidForceSource source)
 {
 	const bool contact = source == RigidForceSource::Contact;
 	const float* xForceR = contact ? xForceContactR_.data() : xForceR_.data();
@@ -1442,7 +1442,7 @@ void SimBackend_CPU::ReduceRigidParticleForcesToBody(const RigidForceSource sour
 	}
 }
 
-void SimBackend_CPU::PredictRigidBodies(const float timeStep)
+void SimBackend_CPU_SIMD::PredictRigidBodies(const float timeStep)
 {
 	xVelPredRB_.resize(N_RB_);
 	yVelPredRB_.resize(N_RB_);
@@ -1541,7 +1541,7 @@ void SimBackend_CPU::PredictRigidBodies(const float timeStep)
 	}
 }
 
-void SimBackend_CPU::IntegrateRigidBodies(const float timeStep)
+void SimBackend_CPU_SIMD::IntegrateRigidBodies(const float timeStep)
 {
 	for (uint32_t bodyIdx = 0; bodyIdx < N_RB_; bodyIdx++)
 	{
@@ -1610,7 +1610,7 @@ void SimBackend_CPU::IntegrateRigidBodies(const float timeStep)
 	}
 }
 
-void SimBackend_CPU::ExecuteFullSimStep(
+void SimBackend_CPU_SIMD::ExecuteFullSimStep(
 	const SimParams& params,
 	const uint32_t N_steps)
 {

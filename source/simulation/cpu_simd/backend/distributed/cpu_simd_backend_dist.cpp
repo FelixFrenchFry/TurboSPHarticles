@@ -1,4 +1,4 @@
-// cpu_backend_dist.cpp
+// cpu_simd_backend_dist.cpp
 
 // external
 #include <algorithm>
@@ -18,10 +18,10 @@
 
 // internal
 #include "source/base/helpers.h"
-#include "source/simulation/CPU/simd.h"
-#include "source/simulation/CPU/backend/cpu_backend.h"
-#include "source/simulation/CPU/backend/neighbor_lists.h"
-#include "source/simulation/CPU/backend/neighbor_search.h"
+#include "source/simulation/cpu_simd/simd.h"
+#include "source/simulation/cpu_simd/backend/cpu_simd_backend.h"
+#include "source/simulation/cpu_simd/backend/neighbor_lists.h"
+#include "source/simulation/cpu_simd/backend/neighbor_search.h"
 #include "source/simulation/distributed/repartition_profile_accumulation.h"
 #include "orb_level_profile_accumulation.h"
 #include "particle_routing.h"
@@ -117,7 +117,7 @@ namespace
 
 // ---------------------------------------------------------------------------------------------------
 
-Sync::FluidConstView SimBackend_CPU::GetFluidParticleView() const
+Sync::FluidConstView SimBackend_CPU_SIMD::GetFluidParticleView() const
 {
 	return
 	{
@@ -134,7 +134,7 @@ Sync::FluidConstView SimBackend_CPU::GetFluidParticleView() const
 	};
 }
 
-Sync::BoundaryConstView SimBackend_CPU::GetBoundaryParticleView() const
+Sync::BoundaryConstView SimBackend_CPU_SIMD::GetBoundaryParticleView() const
 {
 	return
 	{
@@ -146,7 +146,7 @@ Sync::BoundaryConstView SimBackend_CPU::GetBoundaryParticleView() const
 	};
 }
 
-Sync::RigidConstView SimBackend_CPU::GetRigidParticleView() const
+Sync::RigidConstView SimBackend_CPU_SIMD::GetRigidParticleView() const
 {
 	return
 	{
@@ -159,12 +159,12 @@ Sync::RigidConstView SimBackend_CPU::GetRigidParticleView() const
 	};
 }
 
-Sync::ParticlePositionConstView SimBackend_CPU::GetRigidParticleWorldPositionView() const
+Sync::ParticlePositionConstView SimBackend_CPU_SIMD::GetRigidParticleWorldPositionView() const
 {
 	return { xPosR_, yPosR_, zPosR_ };
 }
 
-void SimBackend_CPU::SetDomainDecomp(
+void SimBackend_CPU_SIMD::SetDomainDecomp(
 	const Dist::IDomainDecomp& domainDecomp,
 	const int rank, const int N_ranks)
 {
@@ -182,7 +182,7 @@ void SimBackend_CPU::SetDomainDecomp(
 	routingWorkBuffers_.innerExtentAABB = Dist::InnerExtentAABB(domainDecomp, rank);
 }
 
-bool SimBackend_CPU::FinishOwnedParticleRoutes(
+bool SimBackend_CPU_SIMD::FinishOwnedParticleRoutes(
 	const uint32_t N_owned, const uint32_t N_local,
 	const Dist::ParticleRoutes& routes,
 	std::vector<Sync::ParticleCompactionMove>& compactionMoves,
@@ -221,7 +221,7 @@ bool SimBackend_CPU::FinishOwnedParticleRoutes(
 	return true;
 }
 
-std::span<const std::span<const uint32_t>> SimBackend_CPU::RouteSendSegments(
+std::span<const std::span<const uint32_t>> SimBackend_CPU_SIMD::RouteSendSegments(
 	const Dist::ParticleRoutes& routes)
 {
 	// the segments of this rank stay empty, its halos are the local halos of the last segment
@@ -236,7 +236,7 @@ std::span<const std::span<const uint32_t>> SimBackend_CPU::RouteSendSegments(
 	return routeSendSegmentsScratch_;
 }
 
-bool SimBackend_CPU::RouteOwnedFluidParticles(
+bool SimBackend_CPU_SIMD::RouteOwnedFluidParticles(
 	const uint32_t N_ownedF, const uint32_t N_localF,
 	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
@@ -264,7 +264,7 @@ bool SimBackend_CPU::RouteOwnedFluidParticles(
 			N_ownedF, N_localF, routesF_, compactionMovesF_, N_particles_ByRouteBucket, "Fluid", failMsg);
 }
 
-void SimBackend_CPU::PackFluidRedistributionPayloads()
+void SimBackend_CPU_SIMD::PackFluidRedistributionPayloads()
 {
 	const std::span<const std::span<const uint32_t>> localIdxs_BySegment = RouteSendSegments(routesF_);
 	const uint64_t N_segments = localIdxs_BySegment.size();
@@ -302,7 +302,7 @@ void SimBackend_CPU::PackFluidRedistributionPayloads()
 	}
 }
 
-void SimBackend_CPU::ReserveFluidRedistributionReceives(
+void SimBackend_CPU_SIMD::ReserveFluidRedistributionReceives(
 	const std::span<const uint32_t> N_particles_BySegment)
 {
 	SetPayloadSegmentBegins(redistRecvSegmentBeginsF_, N_particles_BySegment.size(),
@@ -312,21 +312,21 @@ void SimBackend_CPU::ReserveFluidRedistributionReceives(
 	Base::ResizeScratchVector(redistRecvFieldsF_, N_FLUID_PAYLOAD_FIELDS * N_total, particleFieldExtraAllocCapacityPct_);
 }
 
-PayloadSegmentBytes SimBackend_CPU::GetFluidRedistributionSendSegment(
+PayloadSegmentBytes SimBackend_CPU_SIMD::GetFluidRedistributionSendSegment(
 	const uint32_t segmentIdx)
 {
 	return PayloadSegmentBytesAt(
 		redistSendIdsF_, redistSendFieldsF_, redistSendSegmentBeginsF_, N_FLUID_PAYLOAD_FIELDS, segmentIdx);
 }
 
-PayloadSegmentBytes SimBackend_CPU::GetFluidRedistributionRecvSegment(
+PayloadSegmentBytes SimBackend_CPU_SIMD::GetFluidRedistributionRecvSegment(
 	const uint32_t segmentIdx)
 {
 	return PayloadSegmentBytesAt(
 		redistRecvIdsF_, redistRecvFieldsF_, redistRecvSegmentBeginsF_, N_FLUID_PAYLOAD_FIELDS, segmentIdx);
 }
 
-bool SimBackend_CPU::RouteOwnedBoundaryParticles(
+bool SimBackend_CPU_SIMD::RouteOwnedBoundaryParticles(
 	const uint32_t N_ownedB, const uint32_t N_localB,
 	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
@@ -354,7 +354,7 @@ bool SimBackend_CPU::RouteOwnedBoundaryParticles(
 			N_ownedB, N_localB, routesB_, compactionMovesB_, N_particles_ByRouteBucket, "Boundary", failMsg);
 }
 
-void SimBackend_CPU::PackBoundaryRedistributionPayloads()
+void SimBackend_CPU_SIMD::PackBoundaryRedistributionPayloads()
 {
 	const std::span<const std::span<const uint32_t>> localIdxs_BySegment = RouteSendSegments(routesB_);
 	const uint64_t N_segments = localIdxs_BySegment.size();
@@ -390,7 +390,7 @@ void SimBackend_CPU::PackBoundaryRedistributionPayloads()
 	}
 }
 
-void SimBackend_CPU::ReserveBoundaryRedistributionReceives(
+void SimBackend_CPU_SIMD::ReserveBoundaryRedistributionReceives(
 	const std::span<const uint32_t> N_particles_BySegment)
 {
 	SetPayloadSegmentBegins(redistRecvSegmentBeginsB_, N_particles_BySegment.size(),
@@ -400,21 +400,21 @@ void SimBackend_CPU::ReserveBoundaryRedistributionReceives(
 	Base::ResizeScratchVector(redistRecvFieldsB_, N_BOUNDARY_PAYLOAD_FIELDS * N_total, particleFieldExtraAllocCapacityPct_);
 }
 
-PayloadSegmentBytes SimBackend_CPU::GetBoundaryRedistributionSendSegment(
+PayloadSegmentBytes SimBackend_CPU_SIMD::GetBoundaryRedistributionSendSegment(
 	const uint32_t segmentIdx)
 {
 	return PayloadSegmentBytesAt(
 		redistSendIdsB_, redistSendFieldsB_, redistSendSegmentBeginsB_, N_BOUNDARY_PAYLOAD_FIELDS, segmentIdx);
 }
 
-PayloadSegmentBytes SimBackend_CPU::GetBoundaryRedistributionRecvSegment(
+PayloadSegmentBytes SimBackend_CPU_SIMD::GetBoundaryRedistributionRecvSegment(
 	const uint32_t segmentIdx)
 {
 	return PayloadSegmentBytesAt(
 		redistRecvIdsB_, redistRecvFieldsB_, redistRecvSegmentBeginsB_, N_BOUNDARY_PAYLOAD_FIELDS, segmentIdx);
 }
 
-bool SimBackend_CPU::RouteOwnedRigidParticles(
+bool SimBackend_CPU_SIMD::RouteOwnedRigidParticles(
 	const uint32_t N_ownedR, const uint32_t N_localR,
 	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
@@ -442,7 +442,7 @@ bool SimBackend_CPU::RouteOwnedRigidParticles(
 			N_ownedR, N_localR, routesR_, compactionMovesR_, N_particles_ByRouteBucket, "Rigid", failMsg);
 }
 
-void SimBackend_CPU::PackRigidRedistributionPayloads()
+void SimBackend_CPU_SIMD::PackRigidRedistributionPayloads()
 {
 	const std::span<const std::span<const uint32_t>> localIdxs_BySegment = RouteSendSegments(routesR_);
 	const uint64_t N_segments = localIdxs_BySegment.size();
@@ -479,7 +479,7 @@ void SimBackend_CPU::PackRigidRedistributionPayloads()
 	}
 }
 
-void SimBackend_CPU::ReserveRigidRedistributionReceives(
+void SimBackend_CPU_SIMD::ReserveRigidRedistributionReceives(
 	const std::span<const uint32_t> N_particles_BySegment)
 {
 	SetPayloadSegmentBegins(redistRecvSegmentBeginsR_, N_particles_BySegment.size(),
@@ -489,21 +489,21 @@ void SimBackend_CPU::ReserveRigidRedistributionReceives(
 	Base::ResizeScratchVector(redistRecvFieldsR_, N_RIGID_PAYLOAD_FIELDS * N_total, particleFieldExtraAllocCapacityPct_);
 }
 
-PayloadSegmentBytes SimBackend_CPU::GetRigidRedistributionSendSegment(
+PayloadSegmentBytes SimBackend_CPU_SIMD::GetRigidRedistributionSendSegment(
 	const uint32_t segmentIdx)
 {
 	return PayloadSegmentBytesAt(
 		redistSendIdsR_, redistSendFieldsR_, redistSendSegmentBeginsR_, N_RIGID_PAYLOAD_FIELDS, segmentIdx);
 }
 
-PayloadSegmentBytes SimBackend_CPU::GetRigidRedistributionRecvSegment(
+PayloadSegmentBytes SimBackend_CPU_SIMD::GetRigidRedistributionRecvSegment(
 	const uint32_t segmentIdx)
 {
 	return PayloadSegmentBytesAt(
 		redistRecvIdsR_, redistRecvFieldsR_, redistRecvSegmentBeginsR_, N_RIGID_PAYLOAD_FIELDS, segmentIdx);
 }
 
-void SimBackend_CPU::BuildOwnedRepartitionProfile(
+void SimBackend_CPU_SIMD::BuildOwnedRepartitionProfile(
 	const Dist::DomainDecompProfileBinning& binning,
 	const Dist::ParticleTypeWeights& weights,
 	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
@@ -544,7 +544,7 @@ void SimBackend_CPU::BuildOwnedRepartitionProfile(
 		binning, profile.ownedWeightByUnitR, "rigid");
 }
 
-void SimBackend_CPU::AccumulateOrbLevelProfile(
+void SimBackend_CPU_SIMD::AccumulateOrbLevelProfile(
 	const Dist::OrbLevelProfileQuery& query,
 	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
 	std::vector<uint64_t>& weightBySlotAxisBin)
@@ -583,7 +583,7 @@ void SimBackend_CPU::AccumulateOrbLevelProfile(
 		weightBySlotAxisBin, "rigid");
 }
 
-void SimBackend_CPU::SumOwnedNeighborCounts(
+void SimBackend_CPU_SIMD::SumOwnedNeighborCounts(
 	const Dist::ParticleTypeWeights& weights,
 	const uint32_t N_ownedF, const uint32_t N_ownedR,
 	Dist::OwnedNeighborCountSums& sums)
@@ -603,7 +603,7 @@ void SimBackend_CPU::SumOwnedNeighborCounts(
 	if (weights.weightRR != 0) { sums.N_nbrsRR = SumNeighborCounts_Parallel(neighborList_->CountsRR(), N_ownedR); }
 }
 
-void SimBackend_CPU::ApplyParticleRedistribution(
+void SimBackend_CPU_SIMD::ApplyParticleRedistribution(
 	const FluidRedistributionMutation& mutationF,
 	const BoundaryRedistributionMutation* mutationB,
 	const RigidRedistributionMutation& mutationR,
@@ -1011,7 +1011,7 @@ void SimBackend_CPU::ApplyParticleRedistribution(
 	neighborList_->Resize(N_F_, N_B_, N_R_);
 }
 
-void SimBackend_CPU::CopyRigidBodyStateTo(
+void SimBackend_CPU_SIMD::CopyRigidBodyStateTo(
 	Sync::RigidBodies& rigidBodies) const
 {
 	rigidBodies.N_ = N_RB_;
@@ -1025,7 +1025,7 @@ void SimBackend_CPU::CopyRigidBodyStateTo(
 	rigidBodies.stopTimeLeft = stopTimeLeftRB_;
 }
 
-bool SimBackend_CPU::ApplyRigidBodyStateFrom(
+bool SimBackend_CPU_SIMD::ApplyRigidBodyStateFrom(
 	const Sync::RigidBodies& rigidBodies)
 {
 	const auto bodySizeValid = [&rigidBodies](const auto& values)
@@ -1072,7 +1072,7 @@ bool SimBackend_CPU::ApplyRigidBodyStateFrom(
 	return true;
 }
 
-bool SimBackend_CPU::ConfigureDistributedParticleLayout(
+bool SimBackend_CPU_SIMD::ConfigureDistributedParticleLayout(
 	const uint32_t N_ownedF,
 	const uint32_t N_ownedB,
 	const uint32_t N_ownedR)
@@ -1092,7 +1092,7 @@ bool SimBackend_CPU::ConfigureDistributedParticleLayout(
 	return true;
 }
 
-bool SimBackend_CPU::BuildFluidSolverSyncLists(
+bool SimBackend_CPU_SIMD::BuildFluidSolverSyncLists(
 	const Dist::FluidSolverSyncListInput& input,
 	Dist::FluidSolverSyncListOutput& output,
 	std::string* failMsg)
@@ -1111,7 +1111,7 @@ bool SimBackend_CPU::BuildFluidSolverSyncLists(
 	return built;
 }
 
-bool SimBackend_CPU::ConfigureDistributedStep(
+bool SimBackend_CPU_SIMD::ConfigureDistributedStep(
 	I_DistributedFluidSolverSync& distributedFluidSolverSync)
 {
 	if (!useDistributedParticleLayout_)
@@ -1127,7 +1127,7 @@ bool SimBackend_CPU::ConfigureDistributedStep(
 	return true;
 }
 
-bool SimBackend_CPU::GetRigidBodyForceTorque(
+bool SimBackend_CPU_SIMD::GetRigidBodyForceTorque(
 	RigidBodyForceTorque& dst) const
 {
 	dst.Resize(N_RB_);
@@ -1140,7 +1140,7 @@ bool SimBackend_CPU::GetRigidBodyForceTorque(
 	return true;
 }
 
-bool SimBackend_CPU::ApplyRigidBodyForceTorque(
+bool SimBackend_CPU_SIMD::ApplyRigidBodyForceTorque(
 	const RigidBodyForceTorque& forceTorque,
 	const float timeStep)
 {
@@ -1159,7 +1159,7 @@ bool SimBackend_CPU::ApplyRigidBodyForceTorque(
 	return true;
 }
 
-void SimBackend_CPU::ReserveFluidParticleFieldsForRedistribution()
+void SimBackend_CPU_SIMD::ReserveFluidParticleFieldsForRedistribution()
 {
 	const uint32_t N_reservedF = static_cast<uint32_t>(Sim::CheckedCapacityWithSlack(
 		N_F_,
@@ -1186,7 +1186,7 @@ void SimBackend_CPU::ReserveFluidParticleFieldsForRedistribution()
 	neighborSearch_->ReserveFluidParticleIdScratch(N_reservedF);
 }
 
-void SimBackend_CPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(
+void SimBackend_CPU_SIMD::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(
 	const bool computeFirstHaloLayerPressAcc)
 {
 	if (!useDistributedStepWork_) { return; }
@@ -1274,7 +1274,7 @@ void SimBackend_CPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs
 	BuildDistributedSolverChunkIdxs(computeFirstHaloLayerPressAcc);
 }
 
-void SimBackend_CPU::BeginFluidFieldSync(
+void SimBackend_CPU_SIMD::BeginFluidFieldSync(
 	const std::array<std::span<float>, 3>& fields,
 	const uint32_t N_fields,
 	const Base::DistHaloMode haloExtent,
@@ -1316,7 +1316,7 @@ void SimBackend_CPU::BeginFluidFieldSync(
 	benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
 }
 
-void SimBackend_CPU::EndFluidFieldSync()
+void SimBackend_CPU_SIMD::EndFluidFieldSync()
 {
 	benchmarksTracker_.StartBench(Bench::BenchOp::Dist_HaloFieldExchange);
 	const auto mpiBegin = std::chrono::steady_clock::now();
@@ -1349,7 +1349,7 @@ void SimBackend_CPU::EndFluidFieldSync()
 	benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
 }
 
-void SimBackend_CPU::ComputeInnerFluidChunksWithSyncProgress(
+void SimBackend_CPU_SIMD::ComputeInnerFluidChunksWithSyncProgress(
 	const std::function<void()>& compute)
 {
 	// without worker threads this thread computes right away
@@ -1381,7 +1381,7 @@ void SimBackend_CPU::ComputeInnerFluidChunksWithSyncProgress(
 	computeGroup.wait();
 }
 
-void SimBackend_CPU::SynchronizeFluidParticleFlagsToHalos(
+void SimBackend_CPU_SIMD::SynchronizeFluidParticleFlagsToHalos(
 	std::vector<uint8_t>& flags,
 	const Base::DistHaloMode haloExtent,
 	I_DistributedFluidSolverSync& distributedFluidSolverSync) const
@@ -1409,7 +1409,7 @@ void SimBackend_CPU::SynchronizeFluidParticleFlagsToHalos(
 	}
 }
 
-void SimBackend_CPU::BuildDistributedSolverChunkIdxs(
+void SimBackend_CPU_SIMD::BuildDistributedSolverChunkIdxs(
 	const bool computeFirstHaloLayerPressAcc)
 {
 	// marking chunks that hold at least one of the particles yields the chunk indices in ascending order

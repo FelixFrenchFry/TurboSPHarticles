@@ -8,7 +8,7 @@
 #include <vector>
 
 // internal
-#include "source/simulation/CPU/backend/distributed/orb_level_profile_accumulation.h"
+#include "source/simulation/cpu_simd/backend/distributed/orb_level_profile_accumulation.h"
 #include "source/simulation/distributed/domain_decomp.h"
 
 

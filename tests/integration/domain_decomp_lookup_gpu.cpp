@@ -14,15 +14,15 @@
 #include <vector>
 
 // internal
-#include "source/simulation/CPU/backend/distributed/orb_level_profile_accumulation.h"
+#include "source/simulation/cpu_simd/backend/distributed/orb_level_profile_accumulation.h"
 #include "source/simulation/distributed/domain_decomp.h"
 #include "source/simulation/distributed/load_balance.h"
 #include "source/simulation/distributed/particle_routing.h"
 #include "source/simulation/distributed/repartition_profile_accumulation.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
-#include "source/simulation/GPU/backend/distributed/dist_kernels.cuh"
-#include "source/simulation/GPU/backend/gpu_backend.h"
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/backend/distributed/dist_kernels.cuh"
+#include "source/simulation/gpu_cuda/backend/gpu_cuda_backend.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #endif
 
 

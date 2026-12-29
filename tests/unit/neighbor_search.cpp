@@ -14,10 +14,10 @@
 #include <vector>
 
 // internal
-#include "source/simulation/CPU/backend/cpu_backend.h"
+#include "source/simulation/cpu_simd/backend/cpu_simd_backend.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
-#include "source/simulation/GPU/backend/gpu_backend.h"
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/backend/gpu_cuda_backend.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #endif
 
 
@@ -29,31 +29,31 @@ namespace Sim
 	class NeighborSearchTestAccess
 	{
 	public:
-		static const NeighborLists_ChunkedSELL_AdaptCompress_CPU& NeighborLists(const SimBackend_CPU& backend)
+		static const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& NeighborLists(const SimBackend_CPU_SIMD& backend)
 		{
 			return *backend.neighborList_;
 		}
 
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 		// the GPU backend has no public distributed particle layout yet
-		static void ConfigureDistributedFluidLayout(SimBackend_GPU& backend, const uint32_t N_ownedF)
+		static void ConfigureDistributedFluidLayout(SimBackend_GPU_CUDA& backend, const uint32_t N_ownedF)
 		{
 			backend.N_ownedF_ = N_ownedF;
 			backend.useDistributedParticleLayout_ = true;
 		}
 
 		// fluid IDs and FF counts in the current local particle order
-		static std::vector<uint64_t> FluidIds(const SimBackend_GPU& backend)
+		static std::vector<uint64_t> FluidIds(const SimBackend_GPU_CUDA& backend)
 		{
 			return CopyToHost(backend.d_idF_, backend.N_F_, backend.stream_);
 		}
 
-		static std::vector<uint16_t> NeighborCountsFF(const SimBackend_GPU& backend)
+		static std::vector<uint16_t> NeighborCountsFF(const SimBackend_GPU_CUDA& backend)
 		{
 			return CopyToHost(backend.d_nbrCountFF_, backend.N_F_, backend.stream_);
 		}
 
-		static std::vector<uint16_t> NeighborCountsFR(const SimBackend_GPU& backend)
+		static std::vector<uint16_t> NeighborCountsFR(const SimBackend_GPU_CUDA& backend)
 		{
 			return CopyToHost(backend.d_nbrCountFR_, backend.N_F_, backend.stream_);
 		}
@@ -177,21 +177,21 @@ namespace
 		return result;
 	}
 
-	void ExpectNeighbors(const Sim::SimBackend_CPU& backend, const SearchParticles& particles, const float radiusSqu)
+	void ExpectNeighbors(const Sim::SimBackend_CPU_SIMD& backend, const SearchParticles& particles, const float radiusSqu)
 	{
 		const auto& lists = Sim::NeighborSearchTestAccess::NeighborLists(backend);
 		const std::array<std::span<const uint64_t>, 3> ids{
 			backend.GetFluidParticleView().id, backend.GetBoundaryParticleView().id, backend.GetRigidParticleView().id };
 		constexpr std::array readLists{
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::FF, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::FB,
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::FR };
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FF, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FB,
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FR };
 		// rigid source lists are read straight from their chunks
 		constexpr std::array readCountsR{
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountRF, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountRB,
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountRR };
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRF, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRB,
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRR };
 		constexpr std::array readChunksR{
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::RFChunk, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::RBChunk,
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU::RRChunk };
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RFChunk, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RBChunk,
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RRChunk };
 		constexpr std::array<uint32_t, 6> sources{ 0, 0, 0, 2, 2, 2 };
 		constexpr std::array<uint32_t, 6> targets{ 0, 1, 2, 0, 1, 2 };
 		for (uint32_t population = 0; population < particles.size(); population++)
@@ -254,7 +254,7 @@ namespace
 			params_.expctdAvgNbrCountHardMax_FF = 0;
 			params_.expctdAvgNbrCountHardMax_FB = 0;
 			benchmarks_ = std::make_unique<Bench::BenchmarksTracker>(params_);
-			backend_ = std::make_unique<Sim::SimBackend_CPU>(*benchmarks_);
+			backend_ = std::make_unique<Sim::SimBackend_CPU_SIMD>(*benchmarks_);
 		}
 
 		void SearchAndExpect(const SearchParticles& particles)
@@ -272,7 +272,7 @@ namespace
 
 		Sim::SimParams params_;
 		std::unique_ptr<Bench::BenchmarksTracker> benchmarks_;
-		std::unique_ptr<Sim::SimBackend_CPU> backend_;
+		std::unique_ptr<Sim::SimBackend_CPU_SIMD> backend_;
 	};
 
 	// shuffled input order and separate clusters exercise all six neighbor categories by stable ID
@@ -407,7 +407,7 @@ namespace
 		// the owned and halo in-frame particles only find each other through the halo-tagged cells
 		constexpr std::array<uint32_t, 4> expectedCounts{ 2, 0, 2, 0 };
 
-		Sim::SimBackend_GPU backend(*benchmarks_);
+		Sim::SimBackend_GPU_CUDA backend(*benchmarks_);
 		for (const float domainMax : { 4.0f, 600'000.0f })
 		{
 			SCOPED_TRACE(domainMax);
@@ -446,7 +446,7 @@ namespace
 			std::vector<glm::vec3>{ { -2.125f, 0.0f, 0.0f }, { -1.125f, 0.0f, 0.0f }, inFrameF },
 			std::vector<glm::vec3>{ { -1.125f, 0.0f, 0.0f }, { -2.125f, 0.0f, 0.0f }, inFrameF } };
 
-		Sim::SimBackend_GPU backend(*benchmarks_);
+		Sim::SimBackend_GPU_CUDA backend(*benchmarks_);
 		for (const auto& fluid : fluidOrders)
 		{
 			SCOPED_TRACE(fluid[0].x);

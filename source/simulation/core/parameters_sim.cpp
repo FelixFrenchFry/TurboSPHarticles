@@ -83,9 +83,9 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 			{
 				const std::string s = v.get<std::string>();
 				if (s == "CPU" || s == "CPU01")
-					{ out = Base::BackendType::CPU; return true; }
+					{ out = Base::BackendType::CPU_SIMD; return true; }
 				if (s == "GPU" || s == "GPU01")
-					{ out = Base::BackendType::GPU; return true; }
+					{ out = Base::BackendType::GPU_CUDA; return true; }
 				return false;
 			}
 			else if (v.is_number_integer())
@@ -94,10 +94,10 @@ bool SimParamsMgr::ApplySimParamsFromJson_(
 				switch (i)
 				{
 				case 0:
-					out = Base::BackendType::CPU;
+					out = Base::BackendType::CPU_SIMD;
 					return true;
 				case 1:
-					out = Base::BackendType::GPU;
+					out = Base::BackendType::GPU_CUDA;
 					return true;
 				default:
 					return false;

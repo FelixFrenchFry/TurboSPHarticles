@@ -6,9 +6,9 @@
 
 // internal
 #include "backend_sim.h"
-#include "source/simulation/CPU/backend/cpu_backend.h"
+#include "source/simulation/cpu_simd/backend/cpu_simd_backend.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
-	#include "source/simulation/GPU/backend/gpu_backend.h"
+	#include "source/simulation/gpu_cuda/backend/gpu_cuda_backend.h"
 #endif
 
 
@@ -20,14 +20,14 @@ namespace Sim
 	{
 		switch (backendType)
 		{
-		case Base::BackendType::CPU:
+		case Base::BackendType::CPU_SIMD:
 			{
-				return std::make_unique<SimBackend_CPU>(benchmarksTracker);
+				return std::make_unique<SimBackend_CPU_SIMD>(benchmarksTracker);
 			}
-		case Base::BackendType::GPU:
+		case Base::BackendType::GPU_CUDA:
 			{
 			#ifdef TURBOSPHARTICLES_WITH_CUDA
-				return std::make_unique<SimBackend_GPU>(benchmarksTracker);
+				return std::make_unique<SimBackend_GPU_CUDA>(benchmarksTracker);
 			#else
 				throw std::runtime_error("GPU sim backend requested, but CUDA support is disabled.");
 			#endif

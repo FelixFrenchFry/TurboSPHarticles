@@ -17,9 +17,9 @@
 #include "source/simulation/core/solver_constants.h"
 #include "neighbor_lists.h"
 #include "neighbor_search.h"
-#include "cpu_backend.h"
+#include "cpu_simd_backend.h"
 #include "sph_solver.h"
-#include "source/simulation/CPU/simd.h"
+#include "source/simulation/cpu_simd/simd.h"
 #if defined(_MSC_VER)
 	#define RESTRICT __restrict
 #elif defined(__GNUC__) || defined(__clang__)
@@ -32,7 +32,7 @@
 
 using namespace Sim;
 
-void SimBackend_CPU::Step_IISPH(const SimParams& params)
+void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 {
 	// distributed execution path
 	if (distributedFluidSolverSync_)
@@ -103,7 +103,7 @@ void SimBackend_CPU::Step_IISPH(const SimParams& params)
 	float* RESTRICT volR = volR_.data();
 	float* RESTRICT psiB = psiB_.data();
 	float* RESTRICT psiR = psiR_.data();
-	NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList = *neighborList_;
+	NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList = *neighborList_;
 
 	// --- [ neighbor search ] -----------------------------------------------------------------------
 
@@ -348,7 +348,7 @@ void SimBackend_CPU::Step_IISPH(const SimParams& params)
 	}
 }
 
-void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
+void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 {
 	I_DistributedFluidSolverSync& sync = *distributedFluidSolverSync_;
 	const bool computeFirstHaloLayerPressAcc =
@@ -408,7 +408,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 	float* RESTRICT volR = volR_.data();
 	float* RESTRICT psiB = psiB_.data();
 	float* RESTRICT psiR = psiR_.data();
-	NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList = *neighborList_;
+	NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList = *neighborList_;
 
 	// --- [ neighbor search ] -----------------------------------------------------------------------
 
@@ -736,7 +736,7 @@ void SimBackend_CPU::Step_IISPH_Distributed(const SimParams& params)
 	// rigid bodies are integrated after their forces are reduced across ranks
 }
 
-bool SimBackend_CPU::TerminationConditionSatisfied(const SimParams& params) const
+bool SimBackend_CPU_SIMD::TerminationConditionSatisfied(const SimParams& params) const
 {
 	// check min/max iteration condition for potential early-out
 	if (N_solverIters_ < params.minSolverIters) { return false; }
@@ -803,7 +803,7 @@ void CPU::Density_ChunkedSELL(
 	const float* RESTRICT zPosR,
 	const float* RESTRICT psiB,
 	const float* RESTRICT psiR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const float particleSizeInvF, const float kernelRadiusSqu,
 	const float cubicSplineAlpha, const float massF,
 	const uint32_t N_F,
@@ -968,7 +968,7 @@ void CPU::NonPressureAcceleration_ChunkedSELL(
 	const float* RESTRICT densityF,
 	const float* RESTRICT volB,
 	const float* RESTRICT volR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const float timeStep, const float particleSizeInvF,
 	const float particleSizeSquF,
 	const float cubicSplineAlpha,
@@ -1222,7 +1222,7 @@ void CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
 	const float* RESTRICT yVelR,
 	const float* RESTRICT zVelR,
 	const float* RESTRICT volR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const float particleSizeInvF, const float particleSizeSquF,
 	const float cubicSplineAlpha,
 	const float massF, const float viscosityB,
@@ -1330,7 +1330,7 @@ void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
 	const float* RESTRICT densityF,
 	const float* RESTRICT psiB,
 	const float* RESTRICT psiR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const float timeStep, const float particleSizeInvF,
 	const float cubicSplineAlpha,
 	const float restDensity, const float restDensitySquInv,
@@ -1606,7 +1606,7 @@ void CPU::PressureAcceleration_ChunkedSELL(
 	const float* RESTRICT pressureF,
 	const float* RESTRICT psiB,
 	const float* RESTRICT psiR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const float particleSizeInvF,
 	const float cubicSplineAlpha, const float restDensity,
 	const float massF, const float pressGamma,
@@ -1812,7 +1812,7 @@ void CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
 	const float* RESTRICT zPosR,
 	const float* RESTRICT pressureF,
 	const float* RESTRICT psiR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const float particleSizeInvF,
 	const float cubicSplineAlpha, const float restDensity,
 	const float massF, const float pressGamma,
@@ -1914,7 +1914,7 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 	const float* RESTRICT diagElemF,
 	const float* RESTRICT psiB,
 	const float* RESTRICT psiR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU& neighborList,
+	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const float timeStep, const float particleSizeInvF,
 	const float cubicSplineAlpha,
 	const float restDensity, const float massF,

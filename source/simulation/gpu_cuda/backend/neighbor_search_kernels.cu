@@ -6,7 +6,7 @@
 #include <cmath>
 
 // internal
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #include "neighbor_search_kernels.cuh"
 #include "neighbor_search.cuh"
 

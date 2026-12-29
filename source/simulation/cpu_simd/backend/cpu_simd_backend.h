@@ -1,4 +1,4 @@
-// cpu_backend.h
+// cpu_simd_backend.h
 #pragma once
 
 // external
@@ -13,8 +13,8 @@
 #include "source/eval/bench/benchmarks.h"
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/parameters_sim.h"
-#include "source/simulation/CPU/backend/distributed/fluid_solver_sync_lists.h"
-#include "source/simulation/CPU/backend/distributed/particle_routing.h"
+#include "source/simulation/cpu_simd/backend/distributed/fluid_solver_sync_lists.h"
+#include "source/simulation/cpu_simd/backend/distributed/particle_routing.h"
 #include "neighbor_lists.h"
 #include "rigid_solver.h"
 
@@ -23,14 +23,14 @@
 namespace Sim
 {
 	// forward declarations
-	class NeighborSearch_CellLinkedList_Compact_CPU;
+	class NeighborSearch_CellLinkedList_Compact_CPU_SIMD;
 
-	class SimBackend_CPU final  : public I_SimBackend, public I_DistributedParticleBackend
+	class SimBackend_CPU_SIMD final  : public I_SimBackend, public I_DistributedParticleBackend
 	{
 	public:
 
-		explicit SimBackend_CPU(Bench::BenchmarksTracker& benchmarksTracker);
-		~SimBackend_CPU() override;
+		explicit SimBackend_CPU_SIMD(Bench::BenchmarksTracker& benchmarksTracker);
+		~SimBackend_CPU_SIMD() override;
 
 		const char* Name() const override
 			{ return "CPU"; }
@@ -295,9 +295,9 @@ namespace Sim
 		Bench::BenchmarksTracker& benchmarksTracker_;
 
 		// neighbor search
-		std::unique_ptr<NeighborSearch_CellLinkedList_Compact_CPU> neighborSearch_;
-		std::unique_ptr<NeighborLists_ChunkedSELL_AdaptCompress_CPU> neighborList_;
-		friend class NeighborSearch_CellLinkedList_Compact_CPU;
+		std::unique_ptr<NeighborSearch_CellLinkedList_Compact_CPU_SIMD> neighborSearch_;
+		std::unique_ptr<NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD> neighborList_;
+		friend class NeighborSearch_CellLinkedList_Compact_CPU_SIMD;
 		friend class NeighborSearchTestAccess;
 
 		// metadata

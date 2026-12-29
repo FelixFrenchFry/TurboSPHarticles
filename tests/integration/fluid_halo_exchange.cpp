@@ -13,7 +13,7 @@
 #include <vector>
 
 // internal
-#include "source/simulation/CPU/backend/cpu_backend.h"
+#include "source/simulation/cpu_simd/backend/cpu_simd_backend.h"
 #include "source/simulation/distributed/dist_device.h"
 #include "source/simulation/distributed/fluid_solver_sync.h"
 #include "source/simulation/distributed/particle_redistribution.h"
@@ -127,7 +127,7 @@ namespace
 		std::fill_n(state.particlesF.pressure.begin() + fluidState.N_owned, fluidState.N_halo, -1.0f);
 
 		Bench::BenchmarksTracker benchmarks(params);
-		Sim::SimBackend_CPU backend(benchmarks);
+		Sim::SimBackend_CPU_SIMD backend(benchmarks);
 		backend.SetSimDomainBounds(slabBounds.min, slabBounds.max);
 		backend.PullFromUniversalSimState(state, params);
 		const auto before = backend.GetFluidParticleView();
@@ -192,7 +192,7 @@ namespace
 		const int rank = mpiContext->Rank();
 		SCOPED_TRACE(rank);
 		const auto backendType = GetParam();
-		if (backendType == Base::BackendType::GPU)
+		if (backendType == Base::BackendType::GPU_CUDA)
 		{
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 			if (!Dist::MpiAcceptsCudaDeviceMemory())
@@ -255,7 +255,7 @@ namespace
 	}
 
 	INSTANTIATE_TEST_SUITE_P(Backends, DoubleHaloPressureTests,
-		testing::Values(Base::BackendType::CPU, Base::BackendType::GPU),
+		testing::Values(Base::BackendType::CPU_SIMD, Base::BackendType::GPU_CUDA),
 		[](const testing::TestParamInfo<Base::BackendType>& info)
 		{
 			return Base::ToCString(info.param);
@@ -342,7 +342,7 @@ namespace
 		const int rank = mpi.Rank();
 		SCOPED_TRACE(rank);
 		const auto backendType = GetParam();
-		if (backendType == Base::BackendType::GPU)
+		if (backendType == Base::BackendType::GPU_CUDA)
 		{
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 			if (!Dist::MpiAcceptsCudaDeviceMemory())
@@ -446,7 +446,7 @@ namespace
 	}
 
 	INSTANTIATE_TEST_SUITE_P(Backends, ParticleRedistributionTests,
-		testing::Values(Base::BackendType::CPU, Base::BackendType::GPU),
+		testing::Values(Base::BackendType::CPU_SIMD, Base::BackendType::GPU_CUDA),
 		[](const testing::TestParamInfo<Base::BackendType>& info)
 		{
 			return Base::ToCString(info.param);

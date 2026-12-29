@@ -744,10 +744,10 @@ namespace Sim
 
 		switch (backendType)
 		{
-		case Base::BackendType::GPU:
+		case Base::BackendType::GPU_CUDA:
 			PrintSpaceTable(Mem::MemSpace::VRAM, "memory usage (VRAM)", "total (VRAM)");
 			break;
-		case Base::BackendType::CPU:
+		case Base::BackendType::CPU_SIMD:
 			[[fallthrough]];
 		default:
 			PrintSpaceTable(Mem::MemSpace::RAM, "memory usage (RAM)", "total (RAM)");

@@ -1,4 +1,4 @@
-// gpu_backend.cpp
+// gpu_cuda_backend.cpp
 
 // external
 #include <algorithm>
@@ -11,9 +11,9 @@
 #include "source/base/helpers.h"
 #include "source/base/parallel_checks.h"
 #include "source/simulation/core/solver_constants.h"
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #include "source/simulation/sync/mailboxes_cuda.h"
-#include "gpu_backend.h"
+#include "gpu_cuda_backend.h"
 #include "neighbor_search.cuh"
 #include "rigid_kernels.cuh"
 #include "sph_kernels.cuh"
@@ -37,7 +37,7 @@ namespace
 
 } // namespace anonymous
 
-SimBackend_GPU::SimBackend_GPU(
+SimBackend_GPU_CUDA::SimBackend_GPU_CUDA(
 	Bench::BenchmarksTracker& benchmarksTracker)
 	: benchmarksTracker_ { benchmarksTracker }
 {
@@ -54,11 +54,11 @@ SimBackend_GPU::SimBackend_GPU(
 		GPU::Check(cudaEventCreate(&ev), "cudaEventCreate()");
 	}
 
-	neighborSearch_ = std::make_unique<NeighborSearch_CellLinkedList_Compact_GPU>(*this);
+	neighborSearch_ = std::make_unique<NeighborSearch_CellLinkedList_Compact_GPU_CUDA>(*this);
 	neighborSearch_->Init();
 }
 
-void SimBackend_GPU::SetSimDomainBounds(
+void SimBackend_GPU_CUDA::SetSimDomainBounds(
 	const glm::vec3& min,
 	const glm::vec3& max)
 {
@@ -67,7 +67,7 @@ void SimBackend_GPU::SetSimDomainBounds(
 	simDomainBoundsValid_ = max.x > min.x && max.y > min.y && max.z > min.z;
 }
 
-SimBackend_GPU::~SimBackend_GPU()
+SimBackend_GPU_CUDA::~SimBackend_GPU_CUDA()
 {
 	for (cudaEvent_t& ev : stageBenchEvents_)
 	{
@@ -90,7 +90,7 @@ SimBackend_GPU::~SimBackend_GPU()
 	}
 }
 
-void SimBackend_GPU::PullFromUniversalSimState(
+void SimBackend_GPU_CUDA::PullFromUniversalSimState(
 	Sync::UniversalSimState& src, const SimParams& params)
 {
 	distributedFluidSolverSync_ = nullptr;
@@ -257,7 +257,7 @@ void SimBackend_GPU::PullFromUniversalSimState(
 	GPU::StreamSync(stream_);
 }
 
-void SimBackend_GPU::PushToUniversalSimState(
+void SimBackend_GPU_CUDA::PushToUniversalSimState(
 	Sync::UniversalSimState& dst,
 	const bool backendWillBeRetired)
 {
@@ -324,7 +324,7 @@ void SimBackend_GPU::PushToUniversalSimState(
 	GPU::StreamSync(stream_);
 }
 
-void SimBackend_GPU::CopyFluidParticlesToHost(Sync::FluidParticles& F) const
+void SimBackend_GPU_CUDA::CopyFluidParticlesToHost(Sync::FluidParticles& F) const
 {
 	if (N_F_ == 0) { return; }
 
@@ -347,7 +347,7 @@ void SimBackend_GPU::CopyFluidParticlesToHost(Sync::FluidParticles& F) const
 	GPU::Copy_DeviceToHost(F.density.data(), d_densityF_.Data(), N_F_, stream_);
 }
 
-void SimBackend_GPU::CopyBoundaryParticlesToHost(Sync::BoundaryParticles& B) const
+void SimBackend_GPU_CUDA::CopyBoundaryParticlesToHost(Sync::BoundaryParticles& B) const
 {
 	if (N_B_ == 0) { return; }
 
@@ -359,7 +359,7 @@ void SimBackend_GPU::CopyBoundaryParticlesToHost(Sync::BoundaryParticles& B) con
 	GPU::Copy_DeviceToHost(B.psiB.data(), d_psiB_.Data(), N_B_, stream_);
 }
 
-void SimBackend_GPU::CopyRigidParticlesToHost(Sync::RigidParticles& R) const
+void SimBackend_GPU_CUDA::CopyRigidParticlesToHost(Sync::RigidParticles& R) const
 {
 	if (N_R_ == 0) { return; }
 
@@ -372,14 +372,14 @@ void SimBackend_GPU::CopyRigidParticlesToHost(Sync::RigidParticles& R) const
 	GPU::Copy_DeviceToHost(R.psiR.data(), d_psiR_.Data(), N_R_, stream_);
 }
 
-void SimBackend_GPU::PackExportSnapshot(
+void SimBackend_GPU_CUDA::PackExportSnapshot(
 	Sync::ExportSnapshot& snap, const SimParams& simParams,
 	const bool includeB, const std::optional<uint64_t> meshIdBeginB) const
 {
 	PackLocalExportSnapshot(snap, simParams, includeB, meshIdBeginB, nullptr);
 }
 
-void SimBackend_GPU::PackOwnedExportSnapshot(
+void SimBackend_GPU_CUDA::PackOwnedExportSnapshot(
 	Sync::ExportSnapshot& snap,
 	const SimParams& simParams,
 	const bool includeB,
@@ -395,7 +395,7 @@ void SimBackend_GPU::PackOwnedExportSnapshot(
 	PackLocalExportSnapshot(snap, simParams, includeB, meshIdBeginB, &distributedFluidSolverSync);
 }
 
-void SimBackend_GPU::PackLocalExportSnapshot(
+void SimBackend_GPU_CUDA::PackLocalExportSnapshot(
 	Sync::ExportSnapshot& snap,
 	const SimParams& simParams,
 	const bool includeB,
@@ -530,7 +530,7 @@ void SimBackend_GPU::PackLocalExportSnapshot(
 	GPU::StreamSync(stream_);
 }
 
-void SimBackend_GPU::PackVisualSnapshot(
+void SimBackend_GPU_CUDA::PackVisualSnapshot(
 	Sync::VisualSnapshot& snap, const bool includeF, const bool includeR) const
 {
 	snap.N_F = includeF ? N_F_ : 0;
@@ -594,7 +594,7 @@ void SimBackend_GPU::PackVisualSnapshot(
 	PackVisualRigidBodyState(snap);
 }
 
-Sync::VisualPackResultCUDA SimBackend_GPU::TryPackVisualSnapshotCUDA(
+Sync::VisualPackResultCUDA SimBackend_GPU_CUDA::TryPackVisualSnapshotCUDA(
 	Sync::VisualFrameMailboxCUDA& visualFrameMailboxCUDA,
 	std::shared_ptr<Sync::VisualSnapshot> auxiliarySnap, const bool includeF, const bool includeR) const
 {
@@ -641,7 +641,7 @@ Sync::VisualPackResultCUDA SimBackend_GPU::TryPackVisualSnapshotCUDA(
 	return Sync::VisualPackResultCUDA::Published;
 }
 
-void SimBackend_GPU::PackVisualRigidBodyState(
+void SimBackend_GPU_CUDA::PackVisualRigidBodyState(
 	Sync::VisualSnapshot& snap) const
 {
 	snap.centerOfMassRB.resize(N_RB_);
@@ -681,7 +681,7 @@ void SimBackend_GPU::PackVisualRigidBodyState(
 	}
 }
 
-void SimBackend_GPU::FillScalarData(
+void SimBackend_GPU_CUDA::FillScalarData(
 	Sync::VisualSnapshot& snap,
 	Base::ColorCodingMode mode) const
 {
@@ -761,7 +761,7 @@ void SimBackend_GPU::FillScalarData(
 	throw std::runtime_error("Unsupported scalar data mode in GPU.");
 }
 
-void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
+void SimBackend_GPU_CUDA::FillMemoryRecord(Mem::MemRecordStep& record) const
 {
 	using namespace Mem;
 	constexpr MemSpace memSpaceRAM = MemSpace::RAM;
@@ -1152,7 +1152,7 @@ void SimBackend_GPU::FillMemoryRecord(Mem::MemRecordStep& record) const
 	}
 }
 
-void SimBackend_GPU::FillStatisticsRecord(
+void SimBackend_GPU_CUDA::FillStatisticsRecord(
 	Stats::StatRecordStep& record,
 	const SimParams& simParams) const
 {
@@ -1161,7 +1161,7 @@ void SimBackend_GPU::FillStatisticsRecord(
 	Stats::StatisticsTracker::FinalizeStatisticsRecord(record, partial, simParams);
 }
 
-bool SimBackend_GPU::FillStatisticsPartial(
+bool SimBackend_GPU_CUDA::FillStatisticsPartial(
 	Stats::StatisticsPartial& partial,
 	const SimParams& simParams) const
 {
@@ -1169,7 +1169,7 @@ bool SimBackend_GPU::FillStatisticsPartial(
 	return true;
 }
 
-void SimBackend_GPU::ComputeStatisticsPartial(
+void SimBackend_GPU_CUDA::ComputeStatisticsPartial(
 	Stats::StatisticsPartial& partial,
 	const SimParams& simParams,
 	const bool ownedOnly) const
@@ -1310,12 +1310,12 @@ void SimBackend_GPU::ComputeStatisticsPartial(
 	benchmarksTracker_.StopBench(Bench::BenchOp::Statistics_Computation);
 }
 
-void SimBackend_GPU::PredictRigidParticleVelocities()
+void SimBackend_GPU_CUDA::PredictRigidParticleVelocities()
 {
 	UpdateRigidParticles(true);
 }
 
-void SimBackend_GPU::UpdateRigidParticles(const bool predicted)
+void SimBackend_GPU_CUDA::UpdateRigidParticles(const bool predicted)
 {
 	GPU::Launch_UpdateRigidParticles(
 		d_bodyIdR_.Data(), d_xPosRelR_.Data(), d_yPosRelR_.Data(), d_zPosRelR_.Data(),
@@ -1337,7 +1337,7 @@ void SimBackend_GPU::UpdateRigidParticles(const bool predicted)
 		predicted ? d_zVelPredR_.Data() : d_zVelR_.Data());
 }
 
-void SimBackend_GPU::PredictRigidBodies(const float timeStep)
+void SimBackend_GPU_CUDA::PredictRigidBodies(const float timeStep)
 {
 	d_xVelPredRB_.Resize(N_RB_);
 	d_yVelPredRB_.Resize(N_RB_);
@@ -1369,7 +1369,7 @@ void SimBackend_GPU::PredictRigidBodies(const float timeStep)
 		d_xAngMomPredRB_.Data(), d_yAngMomPredRB_.Data(), d_zAngMomPredRB_.Data());
 }
 
-void SimBackend_GPU::IntegrateRigidBodies(const float timeStep)
+void SimBackend_GPU_CUDA::IntegrateRigidBodies(const float timeStep)
 {
 	GPU::Launch_IntegrateRigidBodies(
 		d_xVelPredRB_.Data(), d_yVelPredRB_.Data(), d_zVelPredRB_.Data(),
@@ -1386,7 +1386,7 @@ void SimBackend_GPU::IntegrateRigidBodies(const float timeStep)
 		d_stopTimeLeftRB_.Data());
 }
 
-GPU::RigidBoundaryContactNeighbors SimBackend_GPU::ViewRigidBoundaryContactNeighbors()
+GPU::RigidBoundaryContactNeighbors SimBackend_GPU_CUDA::ViewRigidBoundaryContactNeighbors()
 {
 	auto& contactStorage = rigidBoundaryContactNeighbors_;
 	GPU::RigidBoundaryContactNeighbors contactNeighbors;
@@ -1405,7 +1405,7 @@ GPU::RigidBoundaryContactNeighbors SimBackend_GPU::ViewRigidBoundaryContactNeigh
 	return contactNeighbors;
 }
 
-bool SimBackend_GPU::PrepareRigidContacts(const SimParams& params)
+bool SimBackend_GPU_CUDA::PrepareRigidContacts(const SimParams& params)
 {
 	if (!std::isfinite(params.rigidContactDensityDevTarget) ||
 		params.rigidContactDensityDevTarget <= 0.0f)
@@ -1562,7 +1562,7 @@ bool SimBackend_GPU::PrepareRigidContacts(const SimParams& params)
 	return true;
 }
 
-void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
+void SimBackend_GPU_CUDA::SolveRigidContacts(const SimParams& params)
 {
 	if (params.rigidContactMaxSolverIters == 0)
 	{
@@ -1583,7 +1583,7 @@ void SimBackend_GPU::SolveRigidContacts(const SimParams& params)
 	FinishRigidContacts(params, previouslyConverged);
 }
 
-void SimBackend_GPU::IterateRigidContacts(const SimParams& params, const bool interlinked)
+void SimBackend_GPU_CUDA::IterateRigidContacts(const SimParams& params, const bool interlinked)
 {
 	ComputeRigidContactLoads(params, interlinked);
 
@@ -1602,7 +1602,7 @@ void SimBackend_GPU::IterateRigidContacts(const SimParams& params, const bool in
 	ComputeRigidContactDensityError(params, false);
 }
 
-void SimBackend_GPU::UpdateRigidContactPressures()
+void SimBackend_GPU_CUDA::UpdateRigidContactPressures()
 {
 	if (!hasRigidContacts_) { return; }
 
@@ -1625,7 +1625,7 @@ void SimBackend_GPU::UpdateRigidContactPressures()
 	rigidContactReport_.N_solverIters++;
 }
 
-void SimBackend_GPU::FinishRigidContacts(const SimParams& params, const bool previouslyConverged)
+void SimBackend_GPU_CUDA::FinishRigidContacts(const SimParams& params, const bool previouslyConverged)
 {
 	if (!hasRigidContacts_) { return; }
 
@@ -1694,7 +1694,7 @@ void SimBackend_GPU::FinishRigidContacts(const SimParams& params, const bool pre
 	}
 }
 
-void SimBackend_GPU::ComputeRigidContactLoads(const SimParams& params, const bool addFluidPressureForces)
+void SimBackend_GPU_CUDA::ComputeRigidContactLoads(const SimParams& params, const bool addFluidPressureForces)
 {
 	const GPU::RigidBoundaryContactNeighbors contactNeighbors = ViewRigidBoundaryContactNeighbors();
 	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
@@ -1768,7 +1768,7 @@ void SimBackend_GPU::ComputeRigidContactLoads(const SimParams& params, const boo
 		d_xVelContactR_.Data(), d_yVelContactR_.Data(), d_zVelContactR_.Data());
 }
 
-void SimBackend_GPU::ComputeRigidContactDensityError(const SimParams& params, const bool predicted)
+void SimBackend_GPU_CUDA::ComputeRigidContactDensityError(const SimParams& params, const bool predicted)
 {
 	const GPU::RigidBoundaryContactNeighbors contactNeighbors = ViewRigidBoundaryContactNeighbors();
 	const SolverConstants constants = BuildSolverConstants(params.particleSizeF, params.restDensity);
@@ -1794,14 +1794,14 @@ void SimBackend_GPU::ComputeRigidContactDensityError(const SimParams& params, co
 		d_rigidContactErrorFlags_.Data());
 }
 
-void SimBackend_GPU::QueueRigidContactReportReadback()
+void SimBackend_GPU_CUDA::QueueRigidContactReportReadback()
 {
 	GPU::Copy_DeviceToHost(&h_rigidContactReadback_->errorSum, d_rigidContactDensityErrorSum_.Data(), 1, stream_);
 	GPU::Copy_DeviceToHost(&h_rigidContactReadback_->N_contacts, d_N_rigidContacts_.Data(), 1, stream_);
 	GPU::Copy_DeviceToHost(&h_rigidContactReadback_->errorFlags, d_rigidContactErrorFlags_.Data(), 1, stream_);
 }
 
-void SimBackend_GPU::ReadRigidContactReport(const SimParams& params)
+void SimBackend_GPU_CUDA::ReadRigidContactReport(const SimParams& params)
 {
 	const RigidContactReadback& readback = *h_rigidContactReadback_;
 	if (readback.errorFlags & GPU::RigidContactError_InvalidDiagonal)
@@ -1826,7 +1826,7 @@ void SimBackend_GPU::ReadRigidContactReport(const SimParams& params)
 	rigidContactReport_.converged = rigidContactReport_.avgDensityError <= params.rigidContactDensityDevTarget;
 }
 
-void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
+void SimBackend_GPU_CUDA::ExecuteNeighborSearch(const SimParams& params, bool bench)
 {
 	if (N_F_ == 0 && N_R_ == 0)
 	{
@@ -1879,7 +1879,7 @@ void SimBackend_GPU::ExecuteNeighborSearch(const SimParams& params, bool bench)
 	}
 }
 
-void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_steps)
+void SimBackend_GPU_CUDA::ExecuteFullSimStep(const SimParams& params, uint32_t N_steps)
 {
 	// distributed steps compute the owned particles and synchronize their halo copies with the owning ranks
 	// (every rank joins the halo exchanges, even without fluid particles)
@@ -2505,7 +2505,7 @@ void SimBackend_GPU::ExecuteFullSimStep(const SimParams& params, uint32_t N_step
 	simTime_ += N_steps * params.timeStep;
 }
 
-bool SimBackend_GPU::TerminationConditionSatisfied(const SimParams& params) const
+bool SimBackend_GPU_CUDA::TerminationConditionSatisfied(const SimParams& params) const
 {
 	// check min/max iteration condition for potential early-out
 	if (N_solverIters_ < params.minSolverIters) { return false; }
@@ -2562,7 +2562,7 @@ bool SimBackend_GPU::TerminationConditionSatisfied(const SimParams& params) cons
 	return satisfied;
 }
 
-void SimBackend_GPU::BeginStageBench(const Bench::BenchOp op)
+void SimBackend_GPU_CUDA::BeginStageBench(const Bench::BenchOp op)
 {
 	if (distributedFluidSolverSync_ != nullptr)
 	{
@@ -2578,7 +2578,7 @@ void SimBackend_GPU::BeginStageBench(const Bench::BenchOp op)
 	}
 }
 
-void SimBackend_GPU::EndStageBench(const Bench::BenchOp op)
+void SimBackend_GPU_CUDA::EndStageBench(const Bench::BenchOp op)
 {
 	if (distributedFluidSolverSync_ != nullptr)
 	{
@@ -2592,7 +2592,7 @@ void SimBackend_GPU::EndStageBench(const Bench::BenchOp op)
 	N_stageBenchEvents_++;
 }
 
-void SimBackend_GPU::FlushStageBench()
+void SimBackend_GPU_CUDA::FlushStageBench()
 {
 	for (uint32_t i = 1; i < N_stageBenchEvents_; i++)
 	{

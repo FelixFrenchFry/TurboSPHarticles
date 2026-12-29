@@ -17,13 +17,13 @@
 namespace Sim
 {
 	// forward declarations
-	class SimBackend_CPU;
+	class SimBackend_CPU_SIMD;
 
-	class NeighborSearch_CellLinkedList_Compact_CPU
+	class NeighborSearch_CellLinkedList_Compact_CPU_SIMD
 	{
 	public:
 
-		explicit NeighborSearch_CellLinkedList_Compact_CPU(SimBackend_CPU& backend)
+		explicit NeighborSearch_CellLinkedList_Compact_CPU_SIMD(SimBackend_CPU_SIMD& backend)
 			: be_{ backend } {}
 
 		void Init();
@@ -55,7 +55,7 @@ namespace Sim
 
 	private:
 
-		SimBackend_CPU& be_;
+		SimBackend_CPU_SIMD& be_;
 
 		// grid metadata
 		float cellSize_ = 0.0f;

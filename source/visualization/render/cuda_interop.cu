@@ -7,7 +7,7 @@
 #include <cmath>
 
 // internal
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #include "source/simulation/sync/mailboxes_cuda.h"
 #include "cuda_interop.cuh"
 #include "rendering.h"

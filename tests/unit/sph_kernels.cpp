@@ -9,7 +9,7 @@
 #include <numbers>
 
 // internal
-#include "source/simulation/CPU/simd.h"
+#include "source/simulation/cpu_simd/simd.h"
 #include "source/simulation/core/solver_constants.h"
 
 

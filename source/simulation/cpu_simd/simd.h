@@ -9,13 +9,13 @@
 
 // internal
 #if defined(TSP_CPU_SIMD_ARCH_NEON64)
-#include "source/simulation/CPU/simd_neon64.h"
+#include "source/simulation/cpu_simd/simd_neon64.h"
 #elif defined(TSP_CPU_SIMD_ARCH_AVX256)
-#include "source/simulation/CPU/simd_avx256.h"
+#include "source/simulation/cpu_simd/simd_avx256.h"
 #elif defined(TSP_CPU_SIMD_ARCH_AVX512)
-#include "source/simulation/CPU/simd_avx512.h"
+#include "source/simulation/cpu_simd/simd_avx512.h"
 #elif !defined(TSP_CPU_SIMD_WIDTH)
-#include "source/simulation/CPU/simd_avx256.h"
+#include "source/simulation/cpu_simd/simd_avx256.h"
 #else
 #error "Unsupported CPU SIMD architecture. Expected NEON64, AVX256 or AVX512."
 #endif

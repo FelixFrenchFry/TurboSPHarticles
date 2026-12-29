@@ -10,7 +10,7 @@
 #include <vector>
 
 // internal
-#include "source/simulation/CPU/backend/sph_solver.h"
+#include "source/simulation/cpu_simd/backend/sph_solver.h"
 
 
 

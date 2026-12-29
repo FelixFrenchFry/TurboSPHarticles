@@ -17,11 +17,11 @@
 
 // internal
 #include "source/eval/stats/statistics.h"
-#include "source/simulation/CPU/backend/cpu_backend.h"
+#include "source/simulation/cpu_simd/backend/cpu_simd_backend.h"
 #include "source/simulation/distributed/domain_decomp.h"
 #include "tests/unit/rigid_contact_scene.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
-#include "source/simulation/GPU/backend/gpu_backend.h"
+#include "source/simulation/gpu_cuda/backend/gpu_cuda_backend.h"
 #endif
 
 
@@ -283,7 +283,7 @@ namespace
 	// views are host copies of the current device data, in the re-ordered local particle order
 	TEST_F(DistributedBackendGpuTests, ViewsMatchPushedState)
 	{
-		const auto backend = MakeSearchedBackend<Sim::SimBackend_GPU>();
+		const auto backend = MakeSearchedBackend<Sim::SimBackend_GPU_CUDA>();
 		Sync::UniversalSimState pushed;
 		backend->PushToUniversalSimState(pushed, false);
 
@@ -339,7 +339,7 @@ namespace
 	// applied body state round-trips exactly and moves the rigid particles of the body
 	TEST_F(DistributedBackendGpuTests, RoundTripsRigidBodyState)
 	{
-		const auto backend = MakeSearchedBackend<Sim::SimBackend_GPU>();
+		const auto backend = MakeSearchedBackend<Sim::SimBackend_GPU_CUDA>();
 		Sync::RigidBodies bodies;
 		backend->CopyRigidBodyStateTo(bodies);
 		ASSERT_EQ(bodies.N_, 2u);
@@ -413,11 +413,11 @@ namespace
 
 		{
 			SCOPED_TRACE("CPU");
-			expectPoses(*MakeSearchedBackend<Sim::SimBackend_CPU>());
+			expectPoses(*MakeSearchedBackend<Sim::SimBackend_CPU_SIMD>());
 		}
 		{
 			SCOPED_TRACE("GPU");
-			expectPoses(*MakeSearchedBackend<Sim::SimBackend_GPU>());
+			expectPoses(*MakeSearchedBackend<Sim::SimBackend_GPU_CUDA>());
 		}
 	}
 
@@ -440,11 +440,11 @@ namespace
 
 		{
 			SCOPED_TRACE("CPU");
-			expectFullExport(*MakeSearchedBackend<Sim::SimBackend_CPU>(MakeFluidBlock()));
+			expectFullExport(*MakeSearchedBackend<Sim::SimBackend_CPU_SIMD>(MakeFluidBlock()));
 		}
 		{
 			SCOPED_TRACE("GPU");
-			expectFullExport(*MakeSearchedBackend<Sim::SimBackend_GPU>(MakeFluidBlock()));
+			expectFullExport(*MakeSearchedBackend<Sim::SimBackend_GPU_CUDA>(MakeFluidBlock()));
 		}
 	}
 
@@ -464,8 +464,8 @@ namespace
 			return positions;
 		};
 
-		const auto positionsCPU = surfacePositions(*MakeSearchedBackend<Sim::SimBackend_CPU>(MakeFluidBlock()));
-		const auto positionsGPU = surfacePositions(*MakeSearchedBackend<Sim::SimBackend_GPU>(MakeFluidBlock()));
+		const auto positionsCPU = surfacePositions(*MakeSearchedBackend<Sim::SimBackend_CPU_SIMD>(MakeFluidBlock()));
+		const auto positionsGPU = surfacePositions(*MakeSearchedBackend<Sim::SimBackend_GPU_CUDA>(MakeFluidBlock()));
 		EXPECT_FALSE(positionsCPU.empty());
 		EXPECT_EQ(positionsGPU, positionsCPU);
 	}
@@ -473,8 +473,8 @@ namespace
 	// externally reduced body force and torque integrate like the CPU rigid-body integrator
 	TEST_F(DistributedBackendGpuTests, AppliesRigidBodyForceTorqueLikeCpu)
 	{
-		const auto backendCPU = MakeSearchedBackend<Sim::SimBackend_CPU>();
-		const auto backendGPU = MakeSearchedBackend<Sim::SimBackend_GPU>();
+		const auto backendCPU = MakeSearchedBackend<Sim::SimBackend_CPU_SIMD>();
+		const auto backendGPU = MakeSearchedBackend<Sim::SimBackend_GPU_CUDA>();
 		Sim::RigidBodyForceTorque forceTorque;
 		forceTorque.Resize(2);
 		forceTorque.xForce = { 4.0f, -2.0f };
@@ -560,11 +560,11 @@ namespace
 
 		{
 			SCOPED_TRACE("CPU");
-			expectKinematic.template operator()<Sim::SimBackend_CPU>();
+			expectKinematic.template operator()<Sim::SimBackend_CPU_SIMD>();
 		}
 		{
 			SCOPED_TRACE("GPU");
-			expectKinematic.template operator()<Sim::SimBackend_GPU>();
+			expectKinematic.template operator()<Sim::SimBackend_GPU_CUDA>();
 		}
 	}
 
@@ -609,11 +609,11 @@ namespace
 
 		{
 			SCOPED_TRACE("CPU");
-			expectStop.template operator()<Sim::SimBackend_CPU>();
+			expectStop.template operator()<Sim::SimBackend_CPU_SIMD>();
 		}
 		{
 			SCOPED_TRACE("GPU");
-			expectStop.template operator()<Sim::SimBackend_GPU>();
+			expectStop.template operator()<Sim::SimBackend_GPU_CUDA>();
 		}
 	}
 
@@ -637,8 +637,8 @@ namespace
 		Sync::RigidBodies bodiesCPU, bodiesGPU;
 		uint32_t N_itersCPU = 0, N_itersGPU = 0;
 		float errorCPU = 0.0f, errorGPU = 0.0f;
-		run.template operator()<Sim::SimBackend_CPU>(bodiesCPU, N_itersCPU, errorCPU);
-		run.template operator()<Sim::SimBackend_GPU>(bodiesGPU, N_itersGPU, errorGPU);
+		run.template operator()<Sim::SimBackend_CPU_SIMD>(bodiesCPU, N_itersCPU, errorCPU);
+		run.template operator()<Sim::SimBackend_GPU_CUDA>(bodiesGPU, N_itersGPU, errorGPU);
 
 		// the contacts push both plates up against gravity
 		const float freeFallVel = params_.gravity.y * params_.timeStep * static_cast<float>(N_steps);
@@ -683,8 +683,8 @@ namespace
 		};
 
 		Sync::RigidBodies bodiesCPU, bodiesGPU;
-		run.template operator()<Sim::SimBackend_CPU>(bodiesCPU);
-		run.template operator()<Sim::SimBackend_GPU>(bodiesGPU);
+		run.template operator()<Sim::SimBackend_CPU_SIMD>(bodiesCPU);
+		run.template operator()<Sim::SimBackend_GPU_CUDA>(bodiesGPU);
 
 		// the contact pushes the plates apart, the lower one down and the upper one up
 		const float freeFallVel = params_.gravity.y * params_.timeStep * static_cast<float>(N_steps);
@@ -733,10 +733,10 @@ namespace
 			return samples;
 		};
 
-		const Samples frictionlessCPU = run.template operator()<Sim::SimBackend_CPU>(0.0f);
-		const Samples frictionlessGPU = run.template operator()<Sim::SimBackend_GPU>(0.0f);
-		const Samples frictionCPU = run.template operator()<Sim::SimBackend_CPU>(friction);
-		const Samples frictionGPU = run.template operator()<Sim::SimBackend_GPU>(friction);
+		const Samples frictionlessCPU = run.template operator()<Sim::SimBackend_CPU_SIMD>(0.0f);
+		const Samples frictionlessGPU = run.template operator()<Sim::SimBackend_GPU_CUDA>(0.0f);
+		const Samples frictionCPU = run.template operator()<Sim::SimBackend_CPU_SIMD>(friction);
+		const Samples frictionGPU = run.template operator()<Sim::SimBackend_GPU_CUDA>(friction);
 
 		// the plate lands once per sample, it stays at the floor
 		float xVelPrev = 1.0f;
@@ -779,9 +779,9 @@ namespace
 		};
 
 		Sync::RigidBodies frictionlessCPU, frictionCPU, frictionGPU;
-		run.template operator()<Sim::SimBackend_CPU>(0.0f, frictionlessCPU);
-		run.template operator()<Sim::SimBackend_CPU>(0.5f, frictionCPU);
-		run.template operator()<Sim::SimBackend_GPU>(0.5f, frictionGPU);
+		run.template operator()<Sim::SimBackend_CPU_SIMD>(0.0f, frictionlessCPU);
+		run.template operator()<Sim::SimBackend_CPU_SIMD>(0.5f, frictionCPU);
+		run.template operator()<Sim::SimBackend_GPU_CUDA>(0.5f, frictionGPU);
 
 		// the lower plate starts with all of the momentum
 		const auto momentumX = [](const Sync::RigidBodies& bodies) { return mass[0] * bodies.xVel[0] + mass[1] * bodies.xVel[1]; };
@@ -829,8 +829,8 @@ namespace
 			const Sync::UniversalSimState scene = withFluid ? Tests::MakeRigidFluidScene() : Tests::MakeRigidContactScene();
 			Sync::RigidBodies bodiesCPU, bodiesGPU;
 			uint32_t N_itersCPU = 0, N_itersGPU = 0;
-			run.template operator()<Sim::SimBackend_CPU>(scene, bodiesCPU, N_itersCPU);
-			run.template operator()<Sim::SimBackend_GPU>(scene, bodiesGPU, N_itersGPU);
+			run.template operator()<Sim::SimBackend_CPU_SIMD>(scene, bodiesCPU, N_itersCPU);
+			run.template operator()<Sim::SimBackend_GPU_CUDA>(scene, bodiesGPU, N_itersGPU);
 
 			expectNear(bodiesGPU.xCM, bodiesCPU.xCM, "xCM");
 			expectNear(bodiesGPU.yCM, bodiesCPU.yCM, "yCM");
@@ -963,8 +963,8 @@ namespace
 	// with every particle owned, the finalized partial reproduces the record, which matches the CPU backend
 	TEST_F(DistributedBackendGpuTests, FinalizesStatisticsPartialLikeRecordAndCpu)
 	{
-		const auto backendCPU = MakeSearchedBackend<Sim::SimBackend_CPU>();
-		const auto backendGPU = MakeSearchedBackend<Sim::SimBackend_GPU>();
+		const auto backendCPU = MakeSearchedBackend<Sim::SimBackend_CPU_SIMD>();
+		const auto backendGPU = MakeSearchedBackend<Sim::SimBackend_GPU_CUDA>();
 		Stats::StatRecordStep recordCPU;
 		Stats::StatRecordStep recordGPU;
 		backendCPU->FillStatisticsRecord(recordCPU, params_);
@@ -1005,8 +1005,8 @@ namespace
 			backend->PullFromUniversalSimState(state, params_);
 			return backend;
 		};
-		const auto backendCPU = makeBackend.template operator()<Sim::SimBackend_CPU>();
-		const auto backendGPU = makeBackend.template operator()<Sim::SimBackend_GPU>();
+		const auto backendCPU = makeBackend.template operator()<Sim::SimBackend_CPU_SIMD>();
+		const auto backendGPU = makeBackend.template operator()<Sim::SimBackend_GPU_CUDA>();
 
 		// as rank 1 of x >= 0.75, the particles below the wall migrate to rank 0, the ones near it are halos
 		const TwoSlabDecomp decomp;

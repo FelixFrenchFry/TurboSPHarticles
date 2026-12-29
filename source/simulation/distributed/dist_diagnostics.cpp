@@ -214,7 +214,7 @@ namespace
 
 	const char* MemSpaceLabel(const Base::BackendType backendType)
 	{
-		return backendType == Base::BackendType::GPU ? "VRAM" : "RAM";
+		return backendType == Base::BackendType::GPU_CUDA ? "VRAM" : "RAM";
 	}
 
 	DistHardwareReport BuildLocalHardwareReport(

@@ -26,7 +26,7 @@ namespace Sim
 	{
 		// modes
 		Base::BackendType backendType =
-			Base::BackendType::CPU;
+			Base::BackendType::CPU_SIMD;
 		Base::ScenarioType scenarioType	=
 			Base::ScenarioType::BreakingDam;
 		Base::RigidCouplingMode rigidCouplingMode =

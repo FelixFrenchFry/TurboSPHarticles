@@ -122,7 +122,7 @@ namespace
 
 } // namespace anonymous
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::Resize(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::Resize(
 	const uint32_t N_F, const uint32_t N_B, const uint32_t N_R)
 {
 	N_F_ = N_F;
@@ -177,7 +177,7 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::Resize(
 	nbrChunkOffsetsRR_.resize(static_cast<uint64_t>(N_chunksR) + 1ull);
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::Finalize_Count()
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::Finalize_Count()
 {
 	// chunk formats and pitches are fixed by the count-query
 	FinalizeChunkStorage(N_F_,
@@ -200,7 +200,7 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::Finalize_Count()
 		nbrList16RR_, nbrList32RR_);
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::PrepareFluidCountWrite(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::PrepareFluidCountWrite(
 	const bool allChunksWillBeWritten)
 {
 	// the dictionaries are dead until the count-query takes write blocks from the front of the dict pages again
@@ -227,7 +227,7 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::PrepareFluidCountWrite(
 		nbrChunkDictSizeFF_);
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::CommitFluidChunkCounts(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CommitFluidChunkCounts(
 	const uint32_t chunk,
 	const ChunkedSELLNeighborCountResult& countsFF,
 	const ChunkedSELLNeighborCountResult& countsFB,
@@ -281,7 +281,7 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::CommitFluidChunkCounts(
 	}
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::CommitRigidChunkCounts(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CommitRigidChunkCounts(
 	const uint32_t chunk,
 	const ChunkedSELLNeighborCountResult& countsRF,
 	const ChunkedSELLNeighborCountResult& countsRB,
@@ -313,7 +313,7 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::CommitRigidChunkCounts(
 	nbrChunkBaseIdxRR_[chunk] = (formatRR == SELLChunkFormat::Abs32) ? 0u : countsRR.minRef;
 }
 
-uint8_t* NeighborLists_ChunkedSELL_AdaptCompress_CPU::AllocateDictFF(const uint32_t N_bytes)
+uint8_t* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::AllocateDictFF(const uint32_t N_bytes)
 {
 	static_assert(N_DICT_WRITE_BLOCK_BYTES >= N_SELL_DICT_SIZE_MAX * (sizeof(uint32_t) + sizeof(SELLLaneMask)),
 		"A dict write block must fit the largest dictionary.");
@@ -341,7 +341,7 @@ uint8_t* NeighborLists_ChunkedSELL_AdaptCompress_CPU::AllocateDictFF(const uint3
 	return dict;
 }
 
-NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::FF(
+NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FF(
 	const uint32_t i) const
 {
 	const uint32_t N_nbrs = nbrCountFF_[i];
@@ -378,7 +378,7 @@ NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::FF(
 	return NeighborSpan{ out.data(), N_nbrs };
 }
 
-NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::FB(
+NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FB(
 	const uint32_t i) const
 {
 	const uint32_t N_nbrs = nbrCountFB_[i];
@@ -400,7 +400,7 @@ NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::FB(
 	return NeighborSpan{ out.data(), N_nbrs };
 }
 
-NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::FR(
+NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FR(
 	const uint32_t i) const
 {
 	const uint32_t N_nbrs = nbrCountFR_[i];
@@ -422,74 +422,74 @@ NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU::FR(
 	return NeighborSpan{ out.data(), N_nbrs };
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountFF(
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountFF(
 	const uint32_t i) const
 {
 	return nbrCountFF_[i];
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountFB(
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountFB(
 	const uint32_t i) const
 {
 	return nbrCountFB_[i];
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountFR(
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountFR(
 	const uint32_t i) const
 {
 	return nbrCountFR_[i];
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountRF(
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRF(
 	const uint32_t i) const
 {
 	return nbrCountRF_[i];
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountRB(
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRB(
 	const uint32_t i) const
 {
 	return nbrCountRB_[i];
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountRR(
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRR(
 	const uint32_t i) const
 {
 	return nbrCountRR_[i];
 }
 
-const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsFF() const noexcept
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountsFF() const noexcept
 {
 	return nbrCountFF_.data();
 }
 
-const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsFB() const noexcept
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountsFB() const noexcept
 {
 	return nbrCountFB_.data();
 }
 
-const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsFR() const noexcept
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountsFR() const noexcept
 {
 	return nbrCountFR_.data();
 }
 
-const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsRF() const noexcept
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountsRF() const noexcept
 {
 	return nbrCountRF_.data();
 }
 
-const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsRB() const noexcept
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountsRB() const noexcept
 {
 	return nbrCountRB_.data();
 }
 
-const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU::CountsRR() const noexcept
+const SELLNeighborCount* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountsRR() const noexcept
 {
 	return nbrCountRR_.data();
 }
 
 Mem::ParticleClassMemUsage
-NeighborLists_ChunkedSELL_AdaptCompress_CPU::GetMemUsage() const
+NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::GetMemUsage() const
 {
 	Mem::MemUsage usageF{};
 	Mem::MemUsage usageB{};
@@ -561,18 +561,18 @@ NeighborLists_ChunkedSELL_AdaptCompress_CPU::GetMemUsage() const
 	return { usageF, usageB, usageR };
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkNumTotal() const noexcept
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::ChunkNumTotal() const noexcept
 {
 	return ChunkNumTotal(N_F_);
 }
 
-ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::FFChunkWrite(
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FFChunkWrite(
 	const uint32_t chunk) noexcept
 {
 	return MakeWriteSpanFF(chunk);
 }
 
-ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::FBChunkWrite(
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FBChunkWrite(
 	const uint32_t chunk) noexcept
 {
 	return MakeWriteSpan(chunk, N_F_,
@@ -580,7 +580,7 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::FBChu
 		nbrChunkOffsetsFB_, nbrList16FB_, nbrList32FB_);
 }
 
-ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::FRChunkWrite(
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FRChunkWrite(
 	const uint32_t chunk) noexcept
 {
 	return MakeWriteSpan(chunk, N_F_,
@@ -588,12 +588,12 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::FRChu
 		nbrChunkOffsetsFR_, nbrList16FR_, nbrList32FR_);
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkNumTotalRigid() const noexcept
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::ChunkNumTotalRigid() const noexcept
 {
 	return ChunkNumTotal(N_R_);
 }
 
-ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::RFChunkWrite(
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RFChunkWrite(
 	const uint32_t chunk) noexcept
 {
 	return MakeWriteSpan(chunk, N_R_,
@@ -601,7 +601,7 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::RFChu
 		nbrChunkOffsetsRF_, nbrList16RF_, nbrList32RF_);
 }
 
-ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::RBChunkWrite(
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RBChunkWrite(
 	const uint32_t chunk) noexcept
 {
 	return MakeWriteSpan(chunk, N_R_,
@@ -609,7 +609,7 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::RBChu
 		nbrChunkOffsetsRB_, nbrList16RB_, nbrList32RB_);
 }
 
-ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::RRChunkWrite(
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RRChunkWrite(
 	const uint32_t chunk) noexcept
 {
 	return MakeWriteSpan(chunk, N_R_,
@@ -617,7 +617,7 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::RRChu
 		nbrChunkOffsetsRR_, nbrList16RR_, nbrList32RR_);
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishFFChunkWrite(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FinishFFChunkWrite(
 	const uint32_t chunk, const uint32_t* writtenCounts)
 {
 	const uint32_t begin = ChunkBegin(chunk);
@@ -662,42 +662,42 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishFFChunkWrite(
 	}
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishFBChunkWrite(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FinishFBChunkWrite(
 	const uint32_t chunk, const uint32_t* writtenCounts)
 {
 	FinishChunkWrite(FBChunkWrite(chunk), writtenCounts,
 		"Count and fill query mismatch in compressed chunked SELL FB neighbor storage.");
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishFRChunkWrite(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FinishFRChunkWrite(
 	const uint32_t chunk, const uint32_t* writtenCounts)
 {
 	FinishChunkWrite(FRChunkWrite(chunk), writtenCounts,
 		"Count and fill query mismatch in compressed chunked SELL FR neighbor storage.");
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishRFChunkWrite(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FinishRFChunkWrite(
 	const uint32_t chunk, const uint32_t* writtenCounts)
 {
 	FinishChunkWrite(RFChunkWrite(chunk), writtenCounts,
 		"Count and fill query mismatch in compressed chunked SELL RF neighbor storage.");
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishRBChunkWrite(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FinishRBChunkWrite(
 	const uint32_t chunk, const uint32_t* writtenCounts)
 {
 	FinishChunkWrite(RBChunkWrite(chunk), writtenCounts,
 		"Count and fill query mismatch in compressed chunked SELL RB neighbor storage.");
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishRRChunkWrite(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FinishRRChunkWrite(
 	const uint32_t chunk, const uint32_t* writtenCounts)
 {
 	FinishChunkWrite(RRChunkWrite(chunk), writtenCounts,
 		"Count and fill query mismatch in compressed chunked SELL RR neighbor storage.");
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishChunkWrite(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FinishChunkWrite(
 	ChunkedSELLNeighborSpan_Write chunkSpan, const uint32_t* writtenCounts,
 	[[maybe_unused]] const char* mismatchMsg)
 {
@@ -733,25 +733,25 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinishChunkWrite(
 	}
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkOfParticle(
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::ChunkOfParticle(
 	const uint32_t i) noexcept
 {
 	return i / chunkWidth;
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::LaneOfParticle(
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::LaneOfParticle(
 	const uint32_t i) noexcept
 {
 	return i % chunkWidth;
 }
 
-uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkNumTotal(
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::ChunkNumTotal(
 	const uint32_t N_sources) noexcept
 {
 	return (N_sources == 0u) ? 0u : ((N_sources - 1u) / chunkWidth) + 1u;
 }
 
-SELLChunkFormat NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChooseChunkFormat(
+SELLChunkFormat NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::ChooseChunkFormat(
 	const uint32_t pitch, const uint32_t minRef, const uint32_t maxRef) noexcept
 {
 	if (pitch == 0u || minRef == std::numeric_limits<uint32_t>::max() || maxRef < minRef)
@@ -764,7 +764,7 @@ SELLChunkFormat NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChooseChunkFormat(
 	return SELLChunkFormat::Abs32;
 }
 
-bool NeighborLists_ChunkedSELL_AdaptCompress_CPU::SplitDictDelta16x2(
+bool NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::SplitDictDelta16x2(
 	const ChunkedSELLNeighborCountResult& counts, uint32_t& N_dictLow, uint32_t& baseIdx2) noexcept
 {
 	// all neighbors within uint16 reach of the lowest one form the low group
@@ -786,13 +786,13 @@ bool NeighborLists_ChunkedSELL_AdaptCompress_CPU::SplitDictDelta16x2(
 	return counts.maxRef - baseIdx2 <= 0xffffu;
 }
 
-uint64_t NeighborLists_ChunkedSELL_AdaptCompress_CPU::ChunkStorageSize(
+uint64_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::ChunkStorageSize(
 	const uint32_t pitch) noexcept
 {
 	return static_cast<uint64_t>(pitch) * chunkWidth;
 }
 
-ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeWriteSpanFF(
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::MakeWriteSpanFF(
 	const uint32_t chunk) noexcept
 {
 	const uint32_t begin = ChunkBegin(chunk);
@@ -823,7 +823,7 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeW
 	};
 }
 
-ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeWriteSpan(
+ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::MakeWriteSpan(
 	const uint32_t chunk, const uint32_t N_sources,
 	const std::vector<SELLNeighborCount>& nbrCount,
 	const std::vector<SELLNeighborCount>& nbrChunkMaxCount,
@@ -852,7 +852,7 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU::MakeW
 	};
 }
 
-void NeighborLists_ChunkedSELL_AdaptCompress_CPU::FinalizeChunkStorage(
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FinalizeChunkStorage(
 	const uint32_t N_sources,
 	const std::vector<SELLNeighborCount>& nbrChunkMaxCount,
 	const std::vector<SELLChunkFormat>& nbrChunkFormat,

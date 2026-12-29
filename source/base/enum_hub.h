@@ -17,16 +17,16 @@ namespace Base
 
 	enum class BackendType : uint8_t
 	{
-		CPU,                // 0
-		GPU                 // 1
+		CPU_SIMD,           // 0
+		GPU_CUDA            // 1
 	};
 	constexpr const char* ToCString(BackendType v) noexcept
 	{
 		switch (v)
 		{
-		case BackendType::CPU:
+		case BackendType::CPU_SIMD:
 			return "CPU";
-		case BackendType::GPU:
+		case BackendType::GPU_CUDA:
 			return "GPU";
 		}
 		return "BackendType::<unknown>";

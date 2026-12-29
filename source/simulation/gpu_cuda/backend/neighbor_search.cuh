@@ -6,7 +6,7 @@
 
 // internal
 #include "common.cuh"
-#include "gpu_backend.h"
+#include "gpu_cuda_backend.h"
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/cell_frame.h"
 
@@ -14,11 +14,11 @@
 
 namespace Sim
 {
-	class NeighborSearch_CellLinkedList_Compact_GPU
+	class NeighborSearch_CellLinkedList_Compact_GPU_CUDA
 	{
 	public:
 
-		explicit NeighborSearch_CellLinkedList_Compact_GPU(SimBackend_GPU& backend)
+		explicit NeighborSearch_CellLinkedList_Compact_GPU_CUDA(SimBackend_GPU_CUDA& backend)
 			: be_{ backend } {}
 
 		void Init();
@@ -55,7 +55,7 @@ namespace Sim
 		static constexpr uint32_t N_CELL_PREFIX_BITS = 20;
 		static constexpr uint32_t N_CELL_PREFIX_BUCKETS = 1u << N_CELL_PREFIX_BITS;
 
-		SimBackend_GPU& be_;
+		SimBackend_GPU_CUDA& be_;
 
 		// grid metadata
 		float cellSize_ = 0.0f;

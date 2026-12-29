@@ -1,4 +1,4 @@
-// gpu_backend_dist.cpp
+// gpu_cuda_backend_dist.cpp
 
 // external
 #include <algorithm>
@@ -13,9 +13,9 @@
 
 // internal
 #include "source/base/helpers.h"
-#include "source/simulation/GPU/gpu_utils.h"
-#include "source/simulation/GPU/backend/gpu_backend.h"
-#include "source/simulation/GPU/backend/neighbor_search.cuh"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
+#include "source/simulation/gpu_cuda/backend/gpu_cuda_backend.h"
+#include "source/simulation/gpu_cuda/backend/neighbor_search.cuh"
 #include "source/simulation/distributed/domain_decomp.h"
 #include "source/simulation/distributed/fluid_solver_sync_lists.h"
 #include "source/simulation/distributed/particle_routing.h"
@@ -125,7 +125,7 @@ GPU::DomainDecompLookupDevice DomainDecompLookupDeviceData::Upload(
 	};
 }
 
-Sync::FluidConstView SimBackend_GPU::GetFluidParticleView() const
+Sync::FluidConstView SimBackend_GPU_CUDA::GetFluidParticleView() const
 {
 	auto& F = h_viewParticlesF_;
 	F.resizeAll(N_F_);
@@ -147,7 +147,7 @@ Sync::FluidConstView SimBackend_GPU::GetFluidParticleView() const
 	};
 }
 
-Sync::BoundaryConstView SimBackend_GPU::GetBoundaryParticleView() const
+Sync::BoundaryConstView SimBackend_GPU_CUDA::GetBoundaryParticleView() const
 {
 	auto& B = h_viewParticlesB_;
 	B.resizeAll(N_B_);
@@ -164,7 +164,7 @@ Sync::BoundaryConstView SimBackend_GPU::GetBoundaryParticleView() const
 	};
 }
 
-Sync::RigidConstView SimBackend_GPU::GetRigidParticleView() const
+Sync::RigidConstView SimBackend_GPU_CUDA::GetRigidParticleView() const
 {
 	auto& R = h_viewParticlesR_;
 	R.resizeAll(N_R_);
@@ -182,7 +182,7 @@ Sync::RigidConstView SimBackend_GPU::GetRigidParticleView() const
 	};
 }
 
-Sync::ParticlePositionConstView SimBackend_GPU::GetRigidParticleWorldPositionView() const
+Sync::ParticlePositionConstView SimBackend_GPU_CUDA::GetRigidParticleWorldPositionView() const
 {
 	h_xPosViewR_.resize(N_R_);
 	h_yPosViewR_.resize(N_R_);
@@ -198,7 +198,7 @@ Sync::ParticlePositionConstView SimBackend_GPU::GetRigidParticleWorldPositionVie
 	return { h_xPosViewR_, h_yPosViewR_, h_zPosViewR_ };
 }
 
-void SimBackend_GPU::SetDomainDecomp(
+void SimBackend_GPU_CUDA::SetDomainDecomp(
 	const Dist::IDomainDecomp& domainDecomp,
 	const int rank, const int N_ranks)
 {
@@ -212,7 +212,7 @@ void SimBackend_GPU::SetDomainDecomp(
 	innerExtentAABB_ = Dist::InnerExtentAABB(domainDecomp, rank);
 }
 
-bool SimBackend_GPU::RouteOwnedFluidParticles(
+bool SimBackend_GPU_CUDA::RouteOwnedFluidParticles(
 	const uint32_t N_ownedF, const uint32_t N_localF,
 	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
@@ -228,7 +228,7 @@ bool SimBackend_GPU::RouteOwnedFluidParticles(
 		redistPayloadsF_, N_particles_ByRouteBucket, "Fluid", failMsg);
 }
 
-bool SimBackend_GPU::RouteOwnedBoundaryParticles(
+bool SimBackend_GPU_CUDA::RouteOwnedBoundaryParticles(
 	const uint32_t N_ownedB, const uint32_t N_localB,
 	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
@@ -244,7 +244,7 @@ bool SimBackend_GPU::RouteOwnedBoundaryParticles(
 		redistPayloadsB_, N_particles_ByRouteBucket, "Boundary", failMsg);
 }
 
-bool SimBackend_GPU::RouteOwnedRigidParticles(
+bool SimBackend_GPU_CUDA::RouteOwnedRigidParticles(
 	const uint32_t N_ownedR, const uint32_t N_localR,
 	const std::span<uint32_t> N_particles_ByRouteBucket,
 	std::string* failMsg)
@@ -265,7 +265,7 @@ bool SimBackend_GPU::RouteOwnedRigidParticles(
 		redistPayloadsR_, N_particles_ByRouteBucket, "Rigid", failMsg);
 }
 
-bool SimBackend_GPU::RouteOwnedParticlesOnDevice(
+bool SimBackend_GPU_CUDA::RouteOwnedParticlesOnDevice(
 	const float* xPos, const float* yPos, const float* zPos,
 	const uint32_t N_owned,
 	PayloadSegmentDeviceStorage& payloads,
@@ -434,7 +434,7 @@ PayloadSegmentBytes PayloadSegmentDeviceStorage::RecvSegment(
 	};
 }
 
-void SimBackend_GPU::PackFluidRedistributionPayloads()
+void SimBackend_GPU_CUDA::PackFluidRedistributionPayloads()
 {
 	PayloadSegmentDeviceStorage& payloads = redistPayloadsF_;
 	const uint32_t N_total = payloads.ReserveSends(particleFieldExtraAllocCapacityPct_, stream_);
@@ -452,25 +452,25 @@ void SimBackend_GPU::PackFluidRedistributionPayloads()
 	GPU::StreamSync(stream_);
 }
 
-void SimBackend_GPU::ReserveFluidRedistributionReceives(
+void SimBackend_GPU_CUDA::ReserveFluidRedistributionReceives(
 	const std::span<const uint32_t> N_particles_BySegment)
 {
 	redistPayloadsF_.ReserveReceives(N_particles_BySegment, particleFieldExtraAllocCapacityPct_, stream_);
 }
 
-PayloadSegmentBytes SimBackend_GPU::GetFluidRedistributionSendSegment(
+PayloadSegmentBytes SimBackend_GPU_CUDA::GetFluidRedistributionSendSegment(
 	const uint32_t segmentIdx)
 {
 	return redistPayloadsF_.SendSegment(segmentIdx);
 }
 
-PayloadSegmentBytes SimBackend_GPU::GetFluidRedistributionRecvSegment(
+PayloadSegmentBytes SimBackend_GPU_CUDA::GetFluidRedistributionRecvSegment(
 	const uint32_t segmentIdx)
 {
 	return redistPayloadsF_.RecvSegment(segmentIdx);
 }
 
-void SimBackend_GPU::PackBoundaryRedistributionPayloads()
+void SimBackend_GPU_CUDA::PackBoundaryRedistributionPayloads()
 {
 	PayloadSegmentDeviceStorage& payloads = redistPayloadsB_;
 	const uint32_t N_total = payloads.ReserveSends(particleFieldExtraAllocCapacityPct_, stream_);
@@ -487,25 +487,25 @@ void SimBackend_GPU::PackBoundaryRedistributionPayloads()
 	GPU::StreamSync(stream_);
 }
 
-void SimBackend_GPU::ReserveBoundaryRedistributionReceives(
+void SimBackend_GPU_CUDA::ReserveBoundaryRedistributionReceives(
 	const std::span<const uint32_t> N_particles_BySegment)
 {
 	redistPayloadsB_.ReserveReceives(N_particles_BySegment, particleFieldExtraAllocCapacityPct_, stream_);
 }
 
-PayloadSegmentBytes SimBackend_GPU::GetBoundaryRedistributionSendSegment(
+PayloadSegmentBytes SimBackend_GPU_CUDA::GetBoundaryRedistributionSendSegment(
 	const uint32_t segmentIdx)
 {
 	return redistPayloadsB_.SendSegment(segmentIdx);
 }
 
-PayloadSegmentBytes SimBackend_GPU::GetBoundaryRedistributionRecvSegment(
+PayloadSegmentBytes SimBackend_GPU_CUDA::GetBoundaryRedistributionRecvSegment(
 	const uint32_t segmentIdx)
 {
 	return redistPayloadsB_.RecvSegment(segmentIdx);
 }
 
-void SimBackend_GPU::PackRigidRedistributionPayloads()
+void SimBackend_GPU_CUDA::PackRigidRedistributionPayloads()
 {
 	PayloadSegmentDeviceStorage& payloads = redistPayloadsR_;
 	const uint32_t N_total = payloads.ReserveSends(particleFieldExtraAllocCapacityPct_, stream_);
@@ -523,25 +523,25 @@ void SimBackend_GPU::PackRigidRedistributionPayloads()
 	GPU::StreamSync(stream_);
 }
 
-void SimBackend_GPU::ReserveRigidRedistributionReceives(
+void SimBackend_GPU_CUDA::ReserveRigidRedistributionReceives(
 	const std::span<const uint32_t> N_particles_BySegment)
 {
 	redistPayloadsR_.ReserveReceives(N_particles_BySegment, particleFieldExtraAllocCapacityPct_, stream_);
 }
 
-PayloadSegmentBytes SimBackend_GPU::GetRigidRedistributionSendSegment(
+PayloadSegmentBytes SimBackend_GPU_CUDA::GetRigidRedistributionSendSegment(
 	const uint32_t segmentIdx)
 {
 	return redistPayloadsR_.SendSegment(segmentIdx);
 }
 
-PayloadSegmentBytes SimBackend_GPU::GetRigidRedistributionRecvSegment(
+PayloadSegmentBytes SimBackend_GPU_CUDA::GetRigidRedistributionRecvSegment(
 	const uint32_t segmentIdx)
 {
 	return redistPayloadsR_.RecvSegment(segmentIdx);
 }
 
-void SimBackend_GPU::BuildOwnedRepartitionProfile(
+void SimBackend_GPU_CUDA::BuildOwnedRepartitionProfile(
 	const Dist::DomainDecompProfileBinning& binning,
 	const Dist::ParticleTypeWeights& weights,
 	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
@@ -569,7 +569,7 @@ void SimBackend_GPU::BuildOwnedRepartitionProfile(
 		binning, profile.ownedWeightByUnitR, "rigid");
 }
 
-void SimBackend_GPU::AccumulateRepartitionProfileOnDevice(
+void SimBackend_GPU_CUDA::AccumulateRepartitionProfileOnDevice(
 	const float* xPos, const float* yPos, const float* zPos,
 	const uint32_t N_owned,
 	const Dist::ParticleWeightView& weights,
@@ -594,7 +594,7 @@ void SimBackend_GPU::AccumulateRepartitionProfileOnDevice(
 	GPU::StreamSync(stream_);
 }
 
-void SimBackend_GPU::AccumulateOrbLevelProfile(
+void SimBackend_GPU_CUDA::AccumulateOrbLevelProfile(
 	const Dist::OrbLevelProfileQuery& query,
 	const uint32_t N_ownedF, const uint32_t N_ownedB, const uint32_t N_ownedR,
 	std::vector<uint64_t>& weightBySlotAxisBin)
@@ -668,7 +668,7 @@ void SimBackend_GPU::AccumulateOrbLevelProfile(
 	for (uint64_t bin = 0; bin != N_bins; bin++) { weightBySlotAxisBin[bin] += h_orbLevelWeightBySlotAxisBin_[bin]; }
 }
 
-void SimBackend_GPU::SumOwnedNeighborCounts(
+void SimBackend_GPU_CUDA::SumOwnedNeighborCounts(
 	const Dist::ParticleTypeWeights& weights,
 	const uint32_t N_ownedF, const uint32_t N_ownedR,
 	Dist::OwnedNeighborCountSums& sums)
@@ -688,7 +688,7 @@ void SimBackend_GPU::SumOwnedNeighborCounts(
 	if (weights.weightRR != 0) { sums.N_nbrsRR = GPU::Launch_SumNeighborCounts(d_nbrCountRR_.Data(), N_ownedR, stream_); }
 }
 
-void SimBackend_GPU::ApplyParticleRedistribution(
+void SimBackend_GPU_CUDA::ApplyParticleRedistribution(
 	const FluidRedistributionMutation& mutationF,
 	const BoundaryRedistributionMutation* mutationB,
 	const RigidRedistributionMutation& mutationR,
@@ -996,7 +996,7 @@ void SimBackend_GPU::ApplyParticleRedistribution(
 	GPU::StreamSync(stream_);
 }
 
-void SimBackend_GPU::CopyRigidBodyStateTo(
+void SimBackend_GPU_CUDA::CopyRigidBodyStateTo(
 	Sync::RigidBodies& rigidBodies) const
 {
 	rigidBodies.N_ = N_RB_;
@@ -1035,7 +1035,7 @@ void SimBackend_GPU::CopyRigidBodyStateTo(
 	GPU::StreamSync(stream_);
 }
 
-bool SimBackend_GPU::ApplyRigidBodyStateFrom(
+bool SimBackend_GPU_CUDA::ApplyRigidBodyStateFrom(
 	const Sync::RigidBodies& rigidBodies)
 {
 	const auto bodySizeValid = [&rigidBodies](const auto& values)
@@ -1098,7 +1098,7 @@ bool SimBackend_GPU::ApplyRigidBodyStateFrom(
 	return true;
 }
 
-bool SimBackend_GPU::ConfigureDistributedParticleLayout(
+bool SimBackend_GPU_CUDA::ConfigureDistributedParticleLayout(
 	const uint32_t N_ownedF,
 	const uint32_t N_ownedB,
 	const uint32_t N_ownedR)
@@ -1118,7 +1118,7 @@ bool SimBackend_GPU::ConfigureDistributedParticleLayout(
 	return true;
 }
 
-bool SimBackend_GPU::BuildFluidSolverSyncLists(
+bool SimBackend_GPU_CUDA::BuildFluidSolverSyncLists(
 	const Dist::FluidSolverSyncListInput& input,
 	Dist::FluidSolverSyncListOutput& output,
 	std::string* failMsg)
@@ -1274,7 +1274,7 @@ bool SimBackend_GPU::BuildFluidSolverSyncLists(
 	return true;
 }
 
-bool SimBackend_GPU::BuildFluidSolverSyncSideLists(
+bool SimBackend_GPU_CUDA::BuildFluidSolverSyncSideLists(
 	const uint32_t N_entries,
 	const uint32_t N_peers,
 	const bool isSendSide,
@@ -1324,7 +1324,7 @@ bool SimBackend_GPU::BuildFluidSolverSyncSideLists(
 	return true;
 }
 
-bool SimBackend_GPU::ConfigureDistributedStep(
+bool SimBackend_GPU_CUDA::ConfigureDistributedStep(
 	I_DistributedFluidSolverSync& distributedFluidSolverSync)
 {
 	if (!useDistributedParticleLayout_)
@@ -1338,7 +1338,7 @@ bool SimBackend_GPU::ConfigureDistributedStep(
 	return true;
 }
 
-bool SimBackend_GPU::GetRigidBodyForceTorque(
+bool SimBackend_GPU_CUDA::GetRigidBodyForceTorque(
 	RigidBodyForceTorque& dst) const
 {
 	dst.Resize(N_RB_);
@@ -1354,7 +1354,7 @@ bool SimBackend_GPU::GetRigidBodyForceTorque(
 	return true;
 }
 
-bool SimBackend_GPU::ApplyRigidBodyForceTorque(
+bool SimBackend_GPU_CUDA::ApplyRigidBodyForceTorque(
 	const RigidBodyForceTorque& forceTorque,
 	const float timeStep)
 {
@@ -1390,7 +1390,7 @@ bool SimBackend_GPU::ApplyRigidBodyForceTorque(
 	return true;
 }
 
-void SimBackend_GPU::ReserveFluidParticleFieldsForRedistribution()
+void SimBackend_GPU_CUDA::ReserveFluidParticleFieldsForRedistribution()
 {
 	const uint32_t N_reservedF = static_cast<uint32_t>(Sim::CheckedCapacityWithSlack(
 		N_F_,
@@ -1416,7 +1416,7 @@ void SimBackend_GPU::ReserveFluidParticleFieldsForRedistribution()
 	ReserveParticleFieldWithExtra(d_densityF_, N_reservedF, N_F_, 0.0f, stream_);
 }
 
-void SimBackend_GPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(
+void SimBackend_GPU_CUDA::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs(
 	const bool computeFirstHaloLayerPressAcc)
 {
 	if (!useDistributedStepWork_) { return; }
@@ -1450,7 +1450,7 @@ void SimBackend_GPU::ApplyLastParticleReOrderToDistributedFluidParticleLocalIdxs
 	d_newFluidLocalIdx_FromOldLocalIdx_ = nullptr;
 }
 
-void SimBackend_GPU::BuildDistributedSolverChunkIdxs(
+void SimBackend_GPU_CUDA::BuildDistributedSolverChunkIdxs(
 	const bool computeFirstHaloLayerPressAcc)
 {
 	const uint32_t N_chunks = GPU::SellChunkNumTotal(N_F_);
@@ -1482,7 +1482,7 @@ void SimBackend_GPU::BuildDistributedSolverChunkIdxs(
 		N_outerFluidChunks_, N_innerFluidChunks_);
 }
 
-void SimBackend_GPU::BeginFluidFieldSync(
+void SimBackend_GPU_CUDA::BeginFluidFieldSync(
 	const std::array<float*, 3>& fields,
 	const uint32_t N_fields,
 	const Base::DistHaloMode haloExtent,
@@ -1519,7 +1519,7 @@ void SimBackend_GPU::BeginFluidFieldSync(
 	benchmarksTracker_.StopBench(Bench::BenchOp::Dist_HaloFieldExchange);
 }
 
-void SimBackend_GPU::EndFluidFieldSync(const Bench::BenchOp innerOp)
+void SimBackend_GPU_CUDA::EndFluidFieldSync(const Bench::BenchOp innerOp)
 {
 	const auto wallBegin = std::chrono::steady_clock::now();
 	GPU::Check(cudaEventRecord(solverSyncInnerEnd_, stream_), "cudaEventRecord()");
@@ -1556,7 +1556,7 @@ void SimBackend_GPU::EndFluidFieldSync(const Bench::BenchOp innerOp)
 		std::chrono::duration_cast<std::chrono::nanoseconds>(mpiEnd - wallBegin - overlap).count()));
 }
 
-void SimBackend_GPU::SynchronizeFluidParticleFlagsToHalos(
+void SimBackend_GPU_CUDA::SynchronizeFluidParticleFlagsToHalos(
 	uint8_t* const d_flags,
 	uint8_t* const d_payloadScratch,
 	const Base::DistHaloMode haloExtent,

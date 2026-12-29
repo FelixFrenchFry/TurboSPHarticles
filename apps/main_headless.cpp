@@ -12,7 +12,7 @@
 #include "source/simulation/core/diagnostics.h"
 #include "source/simulation/core/parameters_sim.h"
 #include "source/simulation/core/simulation.h"
-#include "source/simulation/CPU/simd.h"
+#include "source/simulation/cpu_simd/simd.h"
 
 
 

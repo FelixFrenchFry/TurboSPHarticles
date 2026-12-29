@@ -11,13 +11,13 @@
 #include <vector>
 
 // internal
-#include "source/simulation/CPU/backend/neighbor_lists.h"
+#include "source/simulation/cpu_simd/backend/neighbor_lists.h"
 
 
 
 namespace
 {
-	using NeighborLists = Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU;
+	using NeighborLists = Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD;
 
 	// categories follow the public interface order: FF, FB, FR, RF, RB, RR
 	using NeighborData = std::array<std::vector<std::vector<uint32_t>>, 6>;

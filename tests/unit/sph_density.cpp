@@ -16,7 +16,7 @@
 #include <vector>
 
 // internal
-#include "source/simulation/CPU/backend/sph_solver.h"
+#include "source/simulation/cpu_simd/backend/sph_solver.h"
 #include "source/simulation/core/solver_constants.h"
 
 
@@ -33,7 +33,7 @@ namespace
 	using DensityScene = std::array<DensityParticles, 3>;
 	using DensityNeighbors = std::array<std::vector<std::vector<uint32_t>>, 3>;
 	constexpr float untouchedDensity = -12345.0f;
-	using NeighborLists = Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU;
+	using NeighborLists = Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD;
 	constexpr std::array writeChunks{
 		&NeighborLists::FFChunkWrite, &NeighborLists::FBChunkWrite,
 		&NeighborLists::FRChunkWrite };

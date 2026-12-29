@@ -157,12 +157,12 @@ file(GLOB_RECURSE SRC_EVAL CONFIGURE_DEPENDS "source/eval/*.cpp")
 file(GLOB_RECURSE SRC_SIM_CORE CONFIGURE_DEPENDS "source/simulation/core/*.cpp")
 file(GLOB_RECURSE SRC_SIM_SCENE CONFIGURE_DEPENDS "source/simulation/scene/*.cpp")
 file(GLOB_RECURSE SRC_SIM_SYNC CONFIGURE_DEPENDS "source/simulation/sync/*.cpp")
-file(GLOB_RECURSE SRC_SIM_CPU CONFIGURE_DEPENDS "source/simulation/CPU/*.cpp")
+file(GLOB_RECURSE SRC_SIM_CPU_SIMD CONFIGURE_DEPENDS "source/simulation/cpu_simd/*.cpp")
 
 if(ENABLE_CUDA)
-    file(GLOB_RECURSE SRC_SIM_GPU CONFIGURE_DEPENDS
-        "source/simulation/GPU/*.cpp"
-        "source/simulation/GPU/*.cu")
+    file(GLOB_RECURSE SRC_SIM_GPU_CUDA CONFIGURE_DEPENDS
+        "source/simulation/gpu_cuda/*.cpp"
+        "source/simulation/gpu_cuda/*.cu")
 endif()
 
 if(ENABLE_VIS)
@@ -265,8 +265,8 @@ add_library(TSP_H STATIC
     ${SRC_BASE}
     ${SRC_EVAL}
     ${SRC_SIM_CORE}
-    ${SRC_SIM_CPU}
-    $<$<BOOL:${ENABLE_CUDA}>:${SRC_SIM_GPU}>
+    ${SRC_SIM_CPU_SIMD}
+    $<$<BOOL:${ENABLE_CUDA}>:${SRC_SIM_GPU_CUDA}>
     ${SRC_SIM_SCENE}
     ${SRC_SIM_SYNC}
 )
@@ -309,7 +309,7 @@ if(ENABLE_CUDA)
     endif()
 endif()
 
-if(ENABLE_CUDA AND SRC_SIM_GPU)
+if(ENABLE_CUDA AND SRC_SIM_GPU_CUDA)
     set_target_properties(TSP_H PROPERTIES
         CUDA_SEPARABLE_COMPILATION OFF
         POSITION_INDEPENDENT_CODE ON

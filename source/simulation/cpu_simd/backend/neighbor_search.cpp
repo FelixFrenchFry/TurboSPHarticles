@@ -22,11 +22,11 @@
 #include <vector>
 
 // internal
-#include "cpu_backend.h"
+#include "cpu_simd_backend.h"
 #include "neighbor_lists.h"
 #include "neighbor_search.h"
 #include "source/base/helpers.h"
-#include "source/simulation/CPU/simd.h"
+#include "source/simulation/cpu_simd/simd.h"
 
 #if defined(_MSC_VER)
 #define RESTRICT __restrict
@@ -652,7 +652,7 @@ namespace
 
 } // namespace anonymous
 
-void NeighborSearch_CellLinkedList_Compact_CPU::Init()
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Init()
 {
 	cellSize_ = 0.0f;
 	cellSizeInv_ = 0.0f;
@@ -694,7 +694,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Init()
 	compactCellBuildScratch_.chunkData.clear();
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& params)
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Construct(const SimParams& params)
 {
 	const uint32_t N_F = be_.N_F_;
 	const uint32_t N_B = be_.N_B_;
@@ -880,7 +880,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Construct(const SimParams& param
 	BuildCellBlockGrid();
 }
 
-inline uint32_t NeighborSearch_CellLinkedList_Compact_CPU::FindBlockSlot(const uint64_t block) const noexcept
+inline uint32_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::FindBlockSlot(const uint64_t block) const noexcept
 {
 	const BlockWord& word = blockWords_[block / 64u];
 	const uint64_t blockBit = 1ull << (block % 64u);
@@ -889,7 +889,7 @@ inline uint32_t NeighborSearch_CellLinkedList_Compact_CPU::FindBlockSlot(const u
 	return word.slotBase + static_cast<uint32_t>(std::popcount(word.occupiedBits & (blockBit - 1u)));
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::BuildCellBlockGrid()
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::BuildCellBlockGrid()
 {
 	constexpr uint32_t blockMask = (1u << N_CELL_BLOCK_BITS) - 1u;
 	N_blocksX_ = (cellFrame_.N_dimX + blockMask) >> N_CELL_BLOCK_BITS;
@@ -1054,7 +1054,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::BuildCellBlockGrid()
 		tbb::auto_partitioner{});
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::GatherBoxQueryRanges(
 	const int cxBegin, const int cxEnd,
 	const int cyBegin, const int cyEnd,
 	const int czBegin, const int czEnd,
@@ -1127,7 +1127,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherBoxQueryRanges(
 	}
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::GatherCellQueryRanges(
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::GatherCellQueryRanges(
 	const int cx,
 	const int cy,
 	const int cz,
@@ -1159,7 +1159,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherCellQueryRanges(
 		rangesF, rangesB, rangesR);
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::GatherChunkQueryRanges(
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::GatherChunkQueryRanges(
 	const uint32_t begin,
 	const uint32_t end,
 	const std::span<const uint64_t> cellIds,
@@ -1247,7 +1247,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::GatherChunkQueryRanges(
 	MergeCellRanges(rangesR);
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& params)
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query_Count(const SimParams& params)
 {
 	{
 		const float kernelRadiusSqu = params.kernelRadiusSqu;
@@ -1618,7 +1618,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Count(const SimParams& par
 	}
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& params)
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query_Fill(const SimParams& params)
 {
 	{
 		const float kernelRadiusSqu = params.kernelRadiusSqu;
@@ -1935,22 +1935,22 @@ void NeighborSearch_CellLinkedList_Compact_CPU::Query_Fill(const SimParams& para
 	}
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::DataReOrder(const SimParams& params)
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::DataReOrder(const SimParams& params)
 {
 	ReOrderParticleData(params, true);
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::DataReOrder_SolverStep(const SimParams& params)
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::DataReOrder_SolverStep(const SimParams& params)
 {
 	ReOrderParticleData(params, false);
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::ReserveFluidParticleIdScratch(const uint32_t N_reservedF)
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::ReserveFluidParticleIdScratch(const uint32_t N_reservedF)
 {
 	Base::ReserveScratchVector(compactCellBuildScratch_.cellIds, N_reservedF);
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::ReOrderParticleData(
 	const SimParams& params,
 	const bool permuteSolverFields)
 {
@@ -2279,7 +2279,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::ReOrderParticleData(
 	cellIdsMatchCurrentParticleOrder_ = true;
 }
 
-bool NeighborSearch_CellLinkedList_Compact_CPU::TryGetLastParticleReOrder(
+bool NeighborSearch_CellLinkedList_Compact_CPU_SIMD::TryGetLastParticleReOrder(
 	std::span<const uint32_t>& oldFluidLocalIdx_FromNewLocalIdx,
 	std::span<const uint32_t>& oldBoundaryLocalIdx_FromNewLocalIdx) const
 {
@@ -2291,7 +2291,7 @@ bool NeighborSearch_CellLinkedList_Compact_CPU::TryGetLastParticleReOrder(
 	return true;
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::OrderFluidCellRunsAlongCurve(
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::OrderFluidCellRunsAlongCurve(
 	const std::span<const uint64_t> cellIdsF,
 	const std::span<const uint32_t> particleOrderF,
 	const std::span<uint32_t> orderedParticleOrderF) const
@@ -2400,7 +2400,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::OrderFluidCellRunsAlongCurve(
 	);
 }
 
-Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_CPU::GetMemUsage() const
+Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_CPU_SIMD::GetMemUsage() const
 {
 	Mem::MemUsage usageF{};
 	Mem::MemUsage usageB{};
@@ -2440,7 +2440,7 @@ Mem::ParticleClassMemUsage NeighborSearch_CellLinkedList_Compact_CPU::GetMemUsag
 	return { usageF, usageB, usageR };
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU::UpdateCellFrame()
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::UpdateCellFrame()
 {
 	const uint32_t N_F = be_.N_F_;
 	const uint32_t N_B = be_.N_B_;
@@ -2546,7 +2546,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU::UpdateCellFrame()
 	cellFrameValid_ = true;
 }
 
-inline bool NeighborSearch_CellLinkedList_Compact_CPU::IsInsideSimDomain(
+inline bool NeighborSearch_CellLinkedList_Compact_CPU_SIMD::IsInsideSimDomain(
 	const float x, const float y, const float z) const noexcept
 {
 	const glm::vec3& min = be_.simDomainMin_;
@@ -2558,7 +2558,7 @@ inline bool NeighborSearch_CellLinkedList_Compact_CPU::IsInsideSimDomain(
 		&& z >= min.z && z <= max.z;
 }
 
-inline bool NeighborSearch_CellLinkedList_Compact_CPU::IsInsideCellFrame(
+inline bool NeighborSearch_CellLinkedList_Compact_CPU_SIMD::IsInsideCellFrame(
 	int cx, int cy, int cz) const noexcept
 {
 	const int lx = cx - static_cast<int>(cellFrame_.cellOrigX);
@@ -2570,7 +2570,7 @@ inline bool NeighborSearch_CellLinkedList_Compact_CPU::IsInsideCellFrame(
 		&& lz >= 0 && lz < static_cast<int>(cellFrame_.N_dimZ);
 }
 
-inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapToCellId_Morton(
+inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapToCellId_Morton(
 	int cx, int cy, int cz) const noexcept
 {
 	// shift to local cell frame
@@ -2596,7 +2596,7 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapToCellId_Morton(
 }
 
 // local cell coordinates of a Morton cell ID (inverse of MapToCellId_Morton)
-inline void NeighborSearch_CellLinkedList_Compact_CPU::MapCellIdToLocal_Morton(
+inline void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapCellIdToLocal_Morton(
 	const uint64_t cellId, uint32_t& lx, uint32_t& ly, uint32_t& lz) noexcept
 {
 	lx = CompactBitsWithGaps_60to20(cellId);
@@ -2604,7 +2604,7 @@ inline void NeighborSearch_CellLinkedList_Compact_CPU::MapCellIdToLocal_Morton(
 	lz = CompactBitsWithGaps_60to20(cellId >> 2);
 }
 
-inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapToCellId_Hilbert(
+inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapToCellId_Hilbert(
 	int cx, int cy, int cz) const noexcept
 {
 	// shift to local cell frame
@@ -2620,7 +2620,7 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapToCellId_Hilbert(
 }
 
 // cell index along the 3D Hilbert curve over the cube around the frame (as many bits as the Morton IDs)
-inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapLocalToCellId_Hilbert(
+inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapLocalToCellId_Hilbert(
 	const uint32_t lx, const uint32_t ly, const uint32_t lz) const noexcept
 {
 	const auto Octant = [lx, ly, lz](const uint32_t level)
@@ -2673,7 +2673,7 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::MapLocalToCellId_Hilb
 }
 
 // local cell coordinates of a Hilbert cell index (inverse of MapLocalToCellId_Hilbert)
-inline void NeighborSearch_CellLinkedList_Compact_CPU::MapCellIdToLocal_Hilbert(
+inline void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapCellIdToLocal_Hilbert(
 	const uint64_t cellId, uint32_t& lx, uint32_t& ly, uint32_t& lz) const noexcept
 {
 	const int N_levels = static_cast<int>(MortonCellIdBits(cellFrame_) / 3u);
@@ -2719,7 +2719,7 @@ inline void NeighborSearch_CellLinkedList_Compact_CPU::MapCellIdToLocal_Hilbert(
 	}
 }
 
-inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::SpreadBitsWithGaps_20to60(uint32_t v) noexcept
+inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::SpreadBitsWithGaps_20to60(uint32_t v) noexcept
 {
 	uint64_t x = static_cast<uint64_t>(v & (N_MAX_CELL_FRAME_AXIS_CELLS - 1u));
 
@@ -2735,7 +2735,7 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU::SpreadBitsWithGaps_20
 }
 
 // gathers every third bit of x into the lower 20 bits (inverse of SpreadBitsWithGaps_20to60)
-inline uint32_t NeighborSearch_CellLinkedList_Compact_CPU::CompactBitsWithGaps_60to20(uint64_t x) noexcept
+inline uint32_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::CompactBitsWithGaps_60to20(uint64_t x) noexcept
 {
 	x &= 0x1249249249249249ULL;
 	x = (x | (x >> 2)) & 0x10c30c30c30c30c3ULL;

@@ -23,8 +23,8 @@
 // internal
 #include "source/simulation/distributed/domain_decomp_host_device.h"
 #include "source/simulation/distributed/layouts/sfc_hilbert_cells.h"
-#include "source/simulation/GPU/backend/common.cuh"
-#include "source/simulation/GPU/gpu_utils.h"
+#include "source/simulation/gpu_cuda/backend/common.cuh"
+#include "source/simulation/gpu_cuda/gpu_utils.h"
 #include "dist_kernels.cuh"
 
 
