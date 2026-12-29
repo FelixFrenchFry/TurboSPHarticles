@@ -9,7 +9,6 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
-#include <type_traits>
 #include <vector>
 #include <boost/container/small_vector.hpp>
 #include <tbb/enumerable_thread_specific.h>
@@ -45,10 +44,7 @@ namespace Sim
 	// max distinct neighbors of a dict chunk
 	static constexpr uint32_t N_SELL_DICT_SIZE_MAX = 256;
 
-	// one bit per SIMD lane, set for the lanes that have a dict entry as neighbor
-	using SELLLaneMask = std::conditional_t<CPU::N_SIMD_WIDTH == 16, uint16_t, uint8_t>;
-
-	// byte size of one dict entry, without its lane mask
+	// byte size of one dict entry
 	inline uint32_t SELLDictEntryBytes(SELLDictChunkFormat dictFormat) noexcept
 	{
 		return (dictFormat == SELLDictChunkFormat::DictAbs32)
@@ -56,12 +52,10 @@ namespace Sim
 			: static_cast<uint32_t>(sizeof(uint16_t));
 	}
 
-	// byte size of a dict chunk's dictionary and lane masks, rounded up to whole uint32 for alignment
+	// byte size of a dict chunk's dictionary, rounded up to whole uint32 for alignment
 	inline uint32_t SELLDictBytes(SELLDictChunkFormat dictFormat, uint32_t N_entries) noexcept
 	{
-		const uint32_t N_entryBytes = SELLDictEntryBytes(dictFormat)
-			+ static_cast<uint32_t>(sizeof(SELLLaneMask));
-		return (N_entries * N_entryBytes + 3u) & ~3u;
+		return (N_entries * SELLDictEntryBytes(dictFormat) + 3u) & ~3u;
 	}
 
 	struct NeighborSpan
@@ -87,15 +81,6 @@ namespace Sim
 		const uint8_t* dict = nullptr; // distinct neighbors of a dict chunk, nullptr for a normal chunk
 		SELLDictChunkFormat dictFormat = SELLDictChunkFormat::DictAbs32;
 		uint32_t N_dict = 0; // dictionary entries of a dict chunk
-		const uint8_t* dictLaneMasks = nullptr; // SELLLaneMask of each dict entry, after the dictionary
-
-		// lanes that have the neighbor at a position in the dictionary
-		uint32_t ReadDictLaneMask(uint32_t dictIdx) const noexcept
-		{
-			SELLLaneMask laneMask = 0;
-			std::memcpy(&laneMask, dictLaneMasks + sizeof(laneMask) * dictIdx, sizeof(laneMask));
-			return laneMask;
-		}
 
 		// neighbor at a position in the dictionary of a dict chunk
 		uint32_t ReadDictNeighborIdx(uint32_t dictIdx) const noexcept
@@ -158,17 +143,9 @@ namespace Sim
 		SELLDictChunkFormat dictFormat = SELLDictChunkFormat::DictAbs32;
 		uint32_t N_dictMax = 0; // dictionary size fixed by the count-query
 		uint32_t N_dict = 0; // dictionary entries written so far
-		uint8_t* dictLaneMasks = nullptr; // SELLLaneMask of each dict entry, after the dictionary
 
-		// stores the lanes that have the neighbor at a position in the dictionary
-		void StoreDictLaneMask(uint32_t dictIdx, uint32_t laneMask) const noexcept
-		{
-			const SELLLaneMask dictLaneMask = static_cast<SELLLaneMask>(laneMask);
-			std::memcpy(dictLaneMasks + sizeof(dictLaneMask) * dictIdx, &dictLaneMask, sizeof(dictLaneMask));
-		}
-
-		// adds neighbor j to the dictionary of a dict chunk and returns its position for StoreDictLaneMask()
-		uint32_t RegisterNeighbor(uint32_t j)
+		// adds neighbor j to the dictionary of a dict chunk
+		void RegisterNeighbor(uint32_t j)
 		{
 			assert(dict);
 			if (N_dict >= N_dictMax) [[unlikely]]
@@ -193,7 +170,6 @@ namespace Sim
 			}
 
 			N_dict++;
-			return dictIdx;
 		}
 
 		void StoreNeighbor(uint32_t lane, uint32_t k, uint32_t j) const noexcept
@@ -220,7 +196,6 @@ namespace Sim
 		uint32_t maxRef;
 		uint32_t N_distinct = 0; // distinct neighbors of the chunk, 0 if the query does not track them
 		const uint32_t* distinct = nullptr; // their indices, up to N_SELL_DICT_SIZE_MAX
-		const uint32_t* distinctLaneMasks = nullptr; // the lanes of each of them, nullptr leaves the chunk a normal chunk
 	};
 
 	class NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD final
@@ -234,7 +209,11 @@ namespace Sim
 
 		// gets a "span" of the list of neighbors for a source particle i
 		// (they point to per-thread scratch space that the next call overwrites)
-		NeighborSpan FF(uint32_t i) const;
+		// (dict chunks have no per-particle lists, FF finds their neighbors by distance at the given positions)
+		NeighborSpan FF(
+			uint32_t i,
+			const float* xPosF, const float* yPosF, const float* zPosF,
+			float kernelRadiusSqu) const;
 		NeighborSpan FB(uint32_t i) const;
 		NeighborSpan FR(uint32_t i) const;
 
@@ -490,11 +469,7 @@ namespace Sim
 			.format = format,
 			.dict = isDict ? nbrChunkDictFF_[chunk] : nullptr,
 			.dictFormat = nbrChunkDictFormatFF_[chunk],
-			.N_dict = nbrChunkDictSizeFF_[chunk],
-			.dictLaneMasks = isDict
-				? nbrChunkDictFF_[chunk]
-					+ SELLDictEntryBytes(nbrChunkDictFormatFF_[chunk]) * nbrChunkDictSizeFF_[chunk]
-				: nullptr
+			.N_dict = nbrChunkDictSizeFF_[chunk]
 		};
 	}
 

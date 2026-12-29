@@ -26,7 +26,7 @@ namespace
 		&NeighborLists::CountFR, &NeighborLists::CountRF,
 		&NeighborLists::CountRB, &NeighborLists::CountRR };
 	constexpr std::array readLists{
-		&NeighborLists::FF, &NeighborLists::FB, &NeighborLists::FR };
+		&NeighborLists::FB, &NeighborLists::FR };
 	constexpr std::array readChunks{
 		&NeighborLists::FFChunk, &NeighborLists::FBChunk,
 		&NeighborLists::FRChunk };
@@ -120,30 +120,15 @@ namespace
 		return distinct;
 	}
 
-	// lanes of a chunk that have neighbor j
-	uint32_t ChunkLaneMask(const NeighborData& data, const uint32_t category, const uint32_t chunk, const uint32_t j)
-	{
-		uint32_t laneMask = 0;
-		const uint32_t begin = chunk * CPU::N_SIMD_WIDTH;
-		for (uint32_t lane = 0; lane < CPU::N_SIMD_WIDTH && begin + lane < data[category].size(); lane++)
-		{
-			const auto& neighbors = data[category][begin + lane];
-			if (std::find(neighbors.begin(), neighbors.end(), j) != neighbors.end()) { laneMask |= 1u << lane; }
-		}
-		return laneMask;
-	}
-
-	// tracking the distinct FF neighbors and their lanes lets the lists write FF chunks as dict chunks
+	// tracking the distinct FF neighbors lets the lists write FF chunks as dict chunks
 	void CommitFluidCounts(NeighborLists& lists, const NeighborData& data, const uint32_t chunk,
 		const bool trackDistinctFF = false)
 	{
 		const auto counts = CountChunk(data, chunk);
 		const auto distinctFF = trackDistinctFF ? DistinctChunkNeighbors(data, 0, chunk) : std::vector<uint32_t>{};
-		std::vector<uint32_t> laneMasksFF;
-		for (const uint32_t j : distinctFF) { laneMasksFF.push_back(ChunkLaneMask(data, 0, chunk, j)); }
 		lists.CommitFluidChunkCounts(chunk,
 			{ counts.counts[0].data(), counts.minRef[0], counts.maxRef[0],
-				static_cast<uint32_t>(distinctFF.size()), distinctFF.data(), laneMasksFF.data() },
+				static_cast<uint32_t>(distinctFF.size()), distinctFF.data() },
 			{ counts.counts[1].data(), counts.minRef[1], counts.maxRef[1] },
 			{ counts.counts[2].data(), counts.minRef[2], counts.maxRef[2] });
 	}
@@ -244,21 +229,15 @@ namespace
 					}
 					continue;
 				}
+				// (dict chunks have no per-particle lists, ExpectFluidChunks covers their dictionaries)
+				if (category == 0 && lists.FFChunk(i / CPU::N_SIMD_WIDTH).dict) { continue; }
 				// consume each span before another retrieval can overwrite its scratch storage
-				const auto actual = (lists.*readLists[category])(i);
+				// (FF only reads positions for dict chunks)
+				const auto actual = category == 0
+					? lists.FF(i, nullptr, nullptr, nullptr, 0.0f) : (lists.*readLists[category - 1])(i);
 				ASSERT_EQ(actual.N, expected.size());
 				if (expected.empty()) { EXPECT_EQ(actual.data, nullptr); continue; }
 				ASSERT_NE(actual.data, nullptr);
-				// (dict chunks list the neighbors in dictionary order)
-				if (category == 0 && lists.FFChunk(i / CPU::N_SIMD_WIDTH).dict)
-				{
-					std::vector<uint32_t> actualNeighbors(actual.data, actual.data + actual.N);
-					std::vector<uint32_t> expectedNeighbors = expected;
-					std::sort(actualNeighbors.begin(), actualNeighbors.end());
-					std::sort(expectedNeighbors.begin(), expectedNeighbors.end());
-					EXPECT_EQ(actualNeighbors, expectedNeighbors);
-					continue;
-				}
 				for (uint32_t k = 0; k < expected.size(); k++)
 				{
 					SCOPED_TRACE(k);
@@ -297,15 +276,16 @@ namespace
 				if (view.pitch == 0) { continue; }
 				if (view.dict)
 				{
-					// every entry of a dict chunk is a distinct neighbor, with a lane mask of exactly the lanes that have it
-					ASSERT_EQ(view.N_dict, DistinctChunkNeighbors(data, category, chunk).size());
+					// a dict chunk stores each distinct neighbor of its lanes once
+					std::vector<uint32_t> actual;
 					for (uint32_t dictIdx = 0; dictIdx < view.N_dict; dictIdx++)
 					{
-						SCOPED_TRACE(dictIdx);
-						const uint32_t j = view.ReadDictNeighborIdx(dictIdx);
-						EXPECT_LT(j, targetCounts[category]);
-						EXPECT_EQ(view.ReadDictLaneMask(dictIdx), ChunkLaneMask(data, category, chunk, j));
+						actual.push_back(view.ReadDictNeighborIdx(dictIdx));
 					}
+					std::vector<uint32_t> expected = DistinctChunkNeighbors(data, category, chunk);
+					std::sort(actual.begin(), actual.end());
+					std::sort(expected.begin(), expected.end());
+					EXPECT_EQ(actual, expected);
 					continue;
 				}
 				ASSERT_TRUE(view.data16 || view.data32);
@@ -522,7 +502,7 @@ namespace
 		}
 	}
 
-	// dict chunks are readable through the per-particle and dictionary interfaces, including tail lanes
+	// dict chunks are readable through the dictionary interface, including the neighbors of tail lanes
 	TEST_F(NeighborListStorageTests, PreservesDictChunkWrites)
 	{
 		const auto data = MakeMixedNeighbors(CPU::N_SIMD_WIDTH + 2);
@@ -569,18 +549,29 @@ namespace
 		}
 	}
 
-	// dict chunks list neighbors in candidate order, except the DictDelta16x2 high group (reversed)
-	TEST_F(NeighborListStorageTests, ListsDictChunkNeighborsInDictionaryOrder)
+	// dict chunks list the entries within the kernel radius at the given positions, in dictionary order
+	TEST_F(NeighborListStorageTests, FindsDictChunkNeighborsByDistance)
 	{
 		auto data = MakeNeighborData(6, 0);
 		data[0][0] = { 5, 1, 3 };
-		data[0][1] = { 3, 0, 5 };
+		data[0][1] = { 3, 0, 5, 1 };
 		PrepareStorage(*lists_, data, 8, true);
 		FillStorage(*lists_, data);
 
-		const std::vector<uint32_t> expected{ 5, 3, 0 };
-		const auto actual = lists_->FF(1);
-		EXPECT_EQ(std::vector<uint32_t>(actual.data, actual.data + actual.N), expected);
+		const auto ExpectFF = [&](const uint32_t i, const std::vector<float>& xPosF,
+			const std::vector<uint32_t>& expected)
+		{
+			const std::vector<float> zeroPosF(xPosF.size(), 0.0f);
+			const auto actual = lists_->FF(i, xPosF.data(), zeroPosF.data(), zeroPosF.data(), 1.0f);
+			EXPECT_EQ(std::vector<uint32_t>(actual.data, actual.data + actual.N), expected);
+		};
+
+		// (the dictionary holds 5, 1, 3, 0 and the cutoff at 1 is inclusive)
+		ExpectFF(1, { 1.5f, 0.0f, 0.0f, -0.5f, 0.0f, 1.0f }, { 5, 1, 3 });
+		// moved particles can enter and leave the list
+		ExpectFF(1, { 0.5f, 0.0f, 0.0f, -0.5f, 0.0f, 1.25f }, { 1, 3, 0 });
+		// particles without counted neighbors stay without them
+		ExpectFF(2, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }, {});
 	}
 
 	// the count writes dict chunks in candidate order across write blocks, over growing and shrinking rebuilds
@@ -625,7 +616,7 @@ namespace
 	// (the pages are checked every 64 counts, so 127 small counts span a whole check window without it)
 	TEST_F(NeighborListStorageTests, FreesDictPagesUnusedByLaterCounts)
 	{
-		const uint32_t N_chunks = 12'000;
+		const uint32_t N_chunks = 18'000;
 		const auto RebuildDictChunks = [&](const uint32_t N_dict)
 		{
 			lists_->Resize(N_chunks * CPU::N_SIMD_WIDTH, 0, 0);
@@ -633,14 +624,13 @@ namespace
 			// (the first lane of every chunk has the same N_dict neighbors)
 			std::vector<uint32_t> distinct(N_dict);
 			for (uint32_t n = 0; n < N_dict; n++) { distinct[n] = n; }
-			const std::vector<uint32_t> laneMasks(N_dict, 1u);
 			std::array<uint32_t, CPU::N_SIMD_WIDTH> countsFF{};
 			countsFF[0] = N_dict;
 			const std::array<uint32_t, CPU::N_SIMD_WIDTH> noCounts{};
 			for (uint32_t chunk = 0; chunk < N_chunks; chunk++)
 			{
 				lists_->CommitFluidChunkCounts(chunk,
-					{ countsFF.data(), 0, N_dict - 1, N_dict, distinct.data(), laneMasks.data() },
+					{ countsFF.data(), 0, N_dict - 1, N_dict, distinct.data() },
 					{ noCounts.data(), std::numeric_limits<uint32_t>::max(), 0 },
 					{ noCounts.data(), std::numeric_limits<uint32_t>::max(), 0 });
 			}
@@ -651,7 +641,7 @@ namespace
 		const uint64_t N_allocBytesLarge = lists_->GetMemUsage().fluid.N_allocBytes;
 		for (uint32_t count = 0; count < 127; count++) { RebuildDictChunks(1); }
 		EXPECT_LT(lists_->GetMemUsage().fluid.N_allocBytes, N_allocBytesLarge);
-		EXPECT_EQ(lists_->FF(0).N, 1u);
+		EXPECT_EQ(lists_->FFChunk(0).N_dict, 1u);
 	}
 
 	// chunks with more distinct neighbors than a dict chunk holds stay normal chunks

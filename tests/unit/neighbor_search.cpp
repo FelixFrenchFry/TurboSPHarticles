@@ -182,9 +182,9 @@ namespace
 		const auto& lists = Sim::NeighborSearchTestAccess::NeighborLists(backend);
 		const std::array<std::span<const uint64_t>, 3> ids{
 			backend.GetFluidParticleView().id, backend.GetBoundaryParticleView().id, backend.GetRigidParticleView().id };
+		const auto viewF = backend.GetFluidParticleView();
 		constexpr std::array readLists{
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FF, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FB,
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FR };
+			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FB, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FR };
 		// rigid source lists are read straight from their chunks
 		constexpr std::array readCountsR{
 			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRF, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRB,
@@ -213,7 +213,11 @@ namespace
 				if (category < 3)
 				{
 					// consume each span before the next retrieval can overwrite its scratch buffer
-					const auto span = (lists.*readLists[category])(i);
+					const auto span = category == 0
+						? lists.FF(i, viewF.xPos.data(), viewF.yPos.data(), viewF.zPos.data(), radiusSqu)
+						: (lists.*readLists[category - 1])(i);
+					// (unmoved particles find exactly the neighbors counted by the search)
+					if (category == 0) { EXPECT_EQ(span.N, lists.CountFF(i)); }
 					if (span.N > 0) { ASSERT_NE(span.data, nullptr); }
 					neighbors.assign(span.data, span.data + span.N);
 				}
@@ -383,7 +387,7 @@ namespace
 		{
 			SCOPED_TRACE(i);
 			EXPECT_EQ(ids[i], expectedIds[i]);
-			EXPECT_EQ(lists.FF(i).N, expectedCounts[i]);
+			EXPECT_EQ(lists.CountFF(i), expectedCounts[i]);
 		}
 	}
 

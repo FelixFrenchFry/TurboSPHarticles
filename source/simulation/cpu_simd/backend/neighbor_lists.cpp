@@ -2,6 +2,7 @@
 
 // external
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -245,8 +246,8 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CommitFluidChunkCounts(
 		"Compressed chunked SELL FR neighbor count exceeds uint16 count storage.");
 
 	// the chunk pitch and neighbor index range are complete here
-	// (FF chunks with few distinct neighbors store them once in a dictionary, with the lanes of each)
-	const bool isDictFF = countsFF.distinctLaneMasks
+	// (FF chunks with few distinct neighbors store them once in a dictionary)
+	const bool isDictFF = countsFF.distinct
 		&& countsFF.N_distinct > 0u
 		&& countsFF.N_distinct <= N_SELL_DICT_SIZE_MAX;
 	uint32_t N_dictLowFF = 0;
@@ -277,7 +278,7 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CommitFluidChunkCounts(
 	ChunkedSELLNeighborSpan_Write chunkFF = MakeWriteSpanFF(chunk);
 	for (uint32_t n = 0; n < countsFF.N_distinct; n++)
 	{
-		chunkFF.StoreDictLaneMask(chunkFF.RegisterNeighbor(countsFF.distinct[n]), countsFF.distinctLaneMasks[n]);
+		chunkFF.RegisterNeighbor(countsFF.distinct[n]);
 	}
 }
 
@@ -315,7 +316,7 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CommitRigidChunkCounts(
 
 uint8_t* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::AllocateDictFF(const uint32_t N_bytes)
 {
-	static_assert(N_DICT_WRITE_BLOCK_BYTES >= N_SELL_DICT_SIZE_MAX * (sizeof(uint32_t) + sizeof(SELLLaneMask)),
+	static_assert(N_DICT_WRITE_BLOCK_BYTES >= N_SELL_DICT_SIZE_MAX * sizeof(uint32_t),
 		"A dict write block must fit the largest dictionary.");
 	static_assert(N_DICT_PAGE_BYTES % N_DICT_WRITE_BLOCK_BYTES == 0u,
 		"Dict write blocks must tile the dict pages.");
@@ -342,34 +343,42 @@ uint8_t* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::AllocateDictFF(const 
 }
 
 NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FF(
-	const uint32_t i) const
+	const uint32_t i,
+	const float* xPosF, const float* yPosF, const float* zPosF,
+	const float kernelRadiusSqu) const
 {
 	const uint32_t N_nbrs = nbrCountFF_[i];
 	if (N_nbrs == 0) [[unlikely]] { return NeighborSpan{ nullptr, 0 }; }
 
 	auto& out = nbrScratchFF_.local();
-	out.resize(N_nbrs, boost::container::default_init);
-
 	const uint32_t chunk = ChunkOfParticle(i);
 	const uint32_t lane = LaneOfParticle(i);
 	const ChunkedSELLNeighborSpan_Read chunkFF = FFChunk(chunk);
 
 	// reconstruct fluid neighbor list of one particle from compressed SELL storage
-	// (dict chunks list the dict entries whose lane mask has the particle's lane, in dictionary order)
+	// (dict chunks list the dict entries within the kernel radius, in dictionary order)
 	if (chunkFF.dict)
 	{
+		out.resize(chunkFF.N_dict, boost::container::default_init);
+
 		uint32_t k = 0;
-		for (uint32_t dictIdx = 0; dictIdx < chunkFF.N_dict && k < N_nbrs; dictIdx++)
+		for (uint32_t dictIdx = 0; dictIdx < chunkFF.N_dict; dictIdx++)
 		{
-			if ((chunkFF.ReadDictLaneMask(dictIdx) >> lane) & 1u)
-			{
-				out[k++] = chunkFF.ReadDictNeighborIdx(dictIdx);
-			}
+			const uint32_t j = chunkFF.ReadDictNeighborIdx(dictIdx);
+			const float dx = xPosF[i] - xPosF[j];
+			const float dy = yPosF[i] - yPosF[j];
+			const float dz = zPosF[i] - zPosF[j];
+
+			// same distance test as in the count-query
+			// (branch-free, every entry is written to the next slot and only a neighbor keeps it)
+			const float distSqu = std::fmaf(dx, dx, std::fmaf(dy, dy, dz * dz));
+			out[k] = j;
+			k += (distSqu <= kernelRadiusSqu) ? 1u : 0u;
 		}
-		assert(k == N_nbrs);
-		return NeighborSpan{ out.data(), N_nbrs };
+		return NeighborSpan{ out.data(), k };
 	}
 
+	out.resize(N_nbrs, boost::container::default_init);
 	for (uint32_t k = 0; k < N_nbrs; k++)
 	{
 		out[k] = chunkFF.ReadNeighborIdx(lane, k);
@@ -771,7 +780,6 @@ bool NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::SplitDictDelta16x2(
 	N_dictLow = counts.N_distinct;
 	baseIdx2 = counts.minRef;
 	if (counts.maxRef - counts.minRef <= 0xffffu) { return true; }
-	if (!counts.distinct) { return false; }
 
 	// the rest form the high group, which needs to be within uint16 reach of its own lowest one
 	N_dictLow = 0;
@@ -815,11 +823,7 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::
 		.format = format,
 		.dict = isDict ? nbrChunkDictFF_[chunk] : nullptr,
 		.dictFormat = nbrChunkDictFormatFF_[chunk],
-		.N_dictMax = nbrChunkDictSizeFF_[chunk],
-		.dictLaneMasks = isDict
-			? nbrChunkDictFF_[chunk]
-				+ SELLDictEntryBytes(nbrChunkDictFormatFF_[chunk]) * nbrChunkDictSizeFF_[chunk]
-			: nullptr
+		.N_dictMax = nbrChunkDictSizeFF_[chunk]
 	};
 }
 
@@ -882,7 +886,7 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FinalizeChunkStorage(
 					const uint64_t chunkStorage = ChunkStorageSize(pitch);
 					const SELLChunkFormat format = nbrChunkFormat[chunk];
 
-					// (dict chunks keep their neighbors and lane masks in the dictionary, without per-lane storage)
+					// (dict chunks keep their neighbors in the dictionary, without per-lane storage)
 					if (nbrChunkDictSize && (*nbrChunkDictSize)[chunk] > 0u)
 					{
 						if (isFinalScan)

@@ -475,7 +475,7 @@ void SimBackend_CPU_SIMD::PackLocalExportSnapshot(
 		SynchronizeFluidParticleFlagsToHalos(
 			expNearSurfaceFlagsScratch_, simParams.distHaloMode, *distributedFluidSolverSync);
 	}
-	ClassifyExportSurfaceParticles(expNearSurfaceFlagsScratch_, N_packF);
+	ClassifyExportSurfaceParticles(simParams, expNearSurfaceFlagsScratch_, N_packF);
 	const uint32_t N_surface = expSurfaceFlagsScratch_.empty() ? 0 : static_cast<uint32_t>(
 		std::count(expSurfaceFlagsScratch_.begin(), expSurfaceFlagsScratch_.begin() + N_packF, uint8_t{ 1 }));
 
@@ -533,17 +533,14 @@ bool SimBackend_CPU_SIMD::FillFluidParticleNearSurfaceFlags(
 		{
 			for (uint32_t i = r.begin(); i != r.end(); i++)
 			{
-				// the fluid neighbor list is decoded on its first read
-				const uint32_t* nbrFF = nullptr;
+				// neighbors at the current positions, the stored counts are from before the last integration
+				const NeighborSpan nbrsFF = neighborList_->FF(
+					i, xPosF_.data(), yPosF_.data(), zPosF_.data(), simParams.kernelRadiusSqu);
 
 				nearSurfaceFlags[i] = static_cast<uint8_t>(IsNearSurfaceFluidParticle(
-					i, neighborList_->CountFF(i), neighborList_->CountFB(i), neighborList_->CountFR(i), nbrCountThreshold,
+					i, nbrsFF.N, neighborList_->CountFB(i), neighborList_->CountFR(i), nbrCountThreshold,
 					xPosF_.data(), yPosF_.data(), zPosF_.data(),
-					[&](const uint32_t k) noexcept
-					{
-						if (nbrFF == nullptr) { nbrFF = neighborList_->FF(i).data; }
-						return nbrFF[k];
-					}));
+					[&](const uint32_t k) noexcept { return nbrsFF.data[k]; }));
 			}
 		},
 		tbb::auto_partitioner{});
@@ -552,6 +549,7 @@ bool SimBackend_CPU_SIMD::FillFluidParticleNearSurfaceFlags(
 }
 
 void SimBackend_CPU_SIMD::ClassifyExportSurfaceParticles(
+	const SimParams& simParams,
 	const std::vector<uint8_t>& nearSurfaceFlags,
 	const uint32_t N_packF) const
 {
@@ -572,16 +570,12 @@ void SimBackend_CPU_SIMD::ClassifyExportSurfaceParticles(
 		{
 			for (uint32_t i = r.begin(); i != r.end(); i++)
 			{
-				// the fluid neighbor list is decoded on its first read
-				const uint32_t* nbrFF = nullptr;
+				const NeighborSpan nbrsFF = neighborList_->FF(
+					i, xPosF_.data(), yPosF_.data(), zPosF_.data(), simParams.kernelRadiusSqu);
 
 				surfaceFlags[i] = static_cast<uint8_t>(IsExportSurfaceFluidParticle(
-					i, neighborList_->CountFF(i), nearSurfaceFlags.data(),
-					[&](const uint32_t k) noexcept
-					{
-						if (nbrFF == nullptr) { nbrFF = neighborList_->FF(i).data; }
-						return nbrFF[k];
-					}));
+					i, nbrsFF.N, nearSurfaceFlags.data(),
+					[&](const uint32_t k) noexcept { return nbrsFF.data[k]; }));
 			}
 		},
 		tbb::auto_partitioner{});

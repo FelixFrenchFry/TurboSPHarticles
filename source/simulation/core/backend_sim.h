@@ -117,10 +117,10 @@ namespace Sim
 		virtual uint64_t GetGlobalFluidParticleCount() const = 0;
 	};
 
-	// squared cosine of the 45 degree half-angle of the export surface scan cone
+	// squared cosine of the 45 degree half-angle of the export surface scan cone (angle of Liu et al. 2022)
 	inline constexpr float SurfaceScanConeCosSqu = 0.5f;
 
-	// shared export surface criteria, so every backend classifies fluid particles identically
+	// export surface criteria shared by every backend
 	// (scan cone around the cover vector of Barecasco et al. 2013, nbrIdxFF(k) returns the k-th fluid neighbor)
 	template <typename NbrIdxFn>
 	TSP_HOST_DEVICE inline bool IsNearSurfaceFluidParticle(
