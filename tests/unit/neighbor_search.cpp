@@ -389,7 +389,7 @@ namespace
 
 #ifdef TURBOSPHARTICLES_WITH_CUDA
 	// tagged GPU sort keys keep out-of-frame particles last in each partition and halo cells reachable
-	// (unit cells give 3 Morton bits per axis for the small frame and the full 20 for the large one)
+	// (unit cells give 3 coordinate bits per axis for the small frame and the full 20 for the large one)
 	TEST_F(NeighborSearchTests, SortsOutOfFrameParticlesLastInEachPartitionGPU)
 	{
 		int N_devices = 0;

@@ -27,7 +27,7 @@ namespace
 		EXPECT_EQ(frame.N_dimZ, 1u);
 	}
 
-	// accepts the full 20-bit Morton range independently on each axis
+	// accepts the full 20-bit coordinate range independently on each axis
 	TEST(CellCoordFrameTests, AcceptsMaximumAxisExtent)
 	{
 		for (int axis = 0; axis < 3; axis++)

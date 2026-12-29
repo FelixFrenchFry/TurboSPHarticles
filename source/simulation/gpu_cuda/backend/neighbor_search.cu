@@ -803,7 +803,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::Construct(const SimParams& 
 	UpdateCellFrame();
 	UpdateStaticBoundaryState();
 
-	const uint32_t N_spatialCellIdBits = MortonCellIdBits(cellFrame_);
+	const uint32_t N_spatialCellIdBits = CellIdBits(cellFrame_);
 	// sort keys carry the out-of-frame flag, plus the halo flag with the distributed layout
 	const uint32_t N_cellIdFlagBits = be_.useDistributedParticleLayout_ ? 2u : 1u;
 	// owned and halo particles of a cell sit in separate cells with the distributed layout
@@ -1102,7 +1102,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::ReOrderParticleData(
 	UpdateCellFrame();
 	UpdateStaticBoundaryState();
 
-	const uint32_t N_spatialCellIdBits = MortonCellIdBits(cellFrame_);
+	const uint32_t N_spatialCellIdBits = CellIdBits(cellFrame_);
 	// sort keys carry the out-of-frame flag, plus the halo flag with the distributed layout
 	const uint32_t N_cellIdFlagBits = be_.useDistributedParticleLayout_ ? 2u : 1u;
 	// owned and halo particles of a cell sit in separate cells with the distributed layout
@@ -1490,7 +1490,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::BuildMergedCompactCellRange
 void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::BuildCellPrefixStartIdx()
 {
 	// the Hilbert cell IDs reach every cell of the cube around the frame
-	const uint32_t N_cellIdBits = MortonCellIdBits(cellFrame_);
+	const uint32_t N_cellIdBits = CellIdBits(cellFrame_);
 	cellPrefixShift_ = N_cellIdBits > N_CELL_PREFIX_BITS ? N_cellIdBits - N_CELL_PREFIX_BITS : 0u;
 	N_cellPrefixBuckets_ = 1u << (N_cellIdBits - cellPrefixShift_);
 

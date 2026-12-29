@@ -346,7 +346,7 @@ namespace GPU
 		return x;
 	}
 
-	// cell index along the 3D Hilbert curve over the cube around the frame (as many bits as the Morton IDs)
+	// cell index along the 3D Hilbert curve over the cube around the frame
 	__device__ __forceinline__
 	uint64_t MapLocalToCellId_Hilbert(
 		const uint32_t lx, const uint32_t ly, const uint32_t lz)
@@ -428,7 +428,7 @@ namespace GPU
 	{
 		const uint32_t N_spatialBits = c_ns.cellIdKeyFormat.N_spatialBits;
 		const uint64_t spatialMask = (1ull << N_spatialBits) - 1ull;
-		return (sortKey & spatialMask) | ((sortKey >> N_spatialBits) << Sim::N_MORTON_CELL_ID_BITS);
+		return (sortKey & spatialMask) | ((sortKey >> N_spatialBits) << Sim::N_CELL_ID_BITS);
 	}
 
 	__device__
@@ -769,7 +769,7 @@ namespace GPU
 		// (the halo bit keeps every halo particle behind the owned ones)
 		const uint64_t cid = MapToCellId(cx, cy, cz);
 		const uint64_t flags = (cid & Sim::CELL_ID_OUT_OF_FRAME) | ((i >= N_owned) ? Sim::CELL_ID_HALO : 0u);
-		const uint32_t flagShift = Sim::N_MORTON_CELL_ID_BITS - c_ns.cellIdKeyFormat.N_spatialBits;
+		const uint32_t flagShift = Sim::N_CELL_ID_BITS - c_ns.cellIdKeyFormat.N_spatialBits;
 		cellId[i] = (cid & (Sim::CELL_ID_OUT_OF_FRAME - 1u)) | (flags >> flagShift);
 		sortedParticleIdx[i] = i;
 	}

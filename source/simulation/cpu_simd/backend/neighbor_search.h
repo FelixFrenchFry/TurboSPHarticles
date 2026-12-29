@@ -118,7 +118,7 @@ namespace Sim
 		};
 
 		// data structures
-		std::vector<uint64_t> cellIdF_; // per-particle cell ID (Hilbert index, B and R use Morton codes)
+		std::vector<uint64_t> cellIdF_; // per-particle cell ID (Hilbert index)
 		std::vector<uint32_t> cellStartIdxF_; // per-cell start index into the re-ordered particle SoAs
 		std::vector<uint32_t> particleOrderF_; // re-order scratch permutation for fluid particles
 		std::vector<uint64_t> uniqueCellIdF_; // per-cell IDs of sorted non-empty cells

@@ -401,11 +401,11 @@ namespace
 	constexpr uint32_t N_RADIX_SORT_BINS = 1u << N_RADIX_SORT_BITS;
 	using RadixDigitCounts = std::array<uint32_t, N_RADIX_SORT_BINS>;
 
-	// number of significant bits in the Morton cell IDs of a cell frame,
+	// number of significant bits in the cell IDs of a cell frame,
 	// plus one bit that keeps the out-of-frame cell ID above every in-frame one
 	uint32_t CellIdKeyBits(const CellCoordFrame& frame) noexcept
 	{
-		return MortonCellIdBits(frame) + 1u;
+		return CellIdBits(frame) + 1u;
 	}
 
 	// sorts the particle permutation by cell ID using a stable LSD radix sort
@@ -815,7 +815,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Construct(const SimParams& 
 						const int cz = FloorToInt(be_.zPosB_[i] * cellSizeInv_);
 
 						cellIdB_[i] = IsInsideCellFrame(cx, cy, cz)
-							? MapToCellId_Morton(cx, cy, cz)
+							? MapToCellId_Hilbert(cx, cy, cz)
 							: CELL_ID_OUT_OF_FRAME;
 					}
 				},
@@ -836,7 +836,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Construct(const SimParams& 
 						const int cz = FloorToInt(be_.zPosR_[i] * cellSizeInv_);
 
 						cellIdR_[i] = IsInsideCellFrame(cx, cy, cz)
-							? MapToCellId_Morton(cx, cy, cz)
+							? MapToCellId_Hilbert(cx, cy, cz)
 							: CELL_ID_OUT_OF_FRAME;
 					}
 				},
@@ -919,7 +919,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::BuildCellBlockGrid()
 
 	// locates each cell by its ID, marking its block
 	const auto LocateCells = [&](
-		const std::vector<uint64_t>& uniqueCellIds, const uint64_t cellOffset, const bool isHilbertCellId)
+		const std::vector<uint64_t>& uniqueCellIds, const uint64_t cellOffset)
 	{
 		tbb::parallel_for(tbb::blocked_range<uint32_t>(0, static_cast<uint32_t>(uniqueCellIds.size())),
 			[&](const tbb::blocked_range<uint32_t>& r)
@@ -933,8 +933,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::BuildCellBlockGrid()
 					}
 
 					uint32_t lx, ly, lz;
-					if (isHilbertCellId) { MapCellIdToLocal_Hilbert(uniqueCellIds[k], lx, ly, lz); }
-					else { MapCellIdToLocal_Morton(uniqueCellIds[k], lx, ly, lz); }
+					MapCellIdToLocal_Hilbert(uniqueCellIds[k], lx, ly, lz);
 					assert(lx < cellFrame_.N_dimX && ly < cellFrame_.N_dimY && lz < cellFrame_.N_dimZ);
 
 					const uint64_t block = (static_cast<uint64_t>(lz >> N_CELL_BLOCK_BITS) * N_blocksY_
@@ -953,13 +952,12 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::BuildCellBlockGrid()
 			tbb::auto_partitioner{});
 	};
 
-	// F cells are keyed by Hilbert index, B and R cells by Morton code
-	LocateCells(uniqueCellIdF_, 0, true);
-	LocateCells(uniqueCellIdHaloF_, cellOffsetHaloF, true);
-	LocateCells(uniqueCellIdB_, cellOffsetB, false);
-	LocateCells(uniqueCellIdHaloB_, cellOffsetHaloB, false);
-	LocateCells(uniqueCellIdR_, cellOffsetR, false);
-	LocateCells(uniqueCellIdHaloR_, cellOffsetHaloR, false);
+	LocateCells(uniqueCellIdF_, 0);
+	LocateCells(uniqueCellIdHaloF_, cellOffsetHaloF);
+	LocateCells(uniqueCellIdB_, cellOffsetB);
+	LocateCells(uniqueCellIdHaloB_, cellOffsetHaloB);
+	LocateCells(uniqueCellIdR_, cellOffsetR);
+	LocateCells(uniqueCellIdHaloR_, cellOffsetHaloR);
 
 	// numbers the occupied blocks in block order
 	const uint32_t N_occupiedBlocks = tbb::parallel_scan(
@@ -1222,7 +1220,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::GatherChunkQueryRanges(
 		(static_cast<uint64_t>(cyMax - cyMin) + N_stencilSpan) *
 		(static_cast<uint64_t>(czMax - czMin) + N_stencilSpan);
 
-	// one box sweep visits every cell once and needs no duplicate filtering, but Z-ordered cell IDs
+	// one box sweep visits every cell once and needs no duplicate filtering, but the cell order
 	// can spread a chunk out, so only use if it is smaller than the per-cell stencils it replaces
 	if (N_boxCells <= static_cast<uint64_t>(N_cells) * N_stencilCells)
 	{
@@ -2122,15 +2120,27 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::ReOrderParticleData(
 		tbb::parallel_for(tbb::blocked_range<uint32_t>(0, N_B),
 			[&](const tbb::blocked_range<uint32_t>& r)
 			{
+				// particles are still sorted by cell, so most reuse the previous cell ID
+				int cxPrev = 0;
+				int cyPrev = 0;
+				int czPrev = 0;
+				uint64_t cellIdPrev = CELL_ID_OUT_OF_FRAME;
 				for (uint32_t i = r.begin(); i != r.end(); i++)
 				{
 					const int cx = FloorToInt(be_.xPosB_[i] * cellSizeInv_);
 					const int cy = FloorToInt(be_.yPosB_[i] * cellSizeInv_);
 					const int cz = FloorToInt(be_.zPosB_[i] * cellSizeInv_);
 
-					cellIdB_[i] = IsInsideCellFrame(cx, cy, cz)
-						? MapToCellId_Morton(cx, cy, cz)
-						: CELL_ID_OUT_OF_FRAME;
+					if (i == r.begin() || cx != cxPrev || cy != cyPrev || cz != czPrev)
+					{
+						cxPrev = cx;
+						cyPrev = cy;
+						czPrev = cz;
+						cellIdPrev = IsInsideCellFrame(cx, cy, cz)
+							? MapToCellId_Hilbert(cx, cy, cz)
+							: CELL_ID_OUT_OF_FRAME;
+					}
+					cellIdB_[i] = cellIdPrev;
 
 					particleOrderB_[i] = i;
 				}
@@ -2180,15 +2190,27 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::ReOrderParticleData(
 		tbb::parallel_for(tbb::blocked_range<uint32_t>(0, N_R),
 			[&](const tbb::blocked_range<uint32_t>& r)
 			{
+				// particles are still sorted by cell, so most reuse the previous cell ID
+				int cxPrev = 0;
+				int cyPrev = 0;
+				int czPrev = 0;
+				uint64_t cellIdPrev = CELL_ID_OUT_OF_FRAME;
 				for (uint32_t i = r.begin(); i != r.end(); i++)
 				{
 					const int cx = FloorToInt(be_.xPosR_[i] * cellSizeInv_);
 					const int cy = FloorToInt(be_.yPosR_[i] * cellSizeInv_);
 					const int cz = FloorToInt(be_.zPosR_[i] * cellSizeInv_);
 
-					cellIdR_[i] = IsInsideCellFrame(cx, cy, cz)
-						? MapToCellId_Morton(cx, cy, cz)
-						: CELL_ID_OUT_OF_FRAME;
+					if (i == r.begin() || cx != cxPrev || cy != cyPrev || cz != czPrev)
+					{
+						cxPrev = cx;
+						cyPrev = cy;
+						czPrev = cz;
+						cellIdPrev = IsInsideCellFrame(cx, cy, cz)
+							? MapToCellId_Hilbert(cx, cy, cz)
+							: CELL_ID_OUT_OF_FRAME;
+					}
+					cellIdR_[i] = cellIdPrev;
 
 					particleOrderR_[i] = i;
 				}
@@ -2619,7 +2641,7 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapToCellId_Hilb
 		static_cast<uint32_t>(lx), static_cast<uint32_t>(ly), static_cast<uint32_t>(lz));
 }
 
-// cell index along the 3D Hilbert curve over the cube around the frame (as many bits as the Morton IDs)
+// cell index along the 3D Hilbert curve over the cube around the frame
 inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapLocalToCellId_Hilbert(
 	const uint32_t lx, const uint32_t ly, const uint32_t lz) const noexcept
 {
@@ -2633,7 +2655,7 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapLocalToCellId
 	uint32_t word1 = 0;
 	uint32_t word2 = 0;
 	uint32_t state = 0;
-	int level = static_cast<int>(MortonCellIdBits(cellFrame_) / 3u) - 1;
+	int level = static_cast<int>(CellIdBits(cellFrame_) / 3u) - 1;
 
 	// odd level counts start with a single-level step
 	if ((level & 1) == 0)
@@ -2676,7 +2698,7 @@ inline uint64_t NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapLocalToCellId
 inline void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::MapCellIdToLocal_Hilbert(
 	const uint64_t cellId, uint32_t& lx, uint32_t& ly, uint32_t& lz) const noexcept
 {
-	const int N_levels = static_cast<int>(MortonCellIdBits(cellFrame_) / 3u);
+	const int N_levels = static_cast<int>(CellIdBits(cellFrame_) / 3u);
 	const uint32_t word0Gray = CompactBitsWithGaps_60to20(cellId >> 2);
 	const uint32_t word1Gray = CompactBitsWithGaps_60to20(cellId >> 1);
 	const uint32_t word2Gray = CompactBitsWithGaps_60to20(cellId);

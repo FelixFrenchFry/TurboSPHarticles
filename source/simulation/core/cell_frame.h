@@ -28,19 +28,19 @@ namespace Sim
 	inline constexpr uint64_t EMPTY_64 = std::numeric_limits<uint64_t>::max();
 
 	// cell ID layout (zero-based bit indices)
-	// bits 0-59  = Morton cell ID (Hilbert index for CPU fluid cells, GPU cells), 20 bits per axis
+	// bits 0-59  = cell ID (Hilbert index), 20 bits per axis
 	// bit 60     = out-of-frame marker
 	// bit 61     = halo bit
 	// bit 62     = currently unused
 	// bit 63     = currently unused
-	inline constexpr uint32_t N_MORTON_COORD_BITS = 20u;
-	inline constexpr uint32_t N_MORTON_CELL_ID_BITS = 3u * N_MORTON_COORD_BITS;
-	inline constexpr uint32_t N_MAX_CELL_FRAME_AXIS_CELLS = 1u << N_MORTON_COORD_BITS;
-	inline constexpr uint64_t CELL_ID_OUT_OF_FRAME = 1ull << N_MORTON_CELL_ID_BITS;
+	inline constexpr uint32_t N_CELL_COORD_BITS = 20u;
+	inline constexpr uint32_t N_CELL_ID_BITS = 3u * N_CELL_COORD_BITS;
+	inline constexpr uint32_t N_MAX_CELL_FRAME_AXIS_CELLS = 1u << N_CELL_COORD_BITS;
+	inline constexpr uint64_t CELL_ID_OUT_OF_FRAME = 1ull << N_CELL_ID_BITS;
 	inline constexpr uint64_t CELL_ID_HALO = CELL_ID_OUT_OF_FRAME << 1;
 
-	// number of bits reached by the Morton cell IDs of a frame
-	inline uint32_t MortonCellIdBits(const CellCoordFrame& frame) noexcept
+	// number of bits reached by the cell IDs of a frame
+	inline uint32_t CellIdBits(const CellCoordFrame& frame) noexcept
 	{
 		const uint32_t N_dimMax = std::max({ frame.N_dimX, frame.N_dimY, frame.N_dimZ });
 		const uint32_t N_axisBits = (N_dimMax < 2u)
