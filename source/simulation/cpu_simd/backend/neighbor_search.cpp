@@ -1343,7 +1343,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query_Count(const SimParams
 					GatherChunkQueryRanges(begin, end, cellIdF_, xPosF, yPosF, zPosF, rangesF, rangesB, rangesR);
 
 					// FF count neighbors
-					// (with the distinct neighbors, the neighbor list writes dict chunks right away)
+					// (with the lanes of each distinct neighbor, the neighbor list writes dict chunks right away)
 					// branch-free pass, every candidate is written to the next slot and only a hit keeps it
 					for (const CellRange& cellRange : rangesF)
 					{
@@ -1471,7 +1471,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query_Count(const SimParams
 
 					be_.neighborList_->CommitFluidChunkCounts(
 						chunk,
-						{ cntLanesFF, minRefFF, maxRefFF, N_distinctFF, distinctFF },
+						{ cntLanesFF, minRefFF, maxRefFF, N_distinctFF, distinctFF, distinctLaneMasksFF },
 						{ cntLanesFB, minRefFB, maxRefFB },
 						{ cntLanesFR, minRefFR, maxRefFR });
 				}

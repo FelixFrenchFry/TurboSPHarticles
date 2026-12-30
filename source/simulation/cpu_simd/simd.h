@@ -205,6 +205,15 @@ namespace CPU
 		return xsimd::select(mask, a, b);
 	}
 
+	// broadcast one scalar float to the lanes of a lane mask, keeping the other lanes
+	XSIMD_INLINE Float32xSIMD SetMaskedFloat32xSIMD(
+		const Float32xSIMD v,
+		const uint32_t laneMask,
+		const float x) noexcept
+	{
+		return SelectFloat32xSIMD(Mask32xSIMD::from_mask(laneMask), SetFloat32xSIMD(x), v);
+	}
+
 	// keep only lanes selected by a float SIMD mask
 	inline Float32xSIMD AndMaskedFloat32xSIMD(
 		const Float32xSIMD v,

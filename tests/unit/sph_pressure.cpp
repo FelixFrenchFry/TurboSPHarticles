@@ -230,10 +230,21 @@ namespace
 						}
 					}
 				}
-				// (dict chunks are written here)
+				// (dict chunks are written here, with the lanes of each distinct neighbor)
+				std::vector<uint32_t> laneMasksFF;
+				for (const uint32_t j : distinctFF)
+				{
+					uint32_t laneMask = 0;
+					for (uint32_t i = begin; i < end; i++)
+					{
+						const auto& row = neighbors[0][i];
+						if (std::find(row.begin(), row.end(), j) != row.end()) { laneMask |= 1u << (i - begin); }
+					}
+					laneMasksFF.push_back(laneMask);
+				}
 				lists_->CommitFluidChunkCounts(chunk,
 					{ counts[0].data(), minRef[0], maxRef[0],
-						static_cast<uint32_t>(distinctFF.size()), distinctFF.data() },
+						static_cast<uint32_t>(distinctFF.size()), distinctFF.data(), laneMasksFF.data() },
 					{ counts[1].data(), minRef[1], maxRef[1] },
 					{ counts[2].data(), minRef[2], maxRef[2] });
 			}

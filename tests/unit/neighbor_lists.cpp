@@ -120,15 +120,30 @@ namespace
 		return distinct;
 	}
 
-	// tracking the distinct FF neighbors lets the lists write FF chunks as dict chunks
+	// lanes of a chunk that have neighbor j
+	uint32_t ChunkLaneMask(const NeighborData& data, const uint32_t category, const uint32_t chunk, const uint32_t j)
+	{
+		uint32_t laneMask = 0;
+		const uint32_t begin = chunk * CPU::N_SIMD_WIDTH;
+		for (uint32_t lane = 0; lane < CPU::N_SIMD_WIDTH && begin + lane < data[category].size(); lane++)
+		{
+			const auto& neighbors = data[category][begin + lane];
+			if (std::find(neighbors.begin(), neighbors.end(), j) != neighbors.end()) { laneMask |= 1u << lane; }
+		}
+		return laneMask;
+	}
+
+	// tracking the distinct FF neighbors and their lanes lets the lists write FF chunks as dict chunks
 	void CommitFluidCounts(NeighborLists& lists, const NeighborData& data, const uint32_t chunk,
 		const bool trackDistinctFF = false)
 	{
 		const auto counts = CountChunk(data, chunk);
 		const auto distinctFF = trackDistinctFF ? DistinctChunkNeighbors(data, 0, chunk) : std::vector<uint32_t>{};
+		std::vector<uint32_t> laneMasksFF;
+		for (const uint32_t j : distinctFF) { laneMasksFF.push_back(ChunkLaneMask(data, 0, chunk, j)); }
 		lists.CommitFluidChunkCounts(chunk,
 			{ counts.counts[0].data(), counts.minRef[0], counts.maxRef[0],
-				static_cast<uint32_t>(distinctFF.size()), distinctFF.data() },
+				static_cast<uint32_t>(distinctFF.size()), distinctFF.data(), laneMasksFF.data() },
 			{ counts.counts[1].data(), counts.minRef[1], counts.maxRef[1] },
 			{ counts.counts[2].data(), counts.minRef[2], counts.maxRef[2] });
 	}
@@ -251,6 +266,8 @@ namespace
 	{
 		const uint32_t N_F = static_cast<uint32_t>(data[0].size());
 		const std::array<uint32_t, 3> targetCounts{ N_F, N_B, static_cast<uint32_t>(data[3].size()) };
+		std::vector<float> idxAsFloat(N_F);
+		for (uint32_t j = 0; j < N_F; j++) { idxAsFloat[j] = static_cast<float>(j); }
 		for (uint32_t chunk = 0; chunk < lists.ChunkNumTotal(); chunk++)
 		{
 			SCOPED_TRACE(chunk);
@@ -277,15 +294,49 @@ namespace
 				if (view.dict)
 				{
 					// a dict chunk stores each distinct neighbor of its lanes once
+					constexpr uint32_t N_passNbrs = Sim::N_SELL_DICT_PASS_NEIGHBORS;
+					ASSERT_EQ(view.N_dict % N_passNbrs, 0u);
 					std::vector<uint32_t> actual;
 					for (uint32_t dictIdx = 0; dictIdx < view.N_dict; dictIdx++)
 					{
-						actual.push_back(view.ReadDictNeighborIdx(dictIdx));
+						const uint32_t j = view.ReadDictNeighborIdx(dictIdx);
+						ASSERT_LT(j, N_F);
+						if (view.IsDictEntryUsed(dictIdx)) { actual.push_back(j); }
+						else { EXPECT_EQ(j, view.ReadDictNeighborIdx(dictIdx - dictIdx % N_passNbrs)); }
 					}
 					std::vector<uint32_t> expected = DistinctChunkNeighbors(data, category, chunk);
 					std::sort(actual.begin(), actual.end());
 					std::sort(expected.begin(), expected.end());
 					EXPECT_EQ(actual, expected);
+
+					// every lane of a pass computes the neighbor it belongs to
+					for (uint32_t pass = 0; pass < view.DictPassNum(); pass++)
+					{
+						SCOPED_TRACE(pass);
+						std::array<float, CPU::N_SIMD_WIDTH> loaded{};
+						const auto dictPass = view.ReadDictPass(pass);
+						dictPass.LoadFloat32xSIMD(idxAsFloat.data()).store_unaligned(loaded.data());
+						uint32_t usedLanes = 0;
+						for (uint32_t n = 0; n < N_passNbrs; n++)
+						{
+							const uint32_t dictIdx = pass * N_passNbrs + n;
+							if (!view.IsDictEntryUsed(dictIdx)) { continue; }
+							const uint32_t j = view.ReadDictNeighborIdx(dictIdx);
+							const uint32_t laneMask = ChunkLaneMask(data, category, chunk, j);
+							EXPECT_NE(laneMask, 0u);
+							EXPECT_EQ(usedLanes & laneMask, 0u);
+							usedLanes |= laneMask;
+							if constexpr (N_passNbrs > 1)
+							{
+								const std::array<uint32_t, 4> laneMasks{ laneMask, dictPass.laneMask1, dictPass.laneMask2, dictPass.laneMask3 };
+								EXPECT_EQ(laneMasks[n], laneMask);
+							}
+							for (uint32_t lane = 0; lane < CPU::N_SIMD_WIDTH; lane++)
+							{
+								if ((laneMask >> lane) & 1u) { EXPECT_EQ(loaded[lane], idxAsFloat[j]); }
+							}
+						}
+					}
 					continue;
 				}
 				ASSERT_TRUE(view.data16 || view.data32);
@@ -518,19 +569,21 @@ namespace
 		}
 	}
 
-	// dict entries take a second base for neighbors beyond uint16 reach of the lowest one,
-	// so only spans that two uint16 windows cannot cover store absolute indices
+	// dict entries take a second base for neighbors beyond 15-bit reach of the lowest one,
+	// so only spans that two 15-bit windows cannot cover store absolute indices
 	TEST_F(NeighborListStorageTests, PreservesDictChunkIndicesAtCompressionBoundaries)
 	{
-		const std::array<std::vector<uint32_t>, 3> neighbors{ {
-			{ 17 + 65'535, 17, 18 },
-			{ 17 + 65'536, 17, 18, 17 + 65'536 + 65'535 },
-			{ 17 + 65'536, 17, 18, 17 + 65'536 + 65'536 } } };
-		const std::array<Sim::SELLChunkFormat, 3> formats{
-			Sim::SELLChunkFormat::Delta16, Sim::SELLChunkFormat::Abs32, Sim::SELLChunkFormat::Abs32 };
-		const std::array<Sim::SELLDictChunkFormat, 3> dictFormats{
+		const std::array<std::vector<uint32_t>, 4> neighbors{ {
+			{ 17 + 32'767, 17, 18 },
+			{ 17 + 32'768, 17, 18, 17 + 32'768 + 32'767 },
+			{ 17 + 32'768, 17, 18, 17 + 32'768 + 32'768 },
+			{ 17 + 65'536, 17, 17 + 32'767, 17 + 65'536 + 32'767 } } };
+		const std::array<Sim::SELLChunkFormat, 4> formats{
+			Sim::SELLChunkFormat::Delta16, Sim::SELLChunkFormat::Delta16,
+			Sim::SELLChunkFormat::Abs32, Sim::SELLChunkFormat::Abs32 };
+		const std::array<Sim::SELLDictChunkFormat, 4> dictFormats{
 			Sim::SELLDictChunkFormat::DictDelta16x2, Sim::SELLDictChunkFormat::DictDelta16x2,
-			Sim::SELLDictChunkFormat::DictAbs32 };
+			Sim::SELLDictChunkFormat::DictAbs32, Sim::SELLDictChunkFormat::DictDelta16x2 };
 		for (uint32_t i = 0; i < neighbors.size(); i++)
 		{
 			SCOPED_TRACE(i);
@@ -574,7 +627,7 @@ namespace
 		ExpectFF(2, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }, {});
 	}
 
-	// the count writes dict chunks in candidate order across write blocks, over growing and shrinking rebuilds
+	// the count writes dict chunks across write blocks, over growing and shrinking rebuilds
 	TEST_F(NeighborListStorageTests, WritesDictChunksDuringCount)
 	{
 		const auto MakeDictNeighbors = [](const uint32_t N_nbrs)
@@ -603,13 +656,52 @@ namespace
 				SCOPED_TRACE(chunk);
 				const auto view = lists_->FFChunk(chunk);
 				ASSERT_NE(view.dict, nullptr);
+				// (shared passes store the neighbors of many lanes first instead)
+				if (Sim::N_SELL_DICT_PASS_NEIGHBORS > 1) { continue; }
 				const auto distinct = DistinctChunkNeighbors(data, 0, chunk);
+				ASSERT_EQ(view.N_dict, distinct.size());
 				for (uint32_t dictIdx = 0; dictIdx < view.N_dict; dictIdx++)
 				{
 					EXPECT_EQ(view.ReadDictNeighborIdx(dictIdx), distinct[dictIdx]);
 				}
 			}
 		}
+	}
+
+	// neighbors without common lanes share passes up to the pass size, neighbors of the same lane never do
+	TEST_F(NeighborListStorageTests, PacksDictChunkNeighborsIntoPasses)
+	{
+		constexpr uint32_t N_passNbrs = Sim::N_SELL_DICT_PASS_NEIGHBORS;
+		// four neighbors covering a quarter of the lanes each fill one shared pass
+		auto laneGroups = MakeNeighborData(CPU::N_SIMD_WIDTH, 0);
+		for (uint32_t i = 0; i < CPU::N_SIMD_WIDTH; i++) { laneGroups[0][i] = { i / (CPU::N_SIMD_WIDTH / 4) }; }
+		PrepareStorage(*lists_, laneGroups, 8, true);
+		ExpectFluidChunks(*lists_, laneGroups, 8);
+		EXPECT_EQ(lists_->FFChunk(0).DictPassNum(), 4u / N_passNbrs);
+
+		auto separateLanes = MakeNeighborData(CPU::N_SIMD_WIDTH, 0);
+		for (uint32_t i = 0; i < CPU::N_SIMD_WIDTH; i++) { separateLanes[0][i] = { CPU::N_SIMD_WIDTH - 1 - i }; }
+		PrepareStorage(*lists_, separateLanes, 8, true);
+		ExpectFluidChunks(*lists_, separateLanes, 8);
+		EXPECT_EQ(lists_->FFChunk(0).DictPassNum(), (CPU::N_SIMD_WIDTH + N_passNbrs - 1) / N_passNbrs);
+
+		auto sameLane = MakeNeighborData(40, 0);
+		for (uint32_t j = 0; j < 40; j++) { sameLane[0][1].push_back(j); }
+		PrepareStorage(*lists_, sameLane, 8, true);
+		ExpectFluidChunks(*lists_, sameLane, 8);
+		EXPECT_EQ(lists_->FFChunk(0).DictPassNum(), 40u);
+
+		// (overlapping lanes in every combination, with more passes than one SIMD width)
+		auto mixedLanes = MakeNeighborData(100, 0);
+		for (uint32_t i = 0; i < CPU::N_SIMD_WIDTH; i++)
+		{
+			for (uint32_t j = 0; j < 100; j++)
+			{
+				if (((j * 2'654'435'761u) >> (i + 8)) & 1u) { mixedLanes[0][i].push_back(j); }
+			}
+		}
+		PrepareStorage(*lists_, mixedLanes, 8, true);
+		ExpectFluidChunks(*lists_, mixedLanes, 8);
 	}
 
 	// dict pages that the following counts leave unused are freed, here after one large count over 8 MB
@@ -624,13 +716,14 @@ namespace
 			// (the first lane of every chunk has the same N_dict neighbors)
 			std::vector<uint32_t> distinct(N_dict);
 			for (uint32_t n = 0; n < N_dict; n++) { distinct[n] = n; }
+			const std::vector<uint32_t> laneMasks(N_dict, 1u);
 			std::array<uint32_t, CPU::N_SIMD_WIDTH> countsFF{};
 			countsFF[0] = N_dict;
 			const std::array<uint32_t, CPU::N_SIMD_WIDTH> noCounts{};
 			for (uint32_t chunk = 0; chunk < N_chunks; chunk++)
 			{
 				lists_->CommitFluidChunkCounts(chunk,
-					{ countsFF.data(), 0, N_dict - 1, N_dict, distinct.data() },
+					{ countsFF.data(), 0, N_dict - 1, N_dict, distinct.data(), laneMasks.data() },
 					{ noCounts.data(), std::numeric_limits<uint32_t>::max(), 0 },
 					{ noCounts.data(), std::numeric_limits<uint32_t>::max(), 0 });
 			}
@@ -641,7 +734,7 @@ namespace
 		const uint64_t N_allocBytesLarge = lists_->GetMemUsage().fluid.N_allocBytes;
 		for (uint32_t count = 0; count < 127; count++) { RebuildDictChunks(1); }
 		EXPECT_LT(lists_->GetMemUsage().fluid.N_allocBytes, N_allocBytesLarge);
-		EXPECT_EQ(lists_->FFChunk(0).N_dict, 1u);
+		EXPECT_EQ(lists_->FFChunk(0).DictPassNum(), 1u);
 	}
 
 	// chunks with more distinct neighbors than a dict chunk holds stay normal chunks

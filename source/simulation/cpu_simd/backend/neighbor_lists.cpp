@@ -2,6 +2,7 @@
 
 // external
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -152,7 +153,6 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::Resize(
 	nbrChunkOffsetsFR_.resize(static_cast<uint64_t>(N_chunks) + 1ull);
 	nbrChunkDictSizeFF_.resize(N_chunks);
 	nbrChunkDictFormatFF_.resize(N_chunks);
-	nbrChunkDictLowFF_.resize(N_chunks);
 	nbrChunkBaseIdx2FF_.resize(N_chunks);
 	nbrChunkDictFF_.resize(N_chunks);
 
@@ -250,9 +250,8 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CommitFluidChunkCounts(
 	const bool isDictFF = countsFF.distinct
 		&& countsFF.N_distinct > 0u
 		&& countsFF.N_distinct <= N_SELL_DICT_SIZE_MAX;
-	uint32_t N_dictLowFF = 0;
 	uint32_t baseIdx2FF = 0;
-	const bool isDictDelta16x2FF = isDictFF && SplitDictDelta16x2(countsFF, N_dictLowFF, baseIdx2FF);
+	const bool isDictDelta16x2FF = isDictFF && SplitDictDelta16x2(countsFF, baseIdx2FF);
 	const SELLChunkFormat formatFF = ChooseChunkFormat(
 		nbrChunkMaxCountFF_[chunk], countsFF.minRef, countsFF.maxRef);
 	const SELLChunkFormat formatFB = ChooseChunkFormat(
@@ -269,16 +268,23 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CommitFluidChunkCounts(
 	nbrChunkDictFormatFF_[chunk] = isDictDelta16x2FF
 		? SELLDictChunkFormat::DictDelta16x2
 		: SELLDictChunkFormat::DictAbs32;
-	nbrChunkDictLowFF_[chunk] = static_cast<uint16_t>(N_dictLowFF);
 	nbrChunkBaseIdx2FF_[chunk] = baseIdx2FF;
 
 	// dict chunks are written here, the fill-query only writes normal chunks
 	if (!isDictFF) { return; }
-	nbrChunkDictFF_[chunk] = AllocateDictFF(SELLDictBytes(nbrChunkDictFormatFF_[chunk], countsFF.N_distinct));
-	ChunkedSELLNeighborSpan_Write chunkFF = MakeWriteSpanFF(chunk);
-	for (uint32_t n = 0; n < countsFF.N_distinct; n++)
+	assert(countsFF.distinctLaneMasks);
+	if constexpr (N_SELL_DICT_PASS_NEIGHBORS > 1)
 	{
-		chunkFF.RegisterNeighbor(countsFF.distinct[n]);
+		WriteDictPassesFF(chunk, countsFF);
+	}
+	else
+	{
+		nbrChunkDictFF_[chunk] = AllocateDictFF(SELLDictBytes(nbrChunkDictFormatFF_[chunk], countsFF.N_distinct));
+		ChunkedSELLNeighborSpan_Write chunkFF = MakeWriteSpanFF(chunk);
+		for (uint32_t n = 0; n < countsFF.N_distinct; n++)
+		{
+			chunkFF.RegisterNeighbor(countsFF.distinct[n]);
+		}
 	}
 }
 
@@ -316,7 +322,8 @@ void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CommitRigidChunkCounts(
 
 uint8_t* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::AllocateDictFF(const uint32_t N_bytes)
 {
-	static_assert(N_DICT_WRITE_BLOCK_BYTES >= N_SELL_DICT_SIZE_MAX * sizeof(uint32_t),
+	static_assert(N_DICT_WRITE_BLOCK_BYTES >= N_SELL_DICT_SIZE_MAX * N_SELL_DICT_PASS_NEIGHBORS
+		* (sizeof(uint32_t) + sizeof(uint16_t)),
 		"A dict write block must fit the largest dictionary.");
 	static_assert(N_DICT_PAGE_BYTES % N_DICT_WRITE_BLOCK_BYTES == 0u,
 		"Dict write blocks must tile the dict pages.");
@@ -340,6 +347,101 @@ uint8_t* NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::AllocateDictFF(const 
 	uint8_t* dict = block.cursor;
 	block.cursor += N_bytes;
 	return dict;
+}
+
+uint32_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::PackDictPasses(
+	const ChunkedSELLNeighborCountResult& counts, uint32_t* nbrIdxs, uint32_t* laneMasks) noexcept
+{
+	// neighbors of many lanes are packed first (stable counting sort by descending lane count)
+	uint32_t order[N_SELL_DICT_SIZE_MAX];
+	uint32_t orderOffsets[CPU::N_SIMD_WIDTH + 2]{};
+	for (uint32_t n = 0; n < counts.N_distinct; n++)
+	{
+		assert(counts.distinctLaneMasks[n] != 0u && counts.distinctLaneMasks[n] < (1u << CPU::N_SIMD_WIDTH));
+		orderOffsets[CPU::N_SIMD_WIDTH - std::popcount(counts.distinctLaneMasks[n]) + 1]++;
+	}
+	for (uint32_t k = 1; k < CPU::N_SIMD_WIDTH + 2; k++) { orderOffsets[k] += orderOffsets[k - 1]; }
+	for (uint32_t n = 0; n < counts.N_distinct; n++)
+	{
+		order[orderOffsets[CPU::N_SIMD_WIDTH - std::popcount(counts.distinctLaneMasks[n])]++] = n;
+	}
+
+	// each neighbor joins the first pass that has all of its lanes free
+	// (branch-free over one block of passes, neighbors that fit none of them stay for the next block)
+	constexpr uint32_t N_blockPasses = CPU::UInt8xSIMD::size;
+	static_assert(N_SELL_DICT_SIZE_MAX % N_blockPasses == 0u,
+		"The maximum dictionary size must be a multiple of the passes per block.");
+	const CPU::UInt8xSIMD zeroU8(uint8_t{ 0 });
+	uint32_t N_passes = 0;
+	uint32_t N_left = counts.N_distinct;
+	while (N_left > 0u)
+	{
+		// used lanes of the passes, one byte per pass for the lower and one for the upper 8 lanes
+		CPU::UInt8xSIMD usedLanesLow = zeroU8;
+		CPU::UInt8xSIMD usedLanesHigh = zeroU8;
+		uint64_t openPasses = 0;
+		uint64_t fullPasses = 0;
+		uint8_t N_passNbrs[N_blockPasses]{};
+		uint32_t* blockNbrIdxs = nbrIdxs + N_passes * N_SELL_DICT_PASS_NEIGHBORS;
+		uint32_t* blockLaneMasks = laneMasks + N_passes * N_SELL_DICT_PASS_NEIGHBORS;
+		std::fill_n(blockLaneMasks, N_blockPasses * N_SELL_DICT_PASS_NEIGHBORS, 0u);
+
+		uint32_t N_next = 0;
+		for (uint32_t k = 0; k < N_left; k++)
+		{
+			const uint32_t laneMask = counts.distinctLaneMasks[order[k]];
+			const CPU::UInt8xSIMD laneMaskLow(static_cast<uint8_t>(laneMask & 0xffu));
+			const CPU::UInt8xSIMD laneMaskHigh(static_cast<uint8_t>(laneMask >> 8));
+			const uint64_t freePasses = ~fullPasses & (((usedLanesLow & laneMaskLow) == zeroU8)
+				& ((usedLanesHigh & laneMaskHigh) == zeroU8)).mask();
+			if (freePasses == 0u) [[unlikely]]
+			{
+				order[N_next++] = order[k];
+				continue;
+			}
+
+			// lowest set bit is the first free pass, passes without neighbors are always free
+			const uint32_t pass = static_cast<uint32_t>(std::countr_zero(freePasses));
+			const uint64_t passBit = freePasses & (~freePasses + 1u);
+			const auto isPass = CPU::UInt8xSIMD::batch_bool_type::from_mask(passBit);
+			usedLanesLow = usedLanesLow | xsimd::select(isPass, laneMaskLow, zeroU8);
+			usedLanesHigh = usedLanesHigh | xsimd::select(isPass, laneMaskHigh, zeroU8);
+
+			const uint32_t dictIdx = pass * N_SELL_DICT_PASS_NEIGHBORS + N_passNbrs[pass]++;
+			blockNbrIdxs[dictIdx] = counts.distinct[order[k]];
+			blockLaneMasks[dictIdx] = laneMask;
+			openPasses |= passBit;
+			fullPasses |= static_cast<uint64_t>(N_passNbrs[pass] == N_SELL_DICT_PASS_NEIGHBORS) << pass;
+		}
+		N_passes += static_cast<uint32_t>(std::popcount(openPasses));
+		N_left = N_next;
+	}
+
+	// unused entries repeat the first neighbor of their pass
+	for (uint32_t pass = 0; pass < N_passes; pass++)
+	{
+		const uint32_t firstDictIdx = pass * N_SELL_DICT_PASS_NEIGHBORS;
+		for (uint32_t dictIdx = firstDictIdx + 1u; dictIdx < firstDictIdx + N_SELL_DICT_PASS_NEIGHBORS; dictIdx++)
+		{
+			if (laneMasks[dictIdx] == 0u) { nbrIdxs[dictIdx] = nbrIdxs[firstDictIdx]; }
+		}
+	}
+
+	return N_passes;
+}
+
+void NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::WriteDictPassesFF(
+	const uint32_t chunk, const ChunkedSELLNeighborCountResult& counts)
+{
+	uint32_t nbrIdxs[N_SELL_DICT_SIZE_MAX * N_SELL_DICT_PASS_NEIGHBORS];
+	uint32_t laneMasks[N_SELL_DICT_SIZE_MAX * N_SELL_DICT_PASS_NEIGHBORS];
+	const uint32_t N_passes = PackDictPasses(counts, nbrIdxs, laneMasks);
+	const uint32_t N_entries = N_passes * N_SELL_DICT_PASS_NEIGHBORS;
+
+	nbrChunkDictSizeFF_[chunk] = static_cast<uint16_t>(N_entries);
+	nbrChunkDictFF_[chunk] = AllocateDictFF(SELLDictBytes(nbrChunkDictFormatFF_[chunk], N_entries));
+	ChunkedSELLNeighborSpan_Write chunkFF = MakeWriteSpanFF(chunk);
+	chunkFF.StoreDictPasses(nbrIdxs, laneMasks, N_passes);
 }
 
 NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FF(
@@ -372,8 +474,9 @@ NeighborSpan NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FF(
 			// same distance test as in the count-query
 			// (branch-free, every entry is written to the next slot and only a neighbor keeps it)
 			const float distSqu = std::fmaf(dx, dx, std::fmaf(dy, dy, dz * dz));
+			const bool isUsed = chunkFF.IsDictEntryUsed(dictIdx);
 			out[k] = j;
-			k += (distSqu <= kernelRadiusSqu) ? 1u : 0u;
+			k += (distSqu <= kernelRadiusSqu && isUsed) ? 1u : 0u;
 		}
 		return NeighborSpan{ out.data(), k };
 	}
@@ -512,7 +615,6 @@ NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::GetMemUsage() const
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(nbrChunkOffsetsFF_));
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(nbrChunkDictSizeFF_));
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(nbrChunkDictFormatFF_));
-	Mem::Add(usageF, Mem::MemUsageOf_Vector(nbrChunkDictLowFF_));
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(nbrChunkBaseIdx2FF_));
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(nbrChunkDictFF_));
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(nbrDictPagesFF_));
@@ -774,24 +876,21 @@ SELLChunkFormat NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::ChooseChunkFor
 }
 
 bool NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::SplitDictDelta16x2(
-	const ChunkedSELLNeighborCountResult& counts, uint32_t& N_dictLow, uint32_t& baseIdx2) noexcept
+	const ChunkedSELLNeighborCountResult& counts, uint32_t& baseIdx2) noexcept
 {
-	// all neighbors within uint16 reach of the lowest one form the low group
-	N_dictLow = counts.N_distinct;
+	// all neighbors within 15-bit reach of the lowest one form the first group
 	baseIdx2 = counts.minRef;
-	if (counts.maxRef - counts.minRef <= 0xffffu) { return true; }
+	if (counts.maxRef - counts.minRef <= 0x7fffu) { return true; }
 
-	// the rest form the high group, which needs to be within uint16 reach of its own lowest one
-	N_dictLow = 0;
+	// the rest form the second group, which needs to be within 15-bit reach of its own lowest one
 	baseIdx2 = std::numeric_limits<uint32_t>::max();
 	for (uint32_t n = 0; n < counts.N_distinct; n++)
 	{
 		const uint32_t j = counts.distinct[n];
-		if (j - counts.minRef <= 0xffffu) { N_dictLow++; }
-		else { baseIdx2 = std::min(baseIdx2, j); }
+		if (j - counts.minRef > 0x7fffu) { baseIdx2 = std::min(baseIdx2, j); }
 	}
 
-	return counts.maxRef - baseIdx2 <= 0xffffu;
+	return counts.maxRef - baseIdx2 <= 0x7fffu;
 }
 
 uint64_t NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::ChunkStorageSize(
@@ -823,7 +922,11 @@ ChunkedSELLNeighborSpan_Write NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::
 		.format = format,
 		.dict = isDict ? nbrChunkDictFF_[chunk] : nullptr,
 		.dictFormat = nbrChunkDictFormatFF_[chunk],
-		.N_dictMax = nbrChunkDictSizeFF_[chunk]
+		.N_dictMax = nbrChunkDictSizeFF_[chunk],
+		.dictLaneMasks = isDict
+			? nbrChunkDictFF_[chunk]
+				+ SELLDictEntryBytes(nbrChunkDictFormatFF_[chunk]) * nbrChunkDictSizeFF_[chunk]
+			: nullptr
 	};
 }
 

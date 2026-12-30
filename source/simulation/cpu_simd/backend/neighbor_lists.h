@@ -34,7 +34,7 @@ namespace Sim
 
 	enum class SELLDictChunkFormat : uint8_t
 	{
-		DictDelta16x2, // uint16 offsets from the base index of a low or a high group
+		DictDelta16x2, // 15-bit offsets from one of two base indices, the top bit selects the second
 		DictAbs32
 	};
 
@@ -44,6 +44,12 @@ namespace Sim
 	// max distinct neighbors of a dict chunk
 	static constexpr uint32_t N_SELL_DICT_SIZE_MAX = 256;
 
+	// max neighbors that one pass over a dict chunk computes in disjoint SIMD lanes
+	// (shared passes are only faster at 16 lanes)
+	static constexpr uint32_t N_SELL_DICT_PASS_NEIGHBORS = (CPU::N_SIMD_WIDTH == 16) ? 4 : 1;
+	static_assert(N_SELL_DICT_PASS_NEIGHBORS == 1 || N_SELL_DICT_PASS_NEIGHBORS == 4,
+		"SELLDictPass holds the members of one or four neighbors.");
+
 	// byte size of one dict entry
 	inline uint32_t SELLDictEntryBytes(SELLDictChunkFormat dictFormat) noexcept
 	{
@@ -52,11 +58,36 @@ namespace Sim
 			: static_cast<uint32_t>(sizeof(uint16_t));
 	}
 
-	// byte size of a dict chunk's dictionary, rounded up to whole uint32 for alignment
+	// byte size of a dict chunk's dictionary and lane masks, rounded up to whole uint32 for alignment
+	// (two lane masks per shared pass, the low and high bits of the neighbor position 0 to 3 that each lane uses)
 	inline uint32_t SELLDictBytes(SELLDictChunkFormat dictFormat, uint32_t N_entries) noexcept
 	{
-		return (N_entries * SELLDictEntryBytes(dictFormat) + 3u) & ~3u;
+		const uint32_t N_laneMasks = (N_SELL_DICT_PASS_NEIGHBORS > 1) ? 2u * N_entries / N_SELL_DICT_PASS_NEIGHBORS : 0u;
+		return (N_entries * SELLDictEntryBytes(dictFormat)
+			+ N_laneMasks * static_cast<uint32_t>(sizeof(uint16_t)) + 3u) & ~3u;
 	}
+
+	// neighbors of one pass over a dict chunk
+	struct SELLDictPass
+	{
+		// (separate members instead of arrays, which MSVC keeps on the stack)
+		uint32_t j0;
+		uint32_t j1, j2, j3; // only set for shared passes, like their lane masks
+		uint32_t laneMask1, laneMask2, laneMask3; // 0 for unused entries
+
+		// loads a neighbor property, the first neighbor fills all lanes the others leave free
+		XSIMD_INLINE CPU::Float32xSIMD LoadFloat32xSIMD(const float* p) const noexcept
+		{
+			CPU::Float32xSIMD v = CPU::SetFloat32xSIMD(p[j0]);
+			if constexpr (N_SELL_DICT_PASS_NEIGHBORS > 1)
+			{
+				v = CPU::SetMaskedFloat32xSIMD(v, laneMask1, p[j1]);
+				v = CPU::SetMaskedFloat32xSIMD(v, laneMask2, p[j2]);
+				v = CPU::SetMaskedFloat32xSIMD(v, laneMask3, p[j3]);
+			}
+			return v;
+		}
+	};
 
 	struct NeighborSpan
 	{
@@ -71,8 +102,7 @@ namespace Sim
 		const uint16_t* data16 = nullptr;
 		const SELLNeighborCount* counts = nullptr;
 		uint32_t baseIdx = 0; // base index of the chunk, used for delta-encoded neighbors
-		uint32_t baseIdx2 = 0; // base index of the high group of a DictDelta16x2 dictionary
-		uint32_t N_dictLow = 0; // its low group fills the dictionary positions below this one
+		uint32_t baseIdx2 = 0; // second base index of a DictDelta16x2 dictionary
 		uint32_t chunk = 0;
 		uint32_t begin = 0;
 		uint32_t end = 0;
@@ -80,7 +110,8 @@ namespace Sim
 		SELLChunkFormat format = SELLChunkFormat::Abs32;
 		const uint8_t* dict = nullptr; // distinct neighbors of a dict chunk, nullptr for a normal chunk
 		SELLDictChunkFormat dictFormat = SELLDictChunkFormat::DictAbs32;
-		uint32_t N_dict = 0; // dictionary entries of a dict chunk
+		uint32_t N_dict = 0; // dictionary entries of a dict chunk, including the unused ones of its passes
+		const uint8_t* dictLaneMasks = nullptr; // uint16 lane masks of its passes, after the dictionary
 
 		// neighbor at a position in the dictionary of a dict chunk
 		uint32_t ReadDictNeighborIdx(uint32_t dictIdx) const noexcept
@@ -89,12 +120,46 @@ namespace Sim
 			{
 				uint16_t delta = 0;
 				std::memcpy(&delta, dict + sizeof(delta) * dictIdx, sizeof(delta));
-				return (dictIdx < N_dictLow ? baseIdx : baseIdx2) + static_cast<uint32_t>(delta);
+				return ((delta & 0x8000u) ? baseIdx2 : baseIdx) + (delta & 0x7fffu);
 			}
 
 			uint32_t idx = 0;
 			std::memcpy(&idx, dict + sizeof(idx) * dictIdx, sizeof(idx));
 			return idx;
+		}
+
+		uint32_t DictPassNum() const noexcept
+		{
+			return N_dict / N_SELL_DICT_PASS_NEIGHBORS;
+		}
+
+		// unused entries repeat the first neighbor of their pass
+		bool IsDictEntryUsed(uint32_t dictIdx) const noexcept
+		{
+			const uint32_t n = dictIdx % N_SELL_DICT_PASS_NEIGHBORS;
+			return n == 0u || ReadDictNeighborIdx(dictIdx) != ReadDictNeighborIdx(dictIdx - n);
+		}
+
+		XSIMD_INLINE SELLDictPass ReadDictPass(uint32_t pass) const noexcept
+		{
+			const uint32_t dictIdx = pass * N_SELL_DICT_PASS_NEIGHBORS;
+			SELLDictPass dictPass;
+			dictPass.j0 = ReadDictNeighborIdx(dictIdx);
+			if constexpr (N_SELL_DICT_PASS_NEIGHBORS > 1)
+			{
+				dictPass.j1 = ReadDictNeighborIdx(dictIdx + 1u);
+				dictPass.j2 = ReadDictNeighborIdx(dictIdx + 2u);
+				dictPass.j3 = ReadDictNeighborIdx(dictIdx + 3u);
+
+				uint16_t positionBits[2];
+				std::memcpy(positionBits, dictLaneMasks + sizeof(positionBits) * pass, sizeof(positionBits));
+				const uint32_t lowBits = positionBits[0];
+				const uint32_t highBits = positionBits[1];
+				dictPass.laneMask1 = lowBits & ~highBits;
+				dictPass.laneMask2 = highBits & ~lowBits;
+				dictPass.laneMask3 = lowBits & highBits;
+			}
+			return dictPass;
 		}
 
 		uint32_t ReadNeighborIdx(uint32_t lane, uint32_t k) const noexcept
@@ -132,8 +197,7 @@ namespace Sim
 		uint16_t* data16 = nullptr;
 		const SELLNeighborCount* counts = nullptr;
 		uint32_t baseIdx = 0; // base index of the chunk, used for delta-encoded neighbors
-		uint32_t baseIdx2 = 0; // base index of the high group of a DictDelta16x2 dictionary
-		uint32_t N_dictLow = 0; // those of the low group of a DictDelta16x2 dictionary
+		uint32_t baseIdx2 = 0; // second base index of a DictDelta16x2 dictionary
 		uint32_t chunk = 0;
 		uint32_t begin = 0;
 		uint32_t end = 0;
@@ -143,6 +207,15 @@ namespace Sim
 		SELLDictChunkFormat dictFormat = SELLDictChunkFormat::DictAbs32;
 		uint32_t N_dictMax = 0; // dictionary size fixed by the count-query
 		uint32_t N_dict = 0; // dictionary entries written so far
+		uint8_t* dictLaneMasks = nullptr; // uint16 lane masks of the passes of a dict chunk, after the dictionary
+
+		// offset of neighbor j in a DictDelta16x2 dictionary
+		uint16_t EncodeDictDelta(uint32_t j) const noexcept
+		{
+			const bool isFirstGroup = (j - baseIdx <= 0x7fffu);
+			assert(j >= baseIdx && (isFirstGroup || (j >= baseIdx2 && j - baseIdx2 <= 0x7fffu)));
+			return static_cast<uint16_t>(isFirstGroup ? (j - baseIdx) : ((j - baseIdx2) | 0x8000u));
+		}
 
 		// adds neighbor j to the dictionary of a dict chunk
 		void RegisterNeighbor(uint32_t j)
@@ -154,22 +227,47 @@ namespace Sim
 					"ChunkedSELL dict fill exceeded the chunk neighbor dictionary.");
 			}
 
-			uint32_t dictIdx = N_dict;
 			if (dictFormat == SELLDictChunkFormat::DictDelta16x2)
 			{
-				// low group fills the dictionary from the front, high group from the back
-				const bool isLow = (j - baseIdx <= 0xffffu);
-				assert(j >= baseIdx && (isLow || (j >= baseIdx2 && j - baseIdx2 <= 0xffffu)));
-				dictIdx = isLow ? N_dictLow++ : N_dictMax - 1u - (N_dict - N_dictLow);
-				const uint16_t delta = static_cast<uint16_t>(j - (isLow ? baseIdx : baseIdx2));
-				std::memcpy(dict + sizeof(delta) * dictIdx, &delta, sizeof(delta));
+				const uint16_t delta = EncodeDictDelta(j);
+				std::memcpy(dict + sizeof(delta) * N_dict, &delta, sizeof(delta));
 			}
 			else
 			{
-				std::memcpy(dict + sizeof(j) * dictIdx, &j, sizeof(j));
+				std::memcpy(dict + sizeof(j) * N_dict, &j, sizeof(j));
 			}
 
 			N_dict++;
+		}
+
+		// writes the whole dictionary of a dict chunk with shared passes, laneMasks holds the lanes of each entry
+		void StoreDictPasses(const uint32_t* nbrIdxs, const uint32_t* laneMasks, uint32_t N_passes) noexcept
+		{
+			assert(dict && N_passes * N_SELL_DICT_PASS_NEIGHBORS == N_dictMax);
+			if (dictFormat == SELLDictChunkFormat::DictDelta16x2)
+			{
+				uint16_t deltas[N_SELL_DICT_SIZE_MAX * N_SELL_DICT_PASS_NEIGHBORS];
+				for (uint32_t dictIdx = 0; dictIdx < N_dictMax; dictIdx++)
+				{
+					deltas[dictIdx] = EncodeDictDelta(nbrIdxs[dictIdx]);
+				}
+				std::memcpy(dict, deltas, sizeof(uint16_t) * N_dictMax);
+			}
+			else
+			{
+				std::memcpy(dict, nbrIdxs, sizeof(uint32_t) * N_dictMax);
+			}
+
+			uint16_t positionBits[N_SELL_DICT_SIZE_MAX * 2];
+			for (uint32_t pass = 0; pass < N_passes; pass++)
+			{
+				const uint32_t* passLaneMasks = laneMasks + pass * N_SELL_DICT_PASS_NEIGHBORS;
+				positionBits[2 * pass] = static_cast<uint16_t>(passLaneMasks[1] | passLaneMasks[3]);
+				positionBits[2 * pass + 1] = static_cast<uint16_t>(passLaneMasks[2] | passLaneMasks[3]);
+			}
+			std::memcpy(dictLaneMasks, positionBits, sizeof(uint16_t) * 2 * N_passes);
+
+			N_dict = N_dictMax;
 		}
 
 		void StoreNeighbor(uint32_t lane, uint32_t k, uint32_t j) const noexcept
@@ -196,6 +294,7 @@ namespace Sim
 		uint32_t maxRef;
 		uint32_t N_distinct = 0; // distinct neighbors of the chunk, 0 if the query does not track them
 		const uint32_t* distinct = nullptr; // their indices, up to N_SELL_DICT_SIZE_MAX
+		const uint32_t* distinctLaneMasks = nullptr; // the lanes of each of them
 	};
 
 	class NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD final
@@ -295,10 +394,9 @@ namespace Sim
 		std::vector<uint64_t> nbrChunkOffsetsFF_; // per-chunk starting index into the selected format buffer
 		std::vector<uint64_t> nbrChunkOffsetsFB_;
 		std::vector<uint64_t> nbrChunkOffsetsFR_;
-		std::vector<uint16_t> nbrChunkDictSizeFF_; // per-chunk number of distinct neighbors of dict chunks, 0 for normal chunks
+		std::vector<uint16_t> nbrChunkDictSizeFF_; // per-chunk number of dictionary entries of dict chunks, 0 for normal chunks
 		std::vector<SELLDictChunkFormat> nbrChunkDictFormatFF_; // per-chunk dictionary format of dict chunks
-		std::vector<uint16_t> nbrChunkDictLowFF_; // per-chunk low group size of DictDelta16x2 dictionaries
-		std::vector<uint32_t> nbrChunkBaseIdx2FF_; // per-chunk base index of their high group
+		std::vector<uint32_t> nbrChunkBaseIdx2FF_; // per-chunk second base index of DictDelta16x2 dictionaries
 		std::vector<uint8_t*> nbrChunkDictFF_; // per-chunk dictionary of dict chunks, in nbrDictPagesFF_
 		std::vector<std::unique_ptr<uint8_t[]>> nbrDictPagesFF_; // dictionaries of the dict chunks, in write blocks of the count-query
 		std::vector<uint16_t> nbrList16FF_;
@@ -367,10 +465,16 @@ namespace Sim
 		static uint32_t ChunkNumTotal(uint32_t N_sources) noexcept;
 		static SELLChunkFormat ChooseChunkFormat(uint32_t pitch, uint32_t minRef, uint32_t maxRef) noexcept;
 		static bool SplitDictDelta16x2(
-			const ChunkedSELLNeighborCountResult& counts, uint32_t& N_dictLow, uint32_t& baseIdx2) noexcept;
+			const ChunkedSELLNeighborCountResult& counts, uint32_t& baseIdx2) noexcept;
 		static uint64_t ChunkStorageSize(uint32_t pitch) noexcept;
 
 		uint8_t* AllocateDictFF(uint32_t N_bytes);
+
+		// sorts the distinct neighbors of a dict chunk into passes, returns the number of passes
+		// (writes N_SELL_DICT_PASS_NEIGHBORS entries per pass, unused ones repeat its first neighbor without lanes)
+		static uint32_t PackDictPasses(
+			const ChunkedSELLNeighborCountResult& counts, uint32_t* nbrIdxs, uint32_t* laneMasks) noexcept;
+		void WriteDictPassesFF(uint32_t chunk, const ChunkedSELLNeighborCountResult& counts);
 
 		ChunkedSELLNeighborSpan_Read MakeReadSpanFF(uint32_t chunk) const noexcept;
 		ChunkedSELLNeighborSpan_Write MakeWriteSpanFF(uint32_t chunk) noexcept;
@@ -463,13 +567,16 @@ namespace Sim
 			.counts = nbrCountFF_.empty() ? nullptr : nbrCountFF_.data(),
 			.baseIdx = nbrChunkBaseIdxFF_[chunk],
 			.baseIdx2 = nbrChunkBaseIdx2FF_[chunk],
-			.N_dictLow = nbrChunkDictLowFF_[chunk],
 			.chunk = chunk, .begin = begin, .end = end,
 			.pitch = nbrChunkMaxCountFF_[chunk],
 			.format = format,
 			.dict = isDict ? nbrChunkDictFF_[chunk] : nullptr,
 			.dictFormat = nbrChunkDictFormatFF_[chunk],
-			.N_dict = nbrChunkDictSizeFF_[chunk]
+			.N_dict = nbrChunkDictSizeFF_[chunk],
+			.dictLaneMasks = isDict
+				? nbrChunkDictFF_[chunk]
+					+ SELLDictEntryBytes(nbrChunkDictFormatFF_[chunk]) * nbrChunkDictSizeFF_[chunk]
+				: nullptr
 		};
 	}
 

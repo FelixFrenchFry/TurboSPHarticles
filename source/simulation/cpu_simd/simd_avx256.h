@@ -18,6 +18,7 @@ namespace CPU
 	using Float32xSIMD = xsimd::batch<float, SimdArch>;
 	using Int32xSIMD = xsimd::batch<int32_t, SimdArch>;
 	using UInt32xSIMD = xsimd::batch<uint32_t, SimdArch>;
+	using UInt8xSIMD = xsimd::batch<uint8_t, SimdArch>;
 	using Mask32xSIMD = xsimd::batch_bool<float, SimdArch>;
 	using UIntMask32xSIMD = xsimd::batch_bool<uint32_t, SimdArch>;
 
