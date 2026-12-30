@@ -69,24 +69,25 @@ void SimBackend_GPU_CUDA::SetSimDomainBounds(
 
 SimBackend_GPU_CUDA::~SimBackend_GPU_CUDA()
 {
+	// cleanup errors are ignored, a destructor must not throw
 	for (cudaEvent_t& ev : stageBenchEvents_)
 	{
 		if (ev)
 		{
-			GPU::Check(cudaEventDestroy(ev), "cudaEventDestroy()");
+			cudaEventDestroy(ev);
 			ev = nullptr;
 		}
 	}
-	if (solverSyncInnerBegin_) { GPU::Check(cudaEventDestroy(solverSyncInnerBegin_), "cudaEventDestroy()"); }
-	if (solverSyncInnerEnd_) { GPU::Check(cudaEventDestroy(solverSyncInnerEnd_), "cudaEventDestroy()"); }
-	if (errorSumsReadback_) { GPU::Check(cudaEventDestroy(errorSumsReadback_), "cudaEventDestroy()"); }
-	if (errorReductionOuterBegin_) { GPU::Check(cudaEventDestroy(errorReductionOuterBegin_), "cudaEventDestroy()"); }
-	if (errorReductionOuterEnd_) { GPU::Check(cudaEventDestroy(errorReductionOuterEnd_), "cudaEventDestroy()"); }
-	if (h_pressureSolveErrorSums_) { GPU::Check(cudaFreeHost(h_pressureSolveErrorSums_), "cudaFreeHost()"); }
-	if (h_rigidContactReadback_) { GPU::Check(cudaFreeHost(h_rigidContactReadback_), "cudaFreeHost()"); }
+	if (solverSyncInnerBegin_) { cudaEventDestroy(solverSyncInnerBegin_); }
+	if (solverSyncInnerEnd_) { cudaEventDestroy(solverSyncInnerEnd_); }
+	if (errorSumsReadback_) { cudaEventDestroy(errorSumsReadback_); }
+	if (errorReductionOuterBegin_) { cudaEventDestroy(errorReductionOuterBegin_); }
+	if (errorReductionOuterEnd_) { cudaEventDestroy(errorReductionOuterEnd_); }
+	if (h_pressureSolveErrorSums_) { cudaFreeHost(h_pressureSolveErrorSums_); }
+	if (h_rigidContactReadback_) { cudaFreeHost(h_rigidContactReadback_); }
 	if (stream_)
 	{
-		GPU::Check(cudaStreamDestroy(stream_), "cudaStreamDestroy()");
+		cudaStreamDestroy(stream_);
 	}
 }
 

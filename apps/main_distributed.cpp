@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <optional>
 #include <spdlog/spdlog.h>
 #include <tbb/global_control.h>
 
@@ -25,10 +26,13 @@ int main(int argc, char** argv)
 
 	App::SetupLogging();
 
+	// outlives the try block, so a failing rank can abort the MPI job from the catch blocks
+	std::optional<Dist::MpiContext> mpiContextStorage;
+
 	try // application setup
 	{
 		// init of MPI context
-		Dist::MpiContext mpiContext{ argc, argv };
+		Dist::MpiContext& mpiContext = mpiContextStorage.emplace(argc, argv);
 
 		if (mpiContext.IsRoot())
 		{
@@ -47,8 +51,8 @@ int main(int argc, char** argv)
 
 		Sim::SimParamsMgr simParamsMgr{};
 		std::string threadBudgetProfile = profile;
-		if (!App::LoadSimParams(
-			simParamsMgr, threadBudgetProfile, simOverrides, mpiContext.IsRoot()))
+		if (!mpiContext.AllTrue(App::LoadSimParams(
+			simParamsMgr, threadBudgetProfile, simOverrides, mpiContext.IsRoot())))
 		{
 			return EXIT_FAILURE;
 		}
@@ -101,11 +105,13 @@ int main(int argc, char** argv)
 	}
 	catch (const std::exception& ex)
 	{
+		if (mpiContextStorage) { mpiContextStorage->Abort(ex.what()); }
 		SPDLOG_ERROR("Fatal error: {}", ex.what());
 		return EXIT_FAILURE;
 	}
 	catch (...)
 	{
+		if (mpiContextStorage) { mpiContextStorage->Abort("Unknown exception"); }
 		SPDLOG_ERROR("Fatal error: Unknown exception.");
 		return EXIT_FAILURE;
 	}

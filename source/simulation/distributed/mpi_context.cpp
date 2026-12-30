@@ -90,6 +90,7 @@ namespace
 		}
 		std::fputs(". Aborting MPI job.\n", stderr);
 		std::fflush(stderr);
+		std::fflush(stdout);
 
 		(void)MPI_Abort(MPI_COMM_WORLD, abortErrorCode);
 		std::terminate();
