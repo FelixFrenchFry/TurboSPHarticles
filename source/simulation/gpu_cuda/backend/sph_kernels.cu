@@ -6,6 +6,7 @@
 #include <cfloat>
 #include <cstring>
 #include <utility>
+#include <cuda/atomic>
 #include <cuda_runtime.h>
 
 // internal
@@ -160,6 +161,8 @@ namespace GPU
 		Count
 	};
 	static constexpr uint32_t N_MAX_SM_IDS = 256u;
+	static_assert(N_MAX_SM_IDS <= N_DEFAULT_BLOCK_SIZE,
+		"Each thread of a block checks the tile counter of one SM.");
 	__device__ uint32_t d_smWaveTileCounters[N_MAX_SM_IDS];
 	__device__ uint8_t d_smWaveSlotBySMId[N_MAX_SM_IDS];
 	__constant__ uint32_t c_N_smWaveSlots;
@@ -185,29 +188,54 @@ namespace GPU
 	__device__ __forceinline__
 	uint32_t SMWaveTileIdx(const uint32_t tilesPerSM)
 	{
+		const uint32_t N_slots = c_N_smWaveSlots;
+		const uint32_t N_waveTiles = N_slots * tilesPerSM;
+
+		// n-th tile of a slot
+		const uint32_t noTile = 0xffffffffu;
+		const auto TileOfSlot = [&](const uint32_t slot, const uint32_t n)
+		{
+			const uint64_t t = static_cast<uint64_t>(n / tilesPerSM) * N_waveTiles
+							 + slot * tilesPerSM + n % tilesPerSM;
+			return (t < gridDim.x) ? static_cast<uint32_t>(t) : noTile;
+		};
+
+		__shared__ uint32_t s_slot0;
 		__shared__ uint32_t s_tile;
+		__shared__ uint32_t s_slotOffset;
+		uint32_t slot = 0;
+
+		// one thread reads the SM id for the whole block, it can change while the kernel runs
 		if (threadIdx.x == 0u)
 		{
 			const uint32_t smId = SMId();
-			const uint32_t N_slots = c_N_smWaveSlots;
-			const uint32_t slot0 = (smId < N_MAX_SM_IDS) ? d_smWaveSlotBySMId[smId] : smId % N_slots;
-			const uint32_t N_waveTiles = N_slots * tilesPerSM;
-
-			const uint32_t noTile = 0xffffffffu;
-			uint32_t tile = noTile;
-			for (uint32_t k = 0; k < N_slots && tile == noTile; k++)
-			{
-				const uint32_t slot = (slot0 + k) % N_slots;
-				const uint32_t n = atomicAdd(&d_smWaveTileCounters[slot], 1u);
-				const uint64_t t = static_cast<uint64_t>(n / tilesPerSM) * N_waveTiles
-								 + slot * tilesPerSM + n % tilesPerSM;
-				if (t < gridDim.x) { tile = static_cast<uint32_t>(t); }
-			}
-			s_tile = tile;
+			slot = (smId < N_MAX_SM_IDS) ? d_smWaveSlotBySMId[smId] : smId % N_slots;
+			s_slot0 = slot;
 		}
-		__syncthreads();
+		while (true)
+		{
+			if (threadIdx.x == 0u)
+			{
+				s_tile = TileOfSlot(slot, atomicAdd(&d_smWaveTileCounters[slot], 1u));
+				s_slotOffset = N_slots;
+			}
+			__syncthreads();
+			if (s_tile != noTile) { return s_tile; }
 
-		return s_tile;
+			// find the next slot with tiles left, each thread checks one
+			// (atomic load, blocks on other SMs keep changing the counters)
+			slot = (s_slot0 + threadIdx.x) % N_slots;
+			const cuda::atomic_ref<uint32_t, cuda::thread_scope_device> tileCounter(d_smWaveTileCounters[slot]);
+			if (threadIdx.x < N_slots && TileOfSlot(slot, tileCounter.load(cuda::std::memory_order_relaxed)) != noTile)
+			{
+				atomicMin(&s_slotOffset, threadIdx.x);
+			}
+			__syncthreads();
+			if (s_slotOffset == N_slots) { return noTile; }
+
+			slot = (s_slot0 + s_slotOffset) % N_slots;
+			__syncthreads();
+		}
 	}
 
 	// local index of the fluid particle a solver thread computes, N_F or above for threads without one
