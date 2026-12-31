@@ -3,12 +3,14 @@
 // external
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <gtest/gtest.h>
 #include <map>
 #include <memory>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -16,6 +18,7 @@
 // internal
 #include "source/simulation/cpu_simd/backend/cpu_simd_backend.h"
 #ifdef TURBOSPHARTICLES_WITH_CUDA
+#include "source/simulation/gpu_cuda/backend/common.cuh"
 #include "source/simulation/gpu_cuda/backend/gpu_cuda_backend.h"
 #include "source/simulation/gpu_cuda/gpu_utils.h"
 #endif
@@ -58,10 +61,44 @@ namespace Sim
 			return CopyToHost(backend.d_nbrCountFR_, backend.N_F_, backend.stream_);
 		}
 
+		static std::vector<uint8_t> ChunkFormatsFF(const SimBackend_GPU_CUDA& backend)
+		{
+			return CopyToHost(backend.d_nbrChunkFormatFF_, GPU::SellChunkNumTotal(backend.N_F_), backend.stream_);
+		}
+
+		// fluid neighbor indices of each particle, decoded from the stored neighbor blocks
+		static std::vector<std::vector<uint32_t>> NeighborsFF(const SimBackend_GPU_CUDA& backend)
+		{
+			const uint32_t N_chunks = GPU::SellChunkNumTotal(backend.N_F_);
+			const auto formats = ChunkFormatsFF(backend);
+			const auto blockCounts = CopyToHost(backend.d_nbrChunkBlockCountFF_, N_chunks, backend.stream_);
+			const auto baseIdx = CopyToHost(backend.d_nbrChunkBaseIdxFF_, N_chunks, backend.stream_);
+			const auto baseIdx2 = CopyToHost(backend.d_nbrChunkBaseIdx2FF_, N_chunks, backend.stream_);
+			const auto offsets = CopyToHost(backend.d_nbrChunkOffsetsFF_, N_chunks, backend.stream_);
+			const auto delta16 = CopyToHost(backend.d_nbrListDelta16FF_, backend.d_nbrListDelta16FF_.Size(), backend.stream_);
+			const auto abs32 = CopyToHost(backend.d_nbrListAbs32FF_, backend.d_nbrListAbs32FF_.Size(), backend.stream_);
+
+			std::vector<std::vector<uint32_t>> neighbors(backend.N_F_);
+			for (uint32_t i = 0; i < backend.N_F_; i++)
+			{
+				const uint32_t chunk = i / GPU::N_SELL_WIDTH;
+				const GPU::FluidNbrBlocks nbrBlocks{
+					offsets[chunk], baseIdx[chunk], baseIdx2[chunk], formats[chunk], delta16.data(), abs32.data() };
+				for (uint32_t block = 0; block < blockCounts[chunk]; block++)
+				{
+					for (uint32_t mask = nbrBlocks.NbrMask(block, i % GPU::N_SELL_WIDTH); mask != 0u; mask &= mask - 1u)
+					{
+						neighbors[i].push_back(nbrBlocks.NbrIdx(block, std::countr_zero(mask)));
+					}
+				}
+			}
+			return neighbors;
+		}
+
 	private:
 		// fluid buffers may hold growth capacity past the particle count
 		template<typename T>
-		static std::vector<T> CopyToHost(const DeviceBuffer<T>& buffer, const uint32_t N, const cudaStream_t stream)
+		static std::vector<T> CopyToHost(const DeviceBuffer<T>& buffer, const uint64_t N, const cudaStream_t stream)
 		{
 			std::vector<T> host(N);
 			GPU::Copy_DeviceToHost(host.data(), buffer.Data(), host.size(), stream);
@@ -474,6 +511,58 @@ namespace
 				EXPECT_EQ(countsFF[i], expectedCount);
 				EXPECT_EQ(countsFR[i], expectedCount);
 			}
+		}
+	}
+
+	// the stored fluid neighbor blocks hold exactly the all-pairs neighbors, with a partly filled last chunk
+	// (chunks of the crowded scene exceed the shared memory limits of the search and stream their neighbors)
+	TEST_F(NeighborSearchTests, StoresAllFluidNeighborsInBlocksGPU)
+	{
+		int N_devices = 0;
+		const cudaError_t countError = cudaGetDeviceCount(&N_devices);
+		if (countError != cudaSuccess || N_devices == 0)
+		{
+			GTEST_SKIP() << "No CUDA device available";
+		}
+
+		constexpr uint32_t N_F = 1003;
+		static_assert(N_F % GPU::N_SELL_WIDTH != 0u);
+
+		Sim::SimBackend_GPU_CUDA backend(*benchmarks_);
+		for (const float boxSize : { 5.0f, 2.0f })
+		{
+			SCOPED_TRACE(boxSize);
+			std::mt19937 rng(1);
+			const auto coord = [&] { return boxSize * 0x1p-24f * static_cast<float>(rng() >> 8); };
+			std::vector<glm::vec3> fluid;
+			for (uint32_t i = 0; i < N_F; i++) { fluid.push_back(glm::vec3{ coord(), coord(), coord() }); }
+			const auto particles = MakeParticles(fluid);
+			auto state = MakeState(particles);
+			backend.SetSimDomainBounds(glm::vec3{ 0.0f }, glm::vec3{ boxSize });
+			backend.PullFromUniversalSimState(state, params_);
+			backend.ExecuteNeighborSearch(params_);
+
+			// indices this small are only stored as Abs32 by streamed chunks
+			const auto formats = Sim::NeighborSearchTestAccess::ChunkFormatsFF(backend);
+			const bool isStreamed = std::ranges::count(formats, static_cast<uint8_t>(GPU::NbrChunkFormat::Abs32)) > 0;
+			EXPECT_EQ(isStreamed, boxSize == 2.0f);
+
+			const auto ids = Sim::NeighborSearchTestAccess::FluidIds(backend);
+			const auto countsFF = Sim::NeighborSearchTestAccess::NeighborCountsFF(backend);
+			const auto neighborsFF = Sim::NeighborSearchTestAccess::NeighborsFF(backend);
+			NeighborIdsByParticle actual;
+			for (uint32_t i = 0; i < N_F; i++)
+			{
+				EXPECT_EQ(countsFF[i], neighborsFF[i].size());
+				auto& neighbors = actual[ids[i]];
+				for (const uint32_t j : neighborsFF[i])
+				{
+					ASSERT_LT(j, N_F);
+					neighbors.push_back(ids[j]);
+				}
+				std::sort(neighbors.begin(), neighbors.end());
+			}
+			EXPECT_TRUE(actual == ReferenceNeighbors(particles, 0, 0, params_.kernelRadiusSqu));
 		}
 	}
 #endif
