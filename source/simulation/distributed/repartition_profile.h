@@ -135,7 +135,7 @@ namespace Dist
 	{
 		// fields, search, counts + chunk metadata of the FF, FB, FR lists
 		.weightF = (72 + 27 + 8) * MEMORY_WEIGHT_UNITS_PER_BYTE, // = 107 B
-		.weightFF = 24, // 2.4 B
+		.weightFF = 12, // 1.2 B
 		.weightFB = 72, // 7.2 B
 		.weightFR = 72, // 7.2 B
 		// fields, cells

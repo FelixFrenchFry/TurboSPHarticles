@@ -200,13 +200,11 @@ namespace GPU
 		const uint64_t baseRR = contactNeighbors.nbrChunkOffsetsRR[chunk];
 		const uint32_t baseIdxRR = contactNeighbors.nbrChunkBaseIdxRR[chunk];
 		const uint8_t formatRR = contactNeighbors.nbrChunkFormatRR[chunk];
-		// RR chunks never split, their second base index sits 0x8000 above the first
-		const uint32_t baseIdx2RR = baseIdxRR + 0x8000u;
 		const uint32_t countRR = static_cast<uint32_t>(contactNeighbors.nbrCountRR[i]);
 
 		// RR contact neighbors
 		ComputeForEachNeighbor_SELL32(
-			baseRR, baseIdxRR, baseIdx2RR, formatRR, lane, countRR,
+			baseRR, baseIdxRR, formatRR, lane, countRR,
 			contactNeighbors.nbrListDelta16RR, contactNeighbors.nbrListAbs32RR,
 			[&](const uint32_t j) { function(j, false); });
 
@@ -413,13 +411,11 @@ namespace GPU
 		const uint64_t baseRF = nbrChunkOffsetsRF[chunk];
 		const uint32_t baseIdxRF = nbrChunkBaseIdxRF[chunk];
 		const uint8_t formatRF = nbrChunkFormatRF[chunk];
-		// RF chunks never split, their second base index sits 0x8000 above the first
-		const uint32_t baseIdx2RF = baseIdxRF + 0x8000u;
 		const uint32_t countRF = static_cast<uint32_t>(nbrCountRF[i]);
 
 		// RF viscosity reaction force
 		ComputeForEachNeighbor_SELL32(
-			baseRF, baseIdxRF, baseIdx2RF, formatRF, lane, countRF,
+			baseRF, baseIdxRF, formatRF, lane, countRF,
 			nbrListDelta16RF, nbrListAbs32RF,
 			[&](const uint32_t j)
 			{
@@ -491,13 +487,11 @@ namespace GPU
 		const uint64_t baseRF = nbrChunkOffsetsRF[chunk];
 		const uint32_t baseIdxRF = nbrChunkBaseIdxRF[chunk];
 		const uint8_t formatRF = nbrChunkFormatRF[chunk];
-		// RF chunks never split, their second base index sits 0x8000 above the first
-		const uint32_t baseIdx2RF = baseIdxRF + 0x8000u;
 		const uint32_t countRF = static_cast<uint32_t>(nbrCountRF[i]);
 
 		// RF pressure reaction force
 		ComputeForEachNeighbor_SELL32(
-			baseRF, baseIdxRF, baseIdx2RF, formatRF, lane, countRF,
+			baseRF, baseIdxRF, formatRF, lane, countRF,
 			nbrListDelta16RF, nbrListAbs32RF,
 			[&](const uint32_t j)
 			{
@@ -908,12 +902,10 @@ namespace GPU
 		const uint64_t baseRB = nbrChunkOffsetsRB[chunk];
 		const uint32_t baseIdxRB = nbrChunkBaseIdxRB[chunk];
 		const uint8_t formatRB = nbrChunkFormatRB[chunk];
-		// RB chunks never split, their second base index sits 0x8000 above the first
-		const uint32_t baseIdx2RB = baseIdxRB + 0x8000u;
 		const uint32_t countRB = static_cast<uint32_t>(nbrCountRB[i]);
 
 		ComputeForEachNeighbor_SELL32(
-			baseRB, baseIdxRB, baseIdx2RB, formatRB, lane, countRB,
+			baseRB, baseIdxRB, formatRB, lane, countRB,
 			nbrListDelta16RB, nbrListAbs32RB,
 			[&](const uint32_t j) { atomicAdd(&countsB[j], 1u); });
 	}
@@ -959,13 +951,11 @@ namespace GPU
 		const uint64_t baseRB = nbrChunkOffsetsRB[chunk];
 		const uint32_t baseIdxRB = nbrChunkBaseIdxRB[chunk];
 		const uint8_t formatRB = nbrChunkFormatRB[chunk];
-		// RB chunks never split, their second base index sits 0x8000 above the first
-		const uint32_t baseIdx2RB = baseIdxRB + 0x8000u;
 		const uint32_t countRB = static_cast<uint32_t>(nbrCountRB[i]);
 
 		uint64_t k = offsetsRB[i];
 		ComputeForEachNeighbor_SELL32(
-			baseRB, baseIdxRB, baseIdx2RB, formatRB, lane, countRB,
+			baseRB, baseIdxRB, formatRB, lane, countRB,
 			nbrListDelta16RB, nbrListAbs32RB,
 			[&](const uint32_t j)
 			{

@@ -890,7 +890,7 @@ void SimBackend_GPU_CUDA::FillMemoryRecord(Mem::MemRecordStep& record) const
 		MemUsage usageR{};
 
 		Add(usageF, MemUsageOf_DeviceBuffer(d_nbrCountFF_));
-		Add(usageF, MemUsageOf_DeviceBuffer(d_nbrChunkMaxCountFF_));
+		Add(usageF, MemUsageOf_DeviceBuffer(d_nbrChunkBlockCountFF_));
 		Add(usageF, MemUsageOf_DeviceBuffer(d_nbrChunkBaseIdxFF_));
 		Add(usageF, MemUsageOf_DeviceBuffer(d_nbrChunkBaseIdx2FF_));
 		Add(usageF, MemUsageOf_DeviceBuffer(d_nbrChunkFormatFF_));
@@ -922,7 +922,7 @@ void SimBackend_GPU_CUDA::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkOffsetsRB_));
 		Add(usageR, MemUsageOf_DeviceBuffer(d_nbrChunkOffsetsRR_));
 
-		// compressed SELL32 storage used for every neighbor list
+		// neighbor blocks for the FF list, compressed SELL32 storage for every other one
 		// FF neighbor list memory usage
 		MemUsage listFF{};
 		listFF.N_usedBytes = static_cast<uint64_t>(N_packedFF_);
@@ -973,6 +973,7 @@ void SimBackend_GPU_CUDA::FillMemoryRecord(Mem::MemRecordStep& record) const
 
 		// shared overflow flag is accounted in the fluid-side bucket to avoid double-counting
 		Add(usageF, MemUsageOf_DeviceBuffer(d_nbrOverflowFlag_));
+		Add(usageF, MemUsageOf_DeviceBuffer(d_nbrListEntriesFF_));
 
 		// finalize
 		Set(record, memSpaceVRAM, MemBucket::Neighbors_ListStorageF, usageF);
@@ -1981,7 +1982,7 @@ void SimBackend_GPU_CUDA::ExecuteFullSimStep(const SimParams& params, uint32_t N
 				d_xPosB_.Data(), d_yPosB_.Data(), d_zPosB_.Data(),
 				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
 				d_psiB_.Data(), d_psiR_.Data(),
-				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+				d_nbrChunkBlockCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
 				d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
 				d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
 				d_nbrChunkBaseIdx2FF_.Data(),
@@ -2033,7 +2034,7 @@ void SimBackend_GPU_CUDA::ExecuteFullSimStep(const SimParams& params, uint32_t N
 				d_xVelR_.Data(), d_yVelR_.Data(), d_zVelR_.Data(),
 				d_densityF_.Data(),
 				d_volB_.Data(), d_volR_.Data(),
-				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+				d_nbrChunkBlockCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
 				d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
 				d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
 				d_nbrChunkBaseIdx2FF_.Data(),
@@ -2118,7 +2119,7 @@ void SimBackend_GPU_CUDA::ExecuteFullSimStep(const SimParams& params, uint32_t N
 				xVelSourceR, yVelSourceR, zVelSourceR,
 				d_densityF_.Data(),
 				d_psiB_.Data(), d_psiR_.Data(),
-				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+				d_nbrChunkBlockCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
 				d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
 				d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
 				d_nbrChunkBaseIdx2FF_.Data(),
@@ -2190,7 +2191,7 @@ void SimBackend_GPU_CUDA::ExecuteFullSimStep(const SimParams& params, uint32_t N
 					d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
 					d_pressureF_.Data(),
 					d_psiB_.Data(), d_psiR_.Data(),
-					d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+					d_nbrChunkBlockCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
 					d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
 					d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
 					d_nbrChunkBaseIdx2FF_.Data(),
@@ -2262,7 +2263,7 @@ void SimBackend_GPU_CUDA::ExecuteFullSimStep(const SimParams& params, uint32_t N
 					interlinkedRigidCoupling ? d_zAccPressR_.Data() : nullptr,
 					d_sourceTermF_.Data(), d_diagElemF_.Data(),
 					d_psiB_.Data(), d_psiR_.Data(),
-					d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+					d_nbrChunkBlockCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
 					d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
 					d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
 					d_nbrChunkBaseIdx2FF_.Data(),
@@ -2394,7 +2395,7 @@ void SimBackend_GPU_CUDA::ExecuteFullSimStep(const SimParams& params, uint32_t N
 				d_xPosR_.Data(), d_yPosR_.Data(), d_zPosR_.Data(),
 				d_pressureF_.Data(),
 				d_psiB_.Data(), d_psiR_.Data(),
-				d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
+				d_nbrChunkBlockCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(),
 				d_nbrChunkOffsetsFF_.Data(), d_nbrChunkOffsetsFB_.Data(), d_nbrChunkOffsetsFR_.Data(),
 				d_nbrChunkBaseIdxFF_.Data(), d_nbrChunkBaseIdxFB_.Data(), d_nbrChunkBaseIdxFR_.Data(),
 				d_nbrChunkBaseIdx2FF_.Data(),

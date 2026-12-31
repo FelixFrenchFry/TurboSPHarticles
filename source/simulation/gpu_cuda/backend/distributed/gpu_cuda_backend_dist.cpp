@@ -792,7 +792,7 @@ void SimBackend_GPU_CUDA::ApplyParticleRedistribution(
 	ReserveParticleFieldWithExtra(d_nbrCountFF_, N_finalF, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrCountFB_, N_finalF, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrCountFR_, N_finalF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountFF_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunkBlockCountFF_, N_finalChunksF, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountFB_, N_finalChunksF, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountFR_, N_finalChunksF, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxFF_, N_finalChunksF, 0, extraPct, stream_);
@@ -888,8 +888,8 @@ void SimBackend_GPU_CUDA::ApplyParticleRedistribution(
 		payloadsF.N_localHalo());
 	appendFluidRecvSegments(payloadsF.N_recvSegments() / 2, payloadsF.N_recvSegments());
 
-	// velPred, accPress, sourceTerm, diagElem, and density are not transferred, the next solver step writes them first
-	// (zeroed to keep reallocated device memory defined)
+	// velPred, accPress, sourceTerm, diagElem, and density are not transferred, the next solver step writes the ones it uses
+	// (zeroed to stay finite, solver kernels also load velPred and accPress of halo particles that no step writes)
 	GPU::MemsetZero(d_xVelPredF_.Data() + fluidAppendBegin, N_appendedF, stream_);
 	GPU::MemsetZero(d_yVelPredF_.Data() + fluidAppendBegin, N_appendedF, stream_);
 	GPU::MemsetZero(d_zVelPredF_.Data() + fluidAppendBegin, N_appendedF, stream_);

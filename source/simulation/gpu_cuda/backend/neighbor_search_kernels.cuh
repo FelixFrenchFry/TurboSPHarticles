@@ -88,7 +88,27 @@ namespace GPU
 		// destinations
 		uint64_t* cellId, uint32_t* sortedParticleIdx);
 
-	void Launch_CellLinkedList_Compact_Query_Count(
+	void Launch_CellLinkedList_Compact_Query_FF(
+		const float* xPosF, const float* yPosF, const float* zPosF,
+		const CellRangeByAny* cellRangeByAny,
+		const uint32_t* compactCellIdxByParticleF,
+		const uint32_t* queryCellRefAnyByCellF,
+		const uint32_t N_queryCellSlots,
+		const uint32_t N_F, const uint32_t N_ownedF, const uint8_t* particleFlags,
+		const uint64_t capacityDelta16, const uint64_t capacityAbs32,
+		cudaStream_t stream,
+		// destinations
+		uint64_t* listEntriesFF,
+		uint16_t* nbrCountFF,
+		uint16_t* nbrChunkBlockCountFF,
+		uint32_t* nbrChunkBaseIdxFF,
+		uint32_t* nbrChunkBaseIdx2FF,
+		uint8_t* nbrChunkFormatFF,
+		uint64_t* nbrChunkOffsetsFF,
+		uint16_t* nbrListDelta16FF,
+		uint32_t* nbrListAbs32FF);
+
+	void Launch_CellLinkedList_Compact_Query_Count_FB_FR(
 		const float* xPosF, const float* yPosF, const float* zPosF,
 		const float* xPosB, const float* yPosB, const float* zPosB,
 		const float* xPosR, const float* yPosR, const float* zPosR,
@@ -101,21 +121,16 @@ namespace GPU
 		const uint32_t N_ownedF, const uint8_t* particleFlags,
 		cudaStream_t stream,
 		// destinations
-		uint16_t* nbrCountFF,
 		uint16_t* nbrCountFB,
 		uint16_t* nbrCountFR,
-		uint16_t* nbrChunkMaxCountFF,
 		uint16_t* nbrChunkMaxCountFB,
 		uint16_t* nbrChunkMaxCountFR,
-		uint32_t* nbrChunkBaseIdxFF,
 		uint32_t* nbrChunkBaseIdxFB,
 		uint32_t* nbrChunkBaseIdxFR,
-		uint32_t* nbrChunkBaseIdx2FF,
-		uint8_t* nbrChunkFormatFF,
 		uint8_t* nbrChunkFormatFB,
 		uint8_t* nbrChunkFormatFR);
 
-	void Launch_CellLinkedList_Compact_Query_Fill(
+	void Launch_CellLinkedList_Compact_Query_Fill_FB_FR(
 		const float* xPosF, const float* yPosF, const float* zPosF,
 		const float* xPosB, const float* yPosB, const float* zPosB,
 		const float* xPosR, const float* yPosR, const float* zPosR,
@@ -127,24 +142,17 @@ namespace GPU
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
 		const uint32_t N_ownedF, const uint8_t* particleFlags,
 		cudaStream_t stream,
-		const uint16_t* nbrChunkMaxCountFF,
 		const uint16_t* nbrChunkMaxCountFB,
 		const uint16_t* nbrChunkMaxCountFR,
-		const uint64_t* nbrChunkOffsetsFF,
 		const uint64_t* nbrChunkOffsetsFB,
 		const uint64_t* nbrChunkOffsetsFR,
-		const uint32_t* nbrChunkBaseIdxFF,
 		const uint32_t* nbrChunkBaseIdxFB,
 		const uint32_t* nbrChunkBaseIdxFR,
-		const uint32_t* nbrChunkBaseIdx2FF,
-		const uint8_t* nbrChunkFormatFF,
 		const uint8_t* nbrChunkFormatFB,
 		const uint8_t* nbrChunkFormatFR,
 		// destinations
-		uint16_t* nbrListDelta16FF,
 		uint16_t* nbrListDelta16FB,
 		uint16_t* nbrListDelta16FR,
-		uint32_t* nbrListAbs32FF,
 		uint32_t* nbrListAbs32FB,
 		uint32_t* nbrListAbs32FR,
 		uint32_t* overflowFlag);

@@ -1,6 +1,7 @@
 // snapshot_kernels.cu
 
 // external
+#include <cuda/std/bit>
 #include <cuda_runtime.h>
 #include <cmath>
 #include <thrust/copy.h>
@@ -82,27 +83,32 @@ namespace GPU
 			dst[i] = Sync::VisualParticleSample{ xPos[i], yPos[i], zPos[i], volume[i] };
 		}
 
-		// reads the k-th fluid neighbor of one particle from its compressed SELL32 chunk
+		// reads the k-th fluid neighbor of one particle from the neighbor blocks of its chunk
+		// (continues from the neighbor of the last call, a smaller k starts over at the first block)
 		struct FluidNbrIdxReader
 		{
 			uint32_t lane;
-			uint64_t chunkBase;
-			uint32_t chunkBaseIdx;
-			uint32_t chunkBaseIdx2;
-			uint8_t chunkFormat;
-			const uint16_t* nbrListDelta16;
-			const uint32_t* nbrListAbs32;
+			FluidNbrBlocks nbrBlocks;
+			mutable uint32_t lastK = 0u;
+			mutable uint32_t block = 0xffffffffu;
+			mutable uint32_t mask = 0u;
 
 			__host__ __device__ uint32_t operator()(const uint32_t k) const
 			{
-				const uint64_t entryIdx = chunkBase + SellEntryIdx(k, lane);
-				if (chunkFormat == static_cast<uint8_t>(NbrChunkFormat::Delta16x2))
+				if (k < lastK)
 				{
-					// the top bit selects the second base index
-					const uint32_t delta = nbrListDelta16[entryIdx];
-					return ((delta & 0x8000u) ? chunkBaseIdx2 : chunkBaseIdx) + (delta & 0x7fffu);
+					lastK = 0u;
+					block = 0xffffffffu;
+					mask = 0u;
 				}
-				return nbrListAbs32[entryIdx];
+
+				// skip to the k-th neighbor in the neighbor masks
+				while (mask == 0u || lastK < k)
+				{
+					if (mask == 0u) { mask = nbrBlocks.NbrMask(++block, lane); }
+					else { mask &= mask - 1u; lastK++; }
+				}
+				return nbrBlocks.NbrIdx(block, static_cast<uint32_t>(cuda::std::countr_zero(mask)));
 			}
 		};
 
@@ -129,13 +135,11 @@ namespace GPU
 			if (i >= N_F) { return; }
 
 			const uint32_t chunk = i / N_SELL_WIDTH;
-			const uint8_t formatFF = nbrChunkFormatFF[chunk];
-			const uint32_t baseIdx2FF = (formatFF == static_cast<uint8_t>(NbrChunkFormat::Delta16x2))
-				? nbrChunkBaseIdx2FF[chunk] : 0u;
 			const FluidNbrIdxReader nbrIdxFF{
-				i % N_SELL_WIDTH, nbrChunkOffsetsFF[chunk],
-				nbrChunkBaseIdxFF[chunk], baseIdx2FF, formatFF,
-				nbrListDelta16FF, nbrListAbs32FF };
+				i % N_SELL_WIDTH, {
+					nbrChunkOffsetsFF[chunk],
+					nbrChunkBaseIdxFF[chunk], nbrChunkBaseIdx2FF[chunk], nbrChunkFormatFF[chunk],
+					nbrListDelta16FF, nbrListAbs32FF } };
 			nearSurfaceFlags[i] = static_cast<uint8_t>(Sim::IsNearSurfaceFluidParticle(
 				i, nbrCountFF[i], nbrCountFB[i], nbrCountFR[i], nbrCountThreshold,
 				xPosF, yPosF, zPosF, nbrIdxFF));
@@ -161,13 +165,11 @@ namespace GPU
 			if (i >= N_packF) { return; }
 
 			const uint32_t chunk = i / N_SELL_WIDTH;
-			const uint8_t formatFF = nbrChunkFormatFF[chunk];
-			const uint32_t baseIdx2FF = (formatFF == static_cast<uint8_t>(NbrChunkFormat::Delta16x2))
-				? nbrChunkBaseIdx2FF[chunk] : 0u;
 			const FluidNbrIdxReader nbrIdxFF{
-				i % N_SELL_WIDTH, nbrChunkOffsetsFF[chunk],
-				nbrChunkBaseIdxFF[chunk], baseIdx2FF, formatFF,
-				nbrListDelta16FF, nbrListAbs32FF };
+				i % N_SELL_WIDTH, {
+					nbrChunkOffsetsFF[chunk],
+					nbrChunkBaseIdxFF[chunk], nbrChunkBaseIdx2FF[chunk], nbrChunkFormatFF[chunk],
+					nbrListDelta16FF, nbrListAbs32FF } };
 			surfaceFlags[i] = static_cast<uint8_t>(Sim::IsExportSurfaceFluidParticle(
 				i, nbrCountFF[i], nearSurfaceFlags, nbrIdxFF));
 		}
