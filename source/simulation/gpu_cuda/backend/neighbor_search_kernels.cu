@@ -7,6 +7,7 @@
 #include <cmath>
 
 // internal
+#include "source/base/enum_hub.h"
 #include "source/simulation/gpu_cuda/gpu_utils.h"
 #include "neighbor_search_kernels.cuh"
 #include "neighbor_search.cuh"
@@ -47,14 +48,15 @@ namespace GPU
 	__constant__ NSConstants c_ns;
 
 	static_assert(N_MAX_CHUNK_CELLS * N_MAX_CHUNK_CELL_PARTICLES <= 65536u,
-		"FF query candidates store the cell slot and the particle in the cell in 16 bits.");
+		"Neighbor query candidates store the cell slot and the particle in the cell in 16 bits.");
 	static_assert(2u * N_MAX_CHUNK_NBRS <= N_MAX_CHUNK_CANDIDATES,
-		"FF query block entries are stored behind the distinct neighbors in the candidate list.");
+		"Neighbor query block entries are stored behind the distinct neighbors in the candidate list.");
 
-	// shared memory of one chunk in the FF query
+	// shared memory of one chunk in the neighbor query
 	struct ChunkQueryScratch
 	{
-		uint32_t cellBegins[N_MAX_CHUNK_CELLS]; // occupied stencil cells of all lanes
+		uint32_t cellAnysBR[N_MAX_CHUNK_CELLS]; // stencil cells of all lanes with boundary or rigid particles
+		uint32_t cellBegins[N_MAX_CHUNK_CELLS]; // stencil cells of all lanes with particles of the neighbor species
 		union
 		{
 			uint32_t cellSizes[N_MAX_CHUNK_CELLS]; // only used until the candidates are listed
@@ -76,12 +78,13 @@ namespace GPU
 		}
 	};
 
-	// particle of one lane of the chunk in the FF query
+	// particle of one lane of the chunk in the neighbor query
 	struct ChunkQueryLane
 	{
 		uint32_t lane;
 		bool hasNeighborList;
 		uint32_t compactCellIdx;
+		uint32_t bodyId; // (only set for rigid particles)
 		float x, y, z;
 		int cx, cy, cz;
 	};
@@ -155,13 +158,13 @@ namespace GPU
 		return static_cast<int>(floorf(v));
 	}
 
-	static_assert(N_SELL_WIDTH == 32u,
-		"Chunked SELL32 chunk meta reduction assumes one chunk per warp.");
+	static_assert(N_CHUNK_WIDTH == 32u,
+		"Neighbor queries and solver kernels assume one chunk per warp.");
 
 	// smallest value of each group of N_lanes lanes, all lanes of the warp have to take part
 	template <typename T>
 	__device__ __forceinline__
-	T WarpMin(T value, const uint32_t N_lanes = N_SELL_WIDTH)
+	T WarpMin(T value, const uint32_t N_lanes = N_CHUNK_WIDTH)
 	{
 		for (uint32_t offset = N_lanes / 2u; offset != 0u; offset >>= 1u)
 		{
@@ -174,7 +177,7 @@ namespace GPU
 	// largest value of each group of N_lanes lanes, all lanes of the warp have to take part
 	template <typename T>
 	__device__ __forceinline__
-	T WarpMax(T value, const uint32_t N_lanes = N_SELL_WIDTH)
+	T WarpMax(T value, const uint32_t N_lanes = N_CHUNK_WIDTH)
 	{
 		for (uint32_t offset = N_lanes / 2u; offset != 0u; offset >>= 1u)
 		{
@@ -182,145 +185,6 @@ namespace GPU
 			value = (other > value) ? other : value;
 		}
 		return value;
-	}
-
-	// every lane of the warp has to reach this, the shuffles span the full chunk
-	__device__ __forceinline__
-	void CommitChunkCompressionMeta(
-		const uint32_t chunk,
-		const bool isChunkOwner,
-		uint32_t pitch,
-		uint32_t minRef,
-		uint32_t maxRef,
-		uint16_t* __restrict__ chunkMaxCount,
-		uint32_t* __restrict__ chunkBaseIdx,
-		uint8_t* __restrict__ chunkFormat)
-	{
-		// match per-particle counts before reducing the chunk pitch
-		pitch = static_cast<uint16_t>(pitch);
-
-		pitch = WarpMax(pitch);
-		minRef = WarpMin(minRef);
-		maxRef = WarpMax(maxRef);
-
-		if (!isChunkOwner) { return; }
-
-		chunkMaxCount[chunk] = static_cast<uint16_t>(pitch);
-
-		if (pitch == 0u)
-		{
-			chunkBaseIdx[chunk] = 0u;
-			chunkFormat[chunk] = static_cast<uint8_t>(NbrChunkFormat::Abs32);
-			return;
-		}
-
-		const uint32_t span = (maxRef >= minRef) ? (maxRef - minRef) : 0xffffffffu;
-		const bool canUseDelta16 =
-			(maxRef >= minRef) && (span <= 0xffffu);
-
-		if (canUseDelta16)
-		{
-			chunkBaseIdx[chunk] = minRef;
-			chunkFormat[chunk] = static_cast<uint8_t>(NbrChunkFormat::Delta16);
-			return;
-		}
-
-		chunkBaseIdx[chunk] = minRef;
-		chunkFormat[chunk] = static_cast<uint8_t>(NbrChunkFormat::Abs32);
-	}
-
-	static_assert(N_SELL_ROW_GROUP_SIZE == 4u,
-		"Chunked SELL32 neighbor stores assume four Delta16 rows or two Abs32 rows per 64-bit word.");
-
-	// the rows of the lane are collected in a register and stored as one 64-bit word
-	// (Delta16: the four rows of a row group, Abs32: two of them)
-	__device__ __forceinline__
-	void StoreNeighbor_CompressedSell32(
-		const uint64_t chunkBase,
-		const uint32_t chunkPitch,
-		const uint32_t lane,
-		uint32_t& wr,
-		uint64_t& rowGroup,
-		const uint32_t j,
-		const uint32_t chunkBaseIdx,
-		const uint8_t chunkFormat,
-		uint16_t* __restrict__ nbrListDelta16,
-		uint32_t* __restrict__ nbrListAbs32,
-		uint32_t* __restrict__ overflowFlag)
-	{
-		if (wr < chunkPitch)
-		{
-			if (chunkFormat == static_cast<uint8_t>(NbrChunkFormat::Delta16))
-			{
-				#if defined(_DEBUG)
-				if (j < chunkBaseIdx || j - chunkBaseIdx > 0xffffu)
-				{
-					atomicOr(overflowFlag, NbrListError_DeltaRangeOverflow);
-					return;
-				}
-				#endif
-
-				rowGroup |= static_cast<uint64_t>(j - chunkBaseIdx) << (16u * (wr % 4u));
-				if (wr % 4u == 3u)
-				{
-					reinterpret_cast<uint64_t*>(nbrListDelta16)[
-						chunkBase / 4u + static_cast<uint64_t>(wr / 4u) * N_SELL_WIDTH + lane] = rowGroup;
-					rowGroup = 0u;
-				}
-			}
-			else
-			{
-				#if defined(_DEBUG)
-				if (chunkFormat != static_cast<uint8_t>(NbrChunkFormat::Abs32))
-				{
-					atomicOr(overflowFlag, NbrListError_InvalidChunkFormat);
-					return;
-				}
-				#endif
-
-				rowGroup |= static_cast<uint64_t>(j) << (32u * (wr % 2u));
-				if (wr % 2u == 1u)
-				{
-					reinterpret_cast<uint64_t*>(nbrListAbs32)[
-						chunkBase / 2u + static_cast<uint64_t>(wr / 4u) * (2u * N_SELL_WIDTH)
-						+ lane * 2u + (wr / 2u) % 2u] = rowGroup;
-					rowGroup = 0u;
-				}
-			}
-
-			wr++;
-		}
-		else
-		{
-			atomicOr(overflowFlag, NbrListError_FillOverflow);
-		}
-	}
-
-	// stores the rows left in the register after the last neighbor of the lane
-	__device__ __forceinline__
-	void StoreOpenRowGroup_CompressedSell32(
-		const uint64_t chunkBase,
-		const uint32_t lane,
-		const uint32_t wr,
-		const uint64_t rowGroup,
-		const uint8_t chunkFormat,
-		uint16_t* __restrict__ nbrListDelta16,
-		uint32_t* __restrict__ nbrListAbs32)
-	{
-		if (chunkFormat == static_cast<uint8_t>(NbrChunkFormat::Delta16))
-		{
-			if (wr % 4u != 0u)
-			{
-				reinterpret_cast<uint64_t*>(nbrListDelta16)[
-					chunkBase / 4u + static_cast<uint64_t>(wr / 4u) * N_SELL_WIDTH + lane] = rowGroup;
-			}
-		}
-		else if (wr % 2u != 0u)
-		{
-			reinterpret_cast<uint64_t*>(nbrListAbs32)[
-				chunkBase / 2u + static_cast<uint64_t>(wr / 4u) * (2u * N_SELL_WIDTH)
-				+ lane * 2u + (wr / 2u) % 2u] = rowGroup;
-		}
 	}
 
 } // namespace GPU
@@ -769,25 +633,37 @@ namespace GPU
 		sortedParticleIdx[i] = i;
 	}
 
-	// whether fluid particle i gets a neighbor list, owned particles always do, others only when flagged
+	// whether particle i gets neighbor lists, owned particles always do, others only when flagged
 	__device__ __forceinline__
-	bool HasNeighborList(const uint32_t i, const uint32_t N_ownedF, const uint8_t* particleFlags)
+	bool HasNeighborList(const uint32_t i, const uint32_t N_ownedI, const uint8_t* particleFlags)
 	{
-		return i < N_ownedF || (particleFlags != nullptr && particleFlags[i] != 0u);
+		return i < N_ownedI || (particleFlags != nullptr && particleFlags[i] != 0u);
 	}
 
 	// ------------------------------------------------------------------------------------------------
-	// --- [ fluid-source kernels ] -------------------------------------------------------------------
+	// --- [ neighbor query kernels ] -----------------------------------------------------------------
 	// ------------------------------------------------------------------------------------------------
 
-	// runs func(particle range, lanes with a range) for the occupied stencil cells of the chunk, one cell per lane
+	// particle range of one species in a merged cell
+	template <Base::ParticleType TYPE_J>
+	__device__ __forceinline__
+	CellRange CellRangeOfType(
+		const uint32_t cellAny,
+		const CellRangeByAny* __restrict__ cellRangeByAny,
+		const CellRange* __restrict__ cellRangeRByAny)
+	{
+		if constexpr (TYPE_J == Base::ParticleType::Fluid) { return cellRangeByAny[cellAny].rangeF; }
+		else if constexpr (TYPE_J == Base::ParticleType::Boundary) { return cellRangeByAny[cellAny].rangeB; }
+		else { return cellRangeRByAny[cellAny]; }
+	}
+
+	// runs func(merged cell index or empty) for the occupied stencil cells of the chunk, one cell per lane
 	// (cells in the stencils of several lanes are only passed once)
 	template <typename F>
 	__device__ __forceinline__
 	void ForEachStencilCellRow(
 		const ChunkQueryLane& own,
-		const CellRangeByAny* __restrict__ cellRangeByAny,
-		const uint32_t* __restrict__ queryCellRefAnyByCellF,
+		const uint32_t* __restrict__ queryCellRefAnyByCellI,
 		const uint32_t N_queryCellSlots,
 		F&& func)
 	{
@@ -804,12 +680,12 @@ namespace GPU
 		for (uint32_t open = cellLanes; open != 0u; open &= open - 1u)
 		{
 			const uint32_t src = static_cast<uint32_t>(__ffs(open) - 1);
-			const uint32_t cF_src = __shfl_sync(0xffffffffu, own.compactCellIdx, src);
+			const uint32_t cI_src = __shfl_sync(0xffffffffu, own.compactCellIdx, src);
 			const int cx = __shfl_sync(0xffffffffu, own.cx, src);
 			const int cy = __shfl_sync(0xffffffffu, own.cy, src);
 			const int cz = __shfl_sync(0xffffffffu, own.cz, src);
 
-			for (uint32_t firstSlot = 0; firstSlot < N_queryCellSlots; firstSlot += N_SELL_WIDTH)
+			for (uint32_t firstSlot = 0; firstSlot < N_queryCellSlots; firstSlot += N_CHUNK_WIDTH)
 			{
 				// halo cells follow the owned ones in the same stencil order
 				const uint32_t s = firstSlot + own.lane;
@@ -830,80 +706,108 @@ namespace GPU
 						abs(cy_nbr - cy_prev) > cellQueryReach || abs(cz_nbr - cz_prev) > cellQueryReach);
 				}
 
-				CellRange cellRangeF{};
-				if (isNew)
-				{
-					const uint32_t cellAny =
-						queryCellRefAnyByCellF[static_cast<uint64_t>(cF_src) * N_queryCellSlots + s];
-					if (cellAny != Sim::EMPTY_32) { cellRangeF = cellRangeByAny[cellAny].rangeF; }
-				}
-
-				func(cellRangeF, static_cast<uint32_t>(
-					__ballot_sync(0xffffffffu, cellRangeF.begin < cellRangeF.end)));
+				func(isNew
+					? queryCellRefAnyByCellI[static_cast<uint64_t>(cI_src) * N_queryCellSlots + s]
+					: Sim::EMPTY_32);
 			}
 		}
 	}
 
 	// lists the distinct neighbors of the chunk with their lanes in shared memory
 	// (returns their number, or above N_MAX_CHUNK_NBRS if the chunk exceeds a shared memory limit)
+	template <Base::ParticleType TYPE_J, bool EXCLUDE_OWN_BODY>
 	__device__ __forceinline__
 	uint32_t ListChunkNeighbors(
 		const ChunkQueryLane& own,
-		const float* __restrict__ xPosF,
-		const float* __restrict__ yPosF,
-		const float* __restrict__ zPosF,
+		const NbrQueryList& list,
+		const uint32_t* __restrict__ bodyIdR,
 		const CellRangeByAny* __restrict__ cellRangeByAny,
-		const uint32_t* __restrict__ queryCellRefAnyByCellF,
-		const uint32_t N_queryCellSlots,
+		const CellRange* __restrict__ cellRangeRByAny,
+		const uint32_t N_cellsF,
+		const uint32_t N_cellsBR,
 		ChunkQueryScratch& scratch)
 	{
 		constexpr uint32_t EXCEEDS_LIMIT = N_MAX_CHUNK_NBRS + 1u;
 		const uint32_t lane = own.lane;
 		const uint32_t lowerLanes = (1u << lane) - 1u;
 
-		// collect the stencil cells
-		uint32_t N_cells = 0;
-		ForEachStencilCellRow(own, cellRangeByAny, queryCellRefAnyByCellF, N_queryCellSlots,
-			[&](const CellRange& cellRangeF, const uint32_t occupied)
+		// collect the stencil cells, the fluid ranges are stored already
+		uint32_t N_cells = N_cellsF;
+		if constexpr (TYPE_J != Base::ParticleType::Fluid)
+		{
+			if (N_cellsBR > N_MAX_CHUNK_CELLS) { return EXCEEDS_LIMIT; }
+
+			N_cells = 0;
+			for (uint32_t firstCell = 0; firstCell < N_cellsBR; firstCell += N_CHUNK_WIDTH)
 			{
-				const uint32_t c = N_cells + static_cast<uint32_t>(__popc(occupied & lowerLanes));
-				if (cellRangeF.begin < cellRangeF.end && c < N_MAX_CHUNK_CELLS)
+				CellRange cellRangeJ{};
+				if (firstCell + lane < N_cellsBR)
 				{
-					scratch.cellBegins[c] = cellRangeF.begin;
-					scratch.cellSizes[c] = cellRangeF.end - cellRangeF.begin;
+					cellRangeJ = CellRangeOfType<TYPE_J>(
+						scratch.cellAnysBR[firstCell + lane], cellRangeByAny, cellRangeRByAny);
+				}
+				const bool isOccupied = cellRangeJ.begin < cellRangeJ.end;
+				const uint32_t occupied = __ballot_sync(0xffffffffu, isOccupied);
+				if (isOccupied)
+				{
+					const uint32_t c = N_cells + static_cast<uint32_t>(__popc(occupied & lowerLanes));
+					scratch.cellBegins[c] = cellRangeJ.begin;
+					scratch.cellSizes[c] = cellRangeJ.end - cellRangeJ.begin;
 				}
 				N_cells += static_cast<uint32_t>(__popc(occupied));
-			});
+			}
+		}
+		if (N_cells == 0u) { return 0u; }
 		if (N_cells > N_MAX_CHUNK_CELLS) { return EXCEEDS_LIMIT; }
 		__syncwarp();
 
+		// chunks with a single rigid body leave out its particles up front
+		uint32_t chunkBodyId = 0u;
+		bool skipChunkBody = false;
+		if constexpr (EXCLUDE_OWN_BODY)
+		{
+			chunkBodyId = __shfl_sync(0xffffffffu, own.bodyId, 0u);
+			skipChunkBody = __all_sync(0xffffffffu, own.bodyId == chunkBodyId);
+		}
+
 		// write out the particles of the cells, one cell per lane
 		uint32_t N_candidates = 0;
-		for (uint32_t firstCell = 0; firstCell < N_cells; firstCell += N_SELL_WIDTH)
+		for (uint32_t firstCell = 0; firstCell < N_cells; firstCell += N_CHUNK_WIDTH)
 		{
 			const uint32_t c = firstCell + lane;
 			const uint32_t N_particles = (c < N_cells) ? scratch.cellSizes[c] : 0u;
 			if (__any_sync(0xffffffffu, N_particles > N_MAX_CHUNK_CELL_PARTICLES)) { return EXCEEDS_LIMIT; }
 
-			uint32_t rowEnd = N_particles;
-			for (uint32_t offset = 1u; offset < N_SELL_WIDTH; offset <<= 1u)
+			uint32_t N_cellCandidates = N_particles;
+			if (skipChunkBody)
+			{
+				N_cellCandidates = 0;
+				for (uint32_t k = 0; k < N_particles; k++)
+				{
+					if (bodyIdR[scratch.cellBegins[c] + k] != chunkBodyId) { N_cellCandidates++; }
+				}
+			}
+
+			uint32_t rowEnd = N_cellCandidates;
+			for (uint32_t offset = 1u; offset < N_CHUNK_WIDTH; offset <<= 1u)
 			{
 				const uint32_t lowerEnd = __shfl_up_sync(0xffffffffu, rowEnd, offset);
 				if (lane >= offset) { rowEnd += lowerEnd; }
 			}
 
-			const uint32_t firstCandidate = N_candidates + rowEnd - N_particles;
-			N_candidates += __shfl_sync(0xffffffffu, rowEnd, N_SELL_WIDTH - 1u);
+			uint32_t candidate = N_candidates + rowEnd - N_cellCandidates;
+			N_candidates += __shfl_sync(0xffffffffu, rowEnd, N_CHUNK_WIDTH - 1u);
 			if (N_candidates > N_MAX_CHUNK_CANDIDATES) { return EXCEEDS_LIMIT; }
 			for (uint32_t k = 0; k < N_particles; k++)
 			{
-				scratch.candidates[firstCandidate + k] = static_cast<uint16_t>(c * N_MAX_CHUNK_CELL_PARTICLES + k);
+				if (skipChunkBody && bodyIdR[scratch.cellBegins[c] + k] == chunkBodyId) { continue; }
+				scratch.candidates[candidate++] = static_cast<uint16_t>(c * N_MAX_CHUNK_CELL_PARTICLES + k);
 			}
 		}
 		__syncwarp();
 
 		// bounding boxes of the lower and upper 16 lanes, the own half first
-		const uint32_t half = N_SELL_WIDTH / 2u;
+		const uint32_t half = N_CHUNK_WIDTH / 2u;
 		const float xMin = WarpMin(own.hasNeighborList ? own.x : FLT_MAX, half);
 		const float yMin = WarpMin(own.hasNeighborList ? own.y : FLT_MAX, half);
 		const float zMin = WarpMin(own.hasNeighborList ? own.z : FLT_MAX, half);
@@ -919,14 +823,15 @@ namespace GPU
 
 		// check the candidates against all lanes, one candidate per lane
 		uint32_t N_distinct = 0;
-		for (uint32_t firstCandidate = 0; firstCandidate < N_candidates; firstCandidate += N_SELL_WIDTH)
+		for (uint32_t firstCandidate = 0; firstCandidate < N_candidates; firstCandidate += N_CHUNK_WIDTH)
 		{
 			const bool isCandidate = firstCandidate + lane < N_candidates;
 			const uint32_t candidate = scratch.candidates[isCandidate ? firstCandidate + lane : 0u];
 			const uint32_t j = scratch.ParticleIdx(candidate);
-			const float xj = xPosF[j];
-			const float yj = yPosF[j];
-			const float zj = zPosF[j];
+			const float xj = list.xPosJ[j];
+			const float yj = list.yPosJ[j];
+			const float zj = list.zPosJ[j];
+			const uint32_t bodyIdj = EXCLUDE_OWN_BODY ? bodyIdR[j] : 0u;
 
 			// skip candidates out of reach of both bounding boxes
 			const float dx1 = fmaxf(fmaxf(xMin - xj, xj - xMax), 0.0f), dx2 = fmaxf(fmaxf(xMin2 - xj, xj - xMax2), 0.0f);
@@ -944,8 +849,9 @@ namespace GPU
 				const float dy = own.y - __shfl_sync(0xffffffffu, yj, src);
 				const float dz = own.z - __shfl_sync(0xffffffffu, zj, src);
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
+				const bool isOwnBody = EXCLUDE_OWN_BODY && __shfl_sync(0xffffffffu, bodyIdj, src) == own.bodyId;
 				const uint32_t hitLanes = __ballot_sync(
-					0xffffffffu, own.hasNeighborList && distSqu <= c_ns.kernelRadiusSqu);
+					0xffffffffu, own.hasNeighborList && !isOwnBody && distSqu <= c_ns.kernelRadiusSqu);
 				if (lane == src) { laneMask = hitLanes; }
 			}
 
@@ -968,14 +874,14 @@ namespace GPU
 
 	// chooses the format of the chunk with its two base indices
 	__device__ __forceinline__
-	uint8_t ChooseFluidChunkFormat(
+	uint8_t ChooseChunkFormat(
 		const uint32_t lane, const uint32_t N_distinct, const ChunkQueryScratch& scratch,
 		uint32_t& baseIdx, uint32_t& baseIdx2)
 	{
 		// all neighbors within 15-bit reach of the lowest one form the first group
 		uint32_t minRef = 0xffffffffu;
 		uint32_t maxRef = 0u;
-		for (uint32_t n = lane; n < N_distinct; n += N_SELL_WIDTH)
+		for (uint32_t n = lane; n < N_distinct; n += N_CHUNK_WIDTH)
 		{
 			const uint32_t j = scratch.ParticleIdx(scratch.candidates[n]);
 			minRef = (j < minRef) ? j : minRef;
@@ -986,7 +892,7 @@ namespace GPU
 
 		// the rest form the second group, which needs to be within 15-bit reach of its own lowest one
 		uint32_t minRef2 = 0xffffffffu;
-		for (uint32_t n = lane; n < N_distinct; n += N_SELL_WIDTH)
+		for (uint32_t n = lane; n < N_distinct; n += N_CHUNK_WIDTH)
 		{
 			const uint32_t j = scratch.ParticleIdx(scratch.candidates[n]);
 			if (j - baseIdx > 0x7fffu) { minRef2 = (j < minRef2) ? j : minRef2; }
@@ -1003,7 +909,15 @@ namespace GPU
 	void DistributeNeighborsOverBlocks(
 		const uint32_t lane, const uint32_t N_distinct, const uint32_t N_blocks, ChunkQueryScratch& scratch)
 	{
-		// lane b works on block b, neighbors per lane in that block are counted in bit planes
+		// a single block takes them in order
+		if (N_blocks == 1u)
+		{
+			scratch.BlockNbr(lane) = static_cast<uint16_t>((lane < N_distinct) ? lane : N_distinct);
+			__syncwarp();
+			return;
+		}
+
+		// lane b works on block b, neighbors per lane in that block are counted in bit planes up to 7
 		const bool isBlock = lane < N_blocks;
 		uint32_t countBit0 = 0, countBit1 = 0, countBit2 = 0;
 		const auto Cost = [&](const uint32_t laneMask)
@@ -1011,7 +925,7 @@ namespace GPU
 			return __popc(countBit0 & laneMask) + 2 * __popc(countBit1 & laneMask) + 4 * __popc(countBit2 & laneMask);
 		};
 
-		for (uint32_t round = 0; round < N_SELL_WIDTH; round++)
+		for (uint32_t round = 0; round < N_CHUNK_WIDTH; round++)
 		{
 			uint32_t n = round * N_blocks + lane;
 			uint32_t laneMask = (isBlock && n < N_distinct) ? scratch.distinctLaneMasks[n] : 0u;
@@ -1033,14 +947,15 @@ namespace GPU
 
 			const uint32_t carry0 = countBit0 & laneMask;
 			const uint32_t carry1 = countBit1 & carry0;
-			countBit0 ^= laneMask;
-			countBit1 ^= carry0;
+			const uint32_t carry2 = countBit2 & carry1;
+			countBit0 = (countBit0 ^ laneMask) | carry2;
+			countBit1 = (countBit1 ^ carry0) | carry2;
 			countBit2 |= carry1;
 
 			// unused entries store N_distinct, which only a full set of blocks cannot represent
 			if (isBlock)
 			{
-				scratch.BlockNbr(lane * N_SELL_WIDTH + round) = static_cast<uint16_t>((n < N_distinct) ? n : N_distinct);
+				scratch.BlockNbr(lane * N_CHUNK_WIDTH + round) = static_cast<uint16_t>((n < N_distinct) ? n : N_distinct);
 			}
 		}
 		__syncwarp();
@@ -1051,7 +966,7 @@ namespace GPU
 	uint32_t TransposeLaneMasks(uint32_t mask, const uint32_t lane)
 	{
 		uint32_t keep = 0x0000ffffu;
-		for (uint32_t offset = N_SELL_WIDTH / 2u; offset != 0u; offset >>= 1u, keep ^= keep << offset)
+		for (uint32_t offset = N_CHUNK_WIDTH / 2u; offset != 0u; offset >>= 1u, keep ^= keep << offset)
 		{
 			const uint32_t other = __shfl_xor_sync(0xffffffffu, mask, offset);
 			mask = (lane & offset)
@@ -1063,739 +978,260 @@ namespace GPU
 
 	// runs func(j, whether j is a neighbor of the own particle) for all distinct neighbors of the chunk
 	// (one after another without shared memory, for any number of them)
-	template <typename F>
+	template <Base::ParticleType TYPE_J, bool EXCLUDE_OWN_BODY, typename F>
 	__device__ __forceinline__
 	void ForEachChunkNeighbor_Streamed(
 		const ChunkQueryLane& own,
-		const float* __restrict__ xPosF,
-		const float* __restrict__ yPosF,
-		const float* __restrict__ zPosF,
+		const NbrQueryList& list,
+		const uint32_t* __restrict__ bodyIdR,
 		const CellRangeByAny* __restrict__ cellRangeByAny,
-		const uint32_t* __restrict__ queryCellRefAnyByCellF,
+		const CellRange* __restrict__ cellRangeRByAny,
+		const uint32_t* __restrict__ queryCellRefAnyByCellI,
 		const uint32_t N_queryCellSlots,
 		F&& func)
 	{
-		ForEachStencilCellRow(own, cellRangeByAny, queryCellRefAnyByCellF, N_queryCellSlots,
-			[&](const CellRange& cellRangeF, const uint32_t occupied)
+		ForEachStencilCellRow(own, queryCellRefAnyByCellI, N_queryCellSlots,
+			[&](const uint32_t cellAny)
 			{
-				for (uint32_t openCells = occupied; openCells != 0u; openCells &= openCells - 1u)
+				CellRange cellRangeJ{};
+				if (cellAny != Sim::EMPTY_32)
+				{
+					cellRangeJ = CellRangeOfType<TYPE_J>(cellAny, cellRangeByAny, cellRangeRByAny);
+				}
+				for (uint32_t openCells = __ballot_sync(0xffffffffu, cellRangeJ.begin < cellRangeJ.end);
+					openCells != 0u; openCells &= openCells - 1u)
 				{
 					const uint32_t cellLane = static_cast<uint32_t>(__ffs(openCells) - 1);
-					const uint32_t begin = __shfl_sync(0xffffffffu, cellRangeF.begin, cellLane);
-					const uint32_t end = __shfl_sync(0xffffffffu, cellRangeF.end, cellLane);
+					const uint32_t begin = __shfl_sync(0xffffffffu, cellRangeJ.begin, cellLane);
+					const uint32_t end = __shfl_sync(0xffffffffu, cellRangeJ.end, cellLane);
 					for (uint32_t j = begin; j < end; j++)
 					{
-						const float dx = own.x - xPosF[j];
-						const float dy = own.y - yPosF[j];
-						const float dz = own.z - zPosF[j];
+						const float dx = own.x - list.xPosJ[j];
+						const float dy = own.y - list.yPosJ[j];
+						const float dz = own.z - list.zPosJ[j];
 						const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-						const bool isNbr = own.hasNeighborList && distSqu <= c_ns.kernelRadiusSqu;
+						const bool isOwnBody = EXCLUDE_OWN_BODY && bodyIdR[j] == own.bodyId;
+						const bool isNbr = own.hasNeighborList && !isOwnBody && distSqu <= c_ns.kernelRadiusSqu;
 						if (__any_sync(0xffffffffu, isNbr)) { func(j, isNbr); }
 					}
 				}
 			});
 	}
 
-	// builds the FF neighbor blocks of one chunk per warp in a single pass
+	// builds the neighbor blocks of the chunk for one neighbor species
 	// (space is handed out in order of arrival, lists beyond the capacity are only counted)
-	__global__
-	void K_CellLinkedList_Compact_Query_FF(
-		const float* __restrict__ xPosF,
-		const float* __restrict__ yPosF,
-		const float* __restrict__ zPosF,
+	template <Base::ParticleType TYPE_J, bool EXCLUDE_OWN_BODY>
+	__device__ __forceinline__
+	void BuildChunkNeighborBlocks(
+		const ChunkQueryLane& own,
+		const NbrQueryList& list,
+		const uint32_t* __restrict__ bodyIdR,
 		const CellRangeByAny* __restrict__ cellRangeByAny,
-		const uint32_t* __restrict__ compactCellIdxByParticleF,
-		const uint32_t* __restrict__ queryCellRefAnyByCellF,
+		const CellRange* __restrict__ cellRangeRByAny,
+		const uint32_t* __restrict__ queryCellRefAnyByCellI,
 		const uint32_t N_queryCellSlots,
-		const uint32_t N_F,
-		const uint32_t N_ownedF,
-		const uint8_t* __restrict__ particleFlags,
-		const uint64_t capacityDelta16,
-		const uint64_t capacityAbs32,
-		// destinations
-		uint64_t* __restrict__ listEntriesFF,
-		uint16_t* __restrict__ nbrCountFF,
-		uint16_t* __restrict__ nbrChunkBlockCountFF,
-		uint32_t* __restrict__ nbrChunkBaseIdxFF,
-		uint32_t* __restrict__ nbrChunkBaseIdx2FF,
-		uint8_t* __restrict__ nbrChunkFormatFF,
-		uint64_t* __restrict__ nbrChunkOffsetsFF,
-		uint16_t* __restrict__ nbrListDelta16FF,
-		uint32_t* __restrict__ nbrListAbs32FF)
+		const uint32_t i,
+		const uint32_t N_I,
+		const uint32_t N_cellsF,
+		const uint32_t N_cellsBR,
+		ChunkQueryScratch& scratch)
 	{
-		__shared__ ChunkQueryScratch s_scratch[N_QUERY_BLOCK_CHUNKS];
-		ChunkQueryScratch& scratch = s_scratch[threadIdx.x / N_SELL_WIDTH];
+		if (!list.isActive) { return; }
 
-		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		const uint32_t chunk = i / N_SELL_WIDTH;
-		const uint32_t lane = i % N_SELL_WIDTH;
-		if (chunk * N_SELL_WIDTH >= N_F) { return; }
+		const uint32_t chunk = i / N_CHUNK_WIDTH;
+		const uint32_t lane = own.lane;
 
-		// lanes above N_F take part without a neighbor list
-		const uint32_t iClamped = (i < N_F) ? i : N_F - 1u;
-		ChunkQueryLane own;
-		own.lane = lane;
-		own.x = xPosF[iClamped];
-		own.y = yPosF[iClamped];
-		own.z = zPosF[iClamped];
-		own.cx = FloorToInt(own.x * c_ns.cellSizeInv);
-		own.cy = FloorToInt(own.y * c_ns.cellSizeInv);
-		own.cz = FloorToInt(own.z * c_ns.cellSizeInv);
-		own.compactCellIdx = compactCellIdxByParticleF[iClamped];
-		// (particles that left the domain query no cells, the frame cannot address them)
-		own.hasNeighborList = i < N_F && HasNeighborList(i, N_ownedF, particleFlags) &&
-			MapToCellId(own.cx, own.cy, own.cz) != Sim::CELL_ID_OUT_OF_FRAME;
-
-		uint32_t N_distinct = ListChunkNeighbors(
-			own, xPosF, yPosF, zPosF, cellRangeByAny, queryCellRefAnyByCellF, N_queryCellSlots, scratch);
+		uint32_t N_distinct = ListChunkNeighbors<TYPE_J, EXCLUDE_OWN_BODY>(
+			own, list, bodyIdR, cellRangeByAny, cellRangeRByAny, N_cellsF, N_cellsBR, scratch);
+		if (N_distinct == 0u)
+		{
+			if (lane == 0u) { list.nbrChunks[chunk] = NbrChunk{}; }
+			if (i < N_I) { list.nbrCount[i] = 0u; }
+			return;
+		}
 		const bool isStreamed = N_distinct > N_MAX_CHUNK_NBRS;
 
-		uint32_t baseIdx = 0u;
-		uint32_t baseIdx2 = 0u;
-		uint8_t format = static_cast<uint8_t>(NbrChunkFormat::Abs32);
+		NbrChunk nbrChunk{};
 		if (isStreamed)
 		{
 			N_distinct = 0u;
-			ForEachChunkNeighbor_Streamed(
-				own, xPosF, yPosF, zPosF, cellRangeByAny, queryCellRefAnyByCellF, N_queryCellSlots,
+			ForEachChunkNeighbor_Streamed<TYPE_J, EXCLUDE_OWN_BODY>(
+				own, list, bodyIdR, cellRangeByAny, cellRangeRByAny, queryCellRefAnyByCellI, N_queryCellSlots,
 				[&](const uint32_t, const bool) { N_distinct++; });
 		}
-		else { format = ChooseFluidChunkFormat(lane, N_distinct, scratch, baseIdx, baseIdx2); }
+		else { nbrChunk.format = ChooseChunkFormat(lane, N_distinct, scratch, nbrChunk.baseIdx, nbrChunk.baseIdx2); }
 
 		// reserve space for the blocks
-		const uint32_t N_blocks = (N_distinct + N_SELL_WIDTH - 1u) / N_SELL_WIDTH;
-		const uint32_t N_blockEntries = FluidNbrBlockEntryNum(format);
-		const uint64_t N_entries = static_cast<uint64_t>(N_blocks) * N_blockEntries;
-		uint64_t chunkBase = 0u;
+		const uint32_t N_blocks = (N_distinct + N_CHUNK_WIDTH - 1u) / N_CHUNK_WIDTH;
+		nbrChunk.N_blocks = static_cast<uint16_t>(N_blocks);
+		const uint64_t N_entries = static_cast<uint64_t>(N_blocks) * nbrChunk.BlockEntryNum();
 		if (lane == 0u)
 		{
-			chunkBase = atomicAdd(
-				reinterpret_cast<unsigned long long*>(&listEntriesFF[format]), static_cast<unsigned long long>(N_entries));
-			nbrChunkBlockCountFF[chunk] = static_cast<uint16_t>(N_blocks);
-			nbrChunkBaseIdxFF[chunk] = baseIdx;
-			nbrChunkBaseIdx2FF[chunk] = baseIdx2;
-			nbrChunkFormatFF[chunk] = format;
-			nbrChunkOffsetsFF[chunk] = chunkBase;
+			nbrChunk.base = static_cast<uint32_t>(atomicAdd(
+				reinterpret_cast<unsigned long long*>(&list.listEntries[nbrChunk.format]),
+				static_cast<unsigned long long>(N_entries)) / N_CHUNK_WIDTH);
+			list.nbrChunks[chunk] = nbrChunk;
 		}
-		chunkBase = __shfl_sync(0xffffffffu, chunkBase, 0u);
-		const bool isDelta16 = format == static_cast<uint8_t>(NbrChunkFormat::Delta16);
-		const bool hasSpace = chunkBase + N_entries <= (isDelta16 ? capacityDelta16 : capacityAbs32);
+		nbrChunk.base = __shfl_sync(0xffffffffu, nbrChunk.base, 0u);
+		const bool isDelta16 = nbrChunk.IsDelta16();
+		const bool hasSpace =
+			nbrChunk.BlockBase(0u) + N_entries <= (isDelta16 ? list.capacityDelta16 : list.capacityAbs32);
 
-		uint32_t cntFF = 0;
+		uint32_t cnt = 0;
 		const auto StoreNbrMask = [&](const uint32_t block, const uint32_t mask)
 		{
-			cntFF += static_cast<uint32_t>(__popc(mask));
+			cnt += static_cast<uint32_t>(__popc(mask));
 			if (!hasSpace) { return; }
 
-			const uint64_t blockBase = chunkBase + static_cast<uint64_t>(block) * N_blockEntries;
-			if (isDelta16) { reinterpret_cast<uint32_t*>(nbrListDelta16FF + blockBase)[lane] = mask; }
-			else { nbrListAbs32FF[blockBase + lane] = mask; }
+			const uint64_t blockBase = nbrChunk.BlockBase(block);
+			if (isDelta16) { reinterpret_cast<uint32_t*>(list.nbrListDelta16 + blockBase)[lane] = mask; }
+			else { list.nbrListAbs32[blockBase + lane] = mask; }
 		};
 		const auto StoreNbrIdx = [&](const uint32_t block, const uint32_t entry, const uint32_t j)
 		{
 			if (!hasSpace) { return; }
 
-			const uint64_t blockBase = chunkBase + static_cast<uint64_t>(block) * N_blockEntries;
+			const uint64_t blockBase = nbrChunk.BlockBase(block);
 			if (isDelta16)
 			{
 				// neighbors outside the first group set the top bit and use the second base index
-				const bool isFirstGroup = (j - baseIdx <= 0x7fffu);
-				nbrListDelta16FF[blockBase + 2u * N_SELL_WIDTH + entry] = isFirstGroup
-					? static_cast<uint16_t>(j - baseIdx)
-					: static_cast<uint16_t>(0x8000u | (j - baseIdx2));
+				const bool isFirstGroup = (j - nbrChunk.baseIdx <= 0x7fffu);
+				list.nbrListDelta16[blockBase + 2u * N_CHUNK_WIDTH + entry] = isFirstGroup
+					? static_cast<uint16_t>(j - nbrChunk.baseIdx)
+					: static_cast<uint16_t>(0x8000u | (j - nbrChunk.baseIdx2));
 			}
-			else { nbrListAbs32FF[blockBase + N_SELL_WIDTH + entry] = j; }
+			else { list.nbrListAbs32[blockBase + N_CHUNK_WIDTH + entry] = j; }
 		};
 
 		// (unused entries hold a valid index too, the solver kernels load every entry of a block)
 		if (isStreamed)
 		{
+			for (uint32_t block = 0; block < N_blocks; block++)
+			{
+				StoreNbrIdx(block, lane, 0u);
+				StoreNbrMask(block, 0u);
+			}
+
+			// successive neighbors go to different blocks, each lane adds them to its own masks
 			uint32_t n = 0u;
-			uint32_t mask = 0u;
-			ForEachChunkNeighbor_Streamed(
-				own, xPosF, yPosF, zPosF, cellRangeByAny, queryCellRefAnyByCellF, N_queryCellSlots,
+			ForEachChunkNeighbor_Streamed<TYPE_J, EXCLUDE_OWN_BODY>(
+				own, list, bodyIdR, cellRangeByAny, cellRangeRByAny, queryCellRefAnyByCellI, N_queryCellSlots,
 				[&](const uint32_t j, const bool isNbr)
 				{
-					const uint32_t block = n / N_SELL_WIDTH;
-					const uint32_t entry = n % N_SELL_WIDTH;
+					const uint32_t block = n % N_blocks;
+					const uint32_t entry = n / N_blocks;
 					if (lane == entry) { StoreNbrIdx(block, entry, j); }
-					if (isNbr) { mask |= 1u << entry; }
-					n++;
-					if (n % N_SELL_WIDTH == 0u)
+					if (isNbr)
 					{
-						StoreNbrMask(block, mask);
-						mask = 0u;
+						cnt++;
+						if (hasSpace) { list.nbrListAbs32[nbrChunk.BlockBase(block) + lane] |= 1u << entry; }
 					}
+					n++;
 				});
-			if (n % N_SELL_WIDTH != 0u)
-			{
-				if (lane >= n % N_SELL_WIDTH) { StoreNbrIdx(n / N_SELL_WIDTH, lane, 0u); }
-				StoreNbrMask(n / N_SELL_WIDTH, mask);
-			}
 		}
-		else if (N_distinct > 0u)
+		else
 		{
 			DistributeNeighborsOverBlocks(lane, N_distinct, N_blocks, scratch);
 			for (uint32_t block = 0; block < N_blocks; block++)
 			{
-				const uint32_t n = scratch.BlockNbr(block * N_SELL_WIDTH + lane);
+				const uint32_t n = scratch.BlockNbr(block * N_CHUNK_WIDTH + lane);
 				const bool isUsed = n < N_distinct;
 				StoreNbrIdx(block, lane, scratch.ParticleIdx(scratch.candidates[isUsed ? n : 0u]));
 				StoreNbrMask(block, TransposeLaneMasks(isUsed ? scratch.distinctLaneMasks[n] : 0u, lane));
 			}
+			__syncwarp();
 		}
 
-		if (i < N_F) { nbrCountFF[i] = static_cast<uint16_t>(cntFF); }
+		if (i < N_I) { list.nbrCount[i] = static_cast<uint16_t>(cnt); }
 	}
 
+	// builds the F, B and R neighbor lists of one chunk of fluid or rigid particles per warp
+	template <bool IS_RIGID_I>
 	__global__
-	void K_CellLinkedList_Compact_Query_Count_FB_FR(
-		const float* __restrict__ xPosF,
-		const float* __restrict__ yPosF,
-		const float* __restrict__ zPosF,
-		const float* __restrict__ xPosB,
-		const float* __restrict__ yPosB,
-		const float* __restrict__ zPosB,
-		const float* __restrict__ xPosR,
-		const float* __restrict__ yPosR,
-		const float* __restrict__ zPosR,
-		const CellRangeByAny* __restrict__ cellRangeByAny,
-		const uint32_t* __restrict__ compactCellIdxByParticleF,
-		const uint32_t* __restrict__ queryCellRefAnyByCellF,
-		const uint32_t N_queryCellSlots,
-		const CellRange* __restrict__ cellRangeRByAny,
-		const uint32_t N_F,
-		const uint32_t N_ownedF,
-		const uint8_t* __restrict__ particleFlags,
-		// destinations
-		uint16_t* __restrict__ nbrCountFB,
-		uint16_t* __restrict__ nbrCountFR,
-		uint16_t* __restrict__ nbrChunkMaxCountFB,
-		uint16_t* __restrict__ nbrChunkMaxCountFR,
-		uint32_t* __restrict__ nbrChunkBaseIdxFB,
-		uint32_t* __restrict__ nbrChunkBaseIdxFR,
-		uint8_t* __restrict__ nbrChunkFormatFB,
-		uint8_t* __restrict__ nbrChunkFormatFR)
-	{
-		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		const uint32_t chunk = i / N_SELL_WIDTH;
-		// one chunk per warp, only lane 0 writes the metadata after the reduction
-		// (lanes 1-31 only feed the reduction that produces it, but do not write)
-		const bool isChunkOwner = (i < N_F) && ((threadIdx.x % N_SELL_WIDTH) == 0u);
-
-		uint32_t cntFB = 0;
-		uint32_t cntFR = 0;
-		uint32_t minRefFB = 0xffffffffu;
-		uint32_t maxRefFB = 0u;
-		uint32_t minRefFR = 0xffffffffu;
-		uint32_t maxRefFR = 0u;
-
-		if (i < N_F && HasNeighborList(i, N_ownedF, particleFlags))
-		{
-			// particle i data
-			const float x = xPosF[i];
-			const float y = yPosF[i];
-			const float z = zPosF[i];
-			const uint32_t cF_src = compactCellIdxByParticleF[i];
-			const uint64_t querySlotBase =
-				static_cast<uint64_t>(cF_src) * static_cast<uint64_t>(N_queryCellSlots);
-
-			// check all particles j in the cached neighboring grid cells
-			for (uint32_t s = 0; s < N_queryCellSlots; s++)
-			{
-				const uint32_t cellAny = queryCellRefAnyByCellF[querySlotBase + s];
-				if (cellAny == Sim::EMPTY_32) { continue; }
-
-				// range of all boundary particles in the neighbor cell
-				const CellRange cellRangeB = cellRangeByAny[cellAny].rangeB;
-
-				// FB count neighbors
-				for (uint32_t j = cellRangeB.begin; j < cellRangeB.end; j++)
-				{
-					const float dx = x - xPosB[j];
-					const float dy = y - yPosB[j];
-					const float dz = z - zPosB[j];
-					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-
-					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
-					{
-						cntFB++;
-						minRefFB = (j < minRefFB) ? j : minRefFB;
-						maxRefFB = (j > maxRefFB) ? j : maxRefFB;
-					}
-				}
-			}
-
-			// FR count neighbors
-			if (c_ns.N_R > 0u)
-			{
-				for (uint32_t s = 0; s < N_queryCellSlots; s++)
-				{
-					const uint32_t cellAny = queryCellRefAnyByCellF[querySlotBase + s];
-					if (cellAny == Sim::EMPTY_32) { continue; }
-
-					// range of all rigid particles in the neighbor cell
-					const CellRange cellRangeR = cellRangeRByAny[cellAny];
-					for (uint32_t j = cellRangeR.begin; j < cellRangeR.end; j++)
-					{
-						const float dx = x - xPosR[j];
-						const float dy = y - yPosR[j];
-						const float dz = z - zPosR[j];
-						const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-
-						if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
-						{
-							cntFR++;
-							minRefFR = (j < minRefFR) ? j : minRefFR;
-							maxRefFR = (j > maxRefFR) ? j : maxRefFR;
-						}
-					}
-				}
-			}
-
-			// update neighbor counts
-			nbrCountFB[i] = static_cast<uint16_t>(cntFB);
-			nbrCountFR[i] = static_cast<uint16_t>(cntFR);
-		}
-		else if (i < N_F)
-		{
-			// particles without a neighbor list in this step keep empty lists
-			nbrCountFB[i] = 0u;
-			nbrCountFR[i] = 0u;
-		}
-
-		CommitChunkCompressionMeta(
-			chunk, isChunkOwner, cntFB, minRefFB, maxRefFB,
-			nbrChunkMaxCountFB, nbrChunkBaseIdxFB, nbrChunkFormatFB);
-		CommitChunkCompressionMeta(
-			chunk, isChunkOwner, cntFR, minRefFR, maxRefFR,
-			nbrChunkMaxCountFR, nbrChunkBaseIdxFR, nbrChunkFormatFR);
-	}
-
-	__global__
-	void K_CellLinkedList_Compact_Query_Fill_FB_FR(
-		const float* __restrict__ xPosF,
-		const float* __restrict__ yPosF,
-		const float* __restrict__ zPosF,
-		const float* __restrict__ xPosB,
-		const float* __restrict__ yPosB,
-		const float* __restrict__ zPosB,
-		const float* __restrict__ xPosR,
-		const float* __restrict__ yPosR,
-		const float* __restrict__ zPosR,
-		const CellRangeByAny* __restrict__ cellRangeByAny,
-		const uint32_t* __restrict__ compactCellIdxByParticleF,
-		const uint32_t* __restrict__ queryCellRefAnyByCellF,
-		const uint32_t N_queryCellSlots,
-		const CellRange* __restrict__ cellRangeRByAny,
-		const uint16_t* __restrict__ nbrChunkMaxCountFB,
-		const uint16_t* __restrict__ nbrChunkMaxCountFR,
-		const uint64_t* __restrict__ nbrChunkOffsetsFB,
-		const uint64_t* __restrict__ nbrChunkOffsetsFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFB,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFR,
-		const uint8_t* __restrict__ nbrChunkFormatFB,
-		const uint8_t* __restrict__ nbrChunkFormatFR,
-		const uint32_t N_F,
-		const uint32_t N_ownedF,
-		const uint8_t* __restrict__ particleFlags,
-		// destinations
-		uint16_t* __restrict__ nbrListDelta16FB,
-		uint16_t* __restrict__ nbrListDelta16FR,
-		uint32_t* __restrict__ nbrListAbs32FB,
-		uint32_t* __restrict__ nbrListAbs32FR,
-		uint32_t* __restrict__ overflowFlag)
-	{
-		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= N_F) { return; }
-		if (!HasNeighborList(i, N_ownedF, particleFlags)) { return; }
-
-		// particle i data
-		const float x = xPosF[i];
-		const float y = yPosF[i];
-		const float z = zPosF[i];
-		const uint32_t cF_src = compactCellIdxByParticleF[i];
-		const uint64_t querySlotBase =
-			static_cast<uint64_t>(cF_src) * static_cast<uint64_t>(N_queryCellSlots);
-
-		// write ranges of packed SELL32 neighbor lists
-		const uint32_t chunk = i / N_SELL_WIDTH;
-		const uint32_t lane = i % N_SELL_WIDTH;
-		const uint64_t baseFB = nbrChunkOffsetsFB[chunk];
-		const uint64_t baseFR = nbrChunkOffsetsFR[chunk];
-		const uint32_t pitchFB = static_cast<uint32_t>(nbrChunkMaxCountFB[chunk]);
-		const uint32_t pitchFR = static_cast<uint32_t>(nbrChunkMaxCountFR[chunk]);
-		const uint32_t baseIdxFB = nbrChunkBaseIdxFB[chunk];
-		const uint32_t baseIdxFR = nbrChunkBaseIdxFR[chunk];
-		const uint8_t formatFB = nbrChunkFormatFB[chunk];
-		const uint8_t formatFR = nbrChunkFormatFR[chunk];
-		uint32_t wrFB = 0;
-		uint32_t wrFR = 0;
-		uint64_t rowGroupFB = 0;
-		uint64_t rowGroupFR = 0;
-
-		// store all particles j in the cached neighboring grid cells
-		for (uint32_t s = 0; s < N_queryCellSlots; s++)
-		{
-			const uint32_t cellAny = queryCellRefAnyByCellF[querySlotBase + s];
-			if (cellAny == Sim::EMPTY_32) { continue; }
-
-			// range of all boundary particles in the neighbor cell
-			const CellRange cellRangeB = cellRangeByAny[cellAny].rangeB;
-
-			// FB fill neighbor list
-			for (uint32_t j = cellRangeB.begin; j < cellRangeB.end; j++)
-			{
-				const float dx = x - xPosB[j];
-				const float dy = y - yPosB[j];
-				const float dz = z - zPosB[j];
-				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-
-				if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
-				{
-					// add boundary neighbor to the list
-					StoreNeighbor_CompressedSell32(
-						baseFB, pitchFB, lane, wrFB, rowGroupFB, j,
-						baseIdxFB, formatFB,
-						nbrListDelta16FB, nbrListAbs32FB,
-						overflowFlag);
-				}
-			}
-		}
-
-		// store the last boundary neighbors of the list
-		StoreOpenRowGroup_CompressedSell32(
-			baseFB, lane, wrFB, rowGroupFB, formatFB, nbrListDelta16FB, nbrListAbs32FB);
-
-		// FR fill neighbor list
-		if (c_ns.N_R > 0u)
-		{
-			for (uint32_t s = 0; s < N_queryCellSlots; s++)
-			{
-				const uint32_t cellAny = queryCellRefAnyByCellF[querySlotBase + s];
-				if (cellAny == Sim::EMPTY_32) { continue; }
-
-				// range of all rigid particles in the neighbor cell
-				const CellRange cellRangeR = cellRangeRByAny[cellAny];
-				for (uint32_t j = cellRangeR.begin; j < cellRangeR.end; j++)
-				{
-					const float dx = x - xPosR[j];
-					const float dy = y - yPosR[j];
-					const float dz = z - zPosR[j];
-					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-
-					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
-					{
-						// add rigid neighbor to the list
-						StoreNeighbor_CompressedSell32(
-							baseFR, pitchFR, lane, wrFR, rowGroupFR, j,
-							baseIdxFR, formatFR,
-							nbrListDelta16FR, nbrListAbs32FR,
-							overflowFlag);
-					}
-				}
-			}
-
-			// store the last rigid neighbors of the list
-			StoreOpenRowGroup_CompressedSell32(
-				baseFR, lane, wrFR, rowGroupFR, formatFR, nbrListDelta16FR, nbrListAbs32FR);
-		}
-	}
-
-	// ------------------------------------------------------------------------------------------------
-	// --- [ rigid-source kernels ] -------------------------------------------------------------------
-	// ------------------------------------------------------------------------------------------------
-
-	__global__
-	void K_CellLinkedList_Compact_Query_Count_RF_RB_RR(
-		const float* __restrict__ xPosF,
-		const float* __restrict__ yPosF,
-		const float* __restrict__ zPosF,
-		const float* __restrict__ xPosB,
-		const float* __restrict__ yPosB,
-		const float* __restrict__ zPosB,
-		const float* __restrict__ xPosR,
-		const float* __restrict__ yPosR,
-		const float* __restrict__ zPosR,
+	void K_CellLinkedList_Compact_Query(
+		const float* __restrict__ xPosI,
+		const float* __restrict__ yPosI,
+		const float* __restrict__ zPosI,
 		const uint32_t* __restrict__ bodyIdR,
 		const CellRangeByAny* __restrict__ cellRangeByAny,
-		const uint32_t* __restrict__ compactCellIdxByParticleR,
-		const uint32_t* __restrict__ queryCellRefAnyByCellR,
-		const uint32_t N_queryCellSlots,
 		const CellRange* __restrict__ cellRangeRByAny,
-		const uint32_t N_ownedR,
-		// destinations
-		uint16_t* __restrict__ nbrCountRF,
-		uint16_t* __restrict__ nbrCountRB,
-		uint16_t* __restrict__ nbrCountRR,
-		uint16_t* __restrict__ nbrChunkMaxCountRF,
-		uint16_t* __restrict__ nbrChunkMaxCountRB,
-		uint16_t* __restrict__ nbrChunkMaxCountRR,
-		uint32_t* __restrict__ nbrChunkBaseIdxRF,
-		uint32_t* __restrict__ nbrChunkBaseIdxRB,
-		uint32_t* __restrict__ nbrChunkBaseIdxRR,
-		uint8_t* __restrict__ nbrChunkFormatRF,
-		uint8_t* __restrict__ nbrChunkFormatRB,
-		uint8_t* __restrict__ nbrChunkFormatRR)
-	{
-		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		const uint32_t chunk = i / N_SELL_WIDTH;
-		// one chunk per warp, only lane 0 writes the metadata after the reduction
-		// (lanes 1-31 only feed the reduction that produces it, but do not write)
-		const bool isChunkOwner = (i < c_ns.N_R) && ((threadIdx.x % N_SELL_WIDTH) == 0u);
-
-		uint32_t cntRF = 0;
-		uint32_t cntRB = 0;
-		uint32_t cntRR = 0;
-		uint32_t minRefRF = 0xffffffffu;
-		uint32_t maxRefRF = 0u;
-		uint32_t minRefRB = 0xffffffffu;
-		uint32_t maxRefRB = 0u;
-		uint32_t minRefRR = 0xffffffffu;
-		uint32_t maxRefRR = 0u;
-
-		if (i < c_ns.N_R && i < N_ownedR)
-		{
-			// particle i data
-			const float x = xPosR[i];
-			const float y = yPosR[i];
-			const float z = zPosR[i];
-			const uint32_t cR_src = compactCellIdxByParticleR[i];
-			const uint64_t querySlotBase =
-				static_cast<uint64_t>(cR_src) * static_cast<uint64_t>(N_queryCellSlots);
-
-			// check all particles j in the cached neighboring grid cells
-			for (uint32_t s = 0; s < N_queryCellSlots; s++)
-			{
-				const uint32_t cellAny = queryCellRefAnyByCellR[querySlotBase + s];
-				if (cellAny == Sim::EMPTY_32) { continue; }
-
-				// particle ranges of the neighbor cell, an absent species has an empty range
-				const CellRangeByAny cellRange = cellRangeByAny[cellAny];
-
-				// RF count neighbors
-				for (uint32_t j = cellRange.rangeF.begin; j < cellRange.rangeF.end; j++)
-				{
-					const float dx = x - xPosF[j];
-					const float dy = y - yPosF[j];
-					const float dz = z - zPosF[j];
-					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-
-					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
-					{
-						cntRF++;
-						minRefRF = (j < minRefRF) ? j : minRefRF;
-						maxRefRF = (j > maxRefRF) ? j : maxRefRF;
-					}
-				}
-
-				// RB count neighbors
-				for (uint32_t j = cellRange.rangeB.begin; j < cellRange.rangeB.end; j++)
-				{
-					const float dx = x - xPosB[j];
-					const float dy = y - yPosB[j];
-					const float dz = z - zPosB[j];
-					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-
-					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
-					{
-						cntRB++;
-						minRefRB = (j < minRefRB) ? j : minRefRB;
-						maxRefRB = (j > maxRefRB) ? j : maxRefRB;
-					}
-				}
-
-				// RR count neighbors from other bodies
-				const CellRange cellRangeR = cellRangeRByAny[cellAny];
-				for (uint32_t j = cellRangeR.begin; j < cellRangeR.end; j++)
-				{
-					if (j == i || bodyIdR[j] == bodyIdR[i]) { continue; }
-					const float dx = x - xPosR[j];
-					const float dy = y - yPosR[j];
-					const float dz = z - zPosR[j];
-					const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-
-					if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
-					{
-						cntRR++;
-						minRefRR = (j < minRefRR) ? j : minRefRR;
-						maxRefRR = (j > maxRefRR) ? j : maxRefRR;
-					}
-				}
-			}
-
-			// update neighbor counts
-			nbrCountRF[i] = static_cast<uint16_t>(cntRF);
-			nbrCountRB[i] = static_cast<uint16_t>(cntRB);
-			nbrCountRR[i] = static_cast<uint16_t>(cntRR);
-		}
-		else if (i < c_ns.N_R)
-		{
-			// halo rigid particles keep empty lists
-			nbrCountRF[i] = 0u;
-			nbrCountRB[i] = 0u;
-			nbrCountRR[i] = 0u;
-		}
-
-		CommitChunkCompressionMeta(
-			chunk, isChunkOwner, cntRF, minRefRF, maxRefRF,
-			nbrChunkMaxCountRF, nbrChunkBaseIdxRF, nbrChunkFormatRF);
-		CommitChunkCompressionMeta(
-			chunk, isChunkOwner, cntRB, minRefRB, maxRefRB,
-			nbrChunkMaxCountRB, nbrChunkBaseIdxRB, nbrChunkFormatRB);
-		CommitChunkCompressionMeta(
-			chunk, isChunkOwner, cntRR, minRefRR, maxRefRR,
-			nbrChunkMaxCountRR, nbrChunkBaseIdxRR, nbrChunkFormatRR);
-	}
-
-	__global__
-	void K_CellLinkedList_Compact_Query_Fill_RF_RB_RR(
-		const float* __restrict__ xPosF,
-		const float* __restrict__ yPosF,
-		const float* __restrict__ zPosF,
-		const float* __restrict__ xPosB,
-		const float* __restrict__ yPosB,
-		const float* __restrict__ zPosB,
-		const float* __restrict__ xPosR,
-		const float* __restrict__ yPosR,
-		const float* __restrict__ zPosR,
-		const uint32_t* __restrict__ bodyIdR,
-		const CellRangeByAny* __restrict__ cellRangeByAny,
-		const uint32_t* __restrict__ compactCellIdxByParticleR,
-		const uint32_t* __restrict__ queryCellRefAnyByCellR,
+		const uint32_t* __restrict__ compactCellIdxByParticleI,
+		const uint32_t* __restrict__ queryCellRefAnyByCellI,
 		const uint32_t N_queryCellSlots,
-		const CellRange* __restrict__ cellRangeRByAny,
-		const uint32_t N_ownedR,
-		const uint16_t* __restrict__ nbrChunkMaxCountRF,
-		const uint16_t* __restrict__ nbrChunkMaxCountRB,
-		const uint16_t* __restrict__ nbrChunkMaxCountRR,
-		const uint64_t* __restrict__ nbrChunkOffsetsRF,
-		const uint64_t* __restrict__ nbrChunkOffsetsRB,
-		const uint64_t* __restrict__ nbrChunkOffsetsRR,
-		const uint32_t* __restrict__ nbrChunkBaseIdxRF,
-		const uint32_t* __restrict__ nbrChunkBaseIdxRB,
-		const uint32_t* __restrict__ nbrChunkBaseIdxRR,
-		const uint8_t* __restrict__ nbrChunkFormatRF,
-		const uint8_t* __restrict__ nbrChunkFormatRB,
-		const uint8_t* __restrict__ nbrChunkFormatRR,
+		const uint32_t N_I,
+		const uint32_t N_ownedI,
+		const uint8_t* __restrict__ particleFlags,
 		// destinations
-		uint16_t* __restrict__ nbrListDelta16RF,
-		uint16_t* __restrict__ nbrListDelta16RB,
-		uint16_t* __restrict__ nbrListDelta16RR,
-		uint32_t* __restrict__ nbrListAbs32RF,
-		uint32_t* __restrict__ nbrListAbs32RB,
-		uint32_t* __restrict__ nbrListAbs32RR,
-		uint32_t* __restrict__ overflowFlag)
+		const NbrQueryList listF,
+		const NbrQueryList listB,
+		const NbrQueryList listR)
 	{
+		__shared__ ChunkQueryScratch s_scratch[N_QUERY_BLOCK_CHUNKS];
+		ChunkQueryScratch& scratch = s_scratch[threadIdx.x / N_CHUNK_WIDTH];
+
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-		if (i >= c_ns.N_R || i >= N_ownedR) { return; }
+		const uint32_t lane = i % N_CHUNK_WIDTH;
+		if (i - lane >= N_I) { return; }
 
-		// particle i data
-		const float x = xPosR[i];
-		const float y = yPosR[i];
-		const float z = zPosR[i];
-		const uint32_t cR_src = compactCellIdxByParticleR[i];
-		const uint64_t querySlotBase =
-			static_cast<uint64_t>(cR_src) * static_cast<uint64_t>(N_queryCellSlots);
+		// lanes above N_I take part without a neighbor list
+		const uint32_t iClamped = (i < N_I) ? i : N_I - 1u;
+		ChunkQueryLane own;
+		own.lane = lane;
+		own.x = xPosI[iClamped];
+		own.y = yPosI[iClamped];
+		own.z = zPosI[iClamped];
+		own.cx = FloorToInt(own.x * c_ns.cellSizeInv);
+		own.cy = FloorToInt(own.y * c_ns.cellSizeInv);
+		own.cz = FloorToInt(own.z * c_ns.cellSizeInv);
+		own.compactCellIdx = compactCellIdxByParticleI[iClamped];
+		own.bodyId = IS_RIGID_I ? bodyIdR[iClamped] : 0u;
+		// (particles that left the domain query no cells, the frame cannot address them)
+		own.hasNeighborList = i < N_I && HasNeighborList(i, N_ownedI, particleFlags) &&
+			MapToCellId(own.cx, own.cy, own.cz) != Sim::CELL_ID_OUT_OF_FRAME;
 
-		// write ranges of packed SELL32 neighbor lists
-		const uint32_t chunk = i / N_SELL_WIDTH;
-		const uint32_t lane = i % N_SELL_WIDTH;
-		const uint64_t baseRF = nbrChunkOffsetsRF[chunk];
-		const uint64_t baseRB = nbrChunkOffsetsRB[chunk];
-		const uint64_t baseRR = nbrChunkOffsetsRR[chunk];
-		const uint32_t pitchRF = static_cast<uint32_t>(nbrChunkMaxCountRF[chunk]);
-		const uint32_t pitchRB = static_cast<uint32_t>(nbrChunkMaxCountRB[chunk]);
-		const uint32_t pitchRR = static_cast<uint32_t>(nbrChunkMaxCountRR[chunk]);
-		const uint32_t baseIdxRF = nbrChunkBaseIdxRF[chunk];
-		const uint32_t baseIdxRB = nbrChunkBaseIdxRB[chunk];
-		const uint32_t baseIdxRR = nbrChunkBaseIdxRR[chunk];
-		const uint8_t formatRF = nbrChunkFormatRF[chunk];
-		const uint8_t formatRB = nbrChunkFormatRB[chunk];
-		const uint8_t formatRR = nbrChunkFormatRR[chunk];
-		uint32_t wrRF = 0;
-		uint32_t wrRB = 0;
-		uint32_t wrRR = 0;
-		uint64_t rowGroupRF = 0;
-		uint64_t rowGroupRB = 0;
-		uint64_t rowGroupRR = 0;
-
-		// store all particles j in the cached neighboring grid cells
-		for (uint32_t s = 0; s < N_queryCellSlots; s++)
-		{
-			const uint32_t cellAny = queryCellRefAnyByCellR[querySlotBase + s];
-			if (cellAny == Sim::EMPTY_32) { continue; }
-
-			// particle ranges of the neighbor cell, an absent species has an empty range
-			const CellRangeByAny cellRange = cellRangeByAny[cellAny];
-
-			// RF fill neighbor list
-			for (uint32_t j = cellRange.rangeF.begin; j < cellRange.rangeF.end; j++)
+		// collect the fluid ranges of the stencil cells, and the cells with boundary or rigid particles
+		const uint32_t lowerLanes = (1u << lane) - 1u;
+		uint32_t N_cellsF = 0;
+		uint32_t N_cellsBR = 0;
+		ForEachStencilCellRow(own, queryCellRefAnyByCellI, N_queryCellSlots,
+			[&](const uint32_t cellAny)
 			{
-				const float dx = x - xPosF[j];
-				const float dy = y - yPosF[j];
-				const float dz = z - zPosF[j];
-				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-
-				if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
+				CellRangeByAny cellRange{};
+				CellRange cellRangeR{};
+				if (cellAny != Sim::EMPTY_32)
 				{
-					// add fluid neighbor to the list
-					StoreNeighbor_CompressedSell32(
-						baseRF, pitchRF, lane, wrRF, rowGroupRF, j,
-						baseIdxRF, formatRF,
-						nbrListDelta16RF, nbrListAbs32RF,
-						overflowFlag);
+					cellRange = cellRangeByAny[cellAny];
+					if (cellRangeRByAny != nullptr) { cellRangeR = cellRangeRByAny[cellAny]; }
 				}
-			}
 
-			// RB fill neighbor list
-			for (uint32_t j = cellRange.rangeB.begin; j < cellRange.rangeB.end; j++)
-			{
-				const float dx = x - xPosB[j];
-				const float dy = y - yPosB[j];
-				const float dz = z - zPosB[j];
-				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-
-				if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
+				const bool hasF = cellRange.rangeF.begin < cellRange.rangeF.end;
+				const uint32_t occupiedF = __ballot_sync(0xffffffffu, hasF);
+				const uint32_t cF = N_cellsF + static_cast<uint32_t>(__popc(occupiedF & lowerLanes));
+				if (hasF && cF < N_MAX_CHUNK_CELLS)
 				{
-					// add boundary neighbor to the list
-					StoreNeighbor_CompressedSell32(
-						baseRB, pitchRB, lane, wrRB, rowGroupRB, j,
-						baseIdxRB, formatRB,
-						nbrListDelta16RB, nbrListAbs32RB,
-						overflowFlag);
+					scratch.cellBegins[cF] = cellRange.rangeF.begin;
+					scratch.cellSizes[cF] = cellRange.rangeF.end - cellRange.rangeF.begin;
 				}
-			}
+				N_cellsF += static_cast<uint32_t>(__popc(occupiedF));
 
-			// RR fill neighbor list from other bodies
-			const CellRange cellRangeR = cellRangeRByAny[cellAny];
-			for (uint32_t j = cellRangeR.begin; j < cellRangeR.end; j++)
-			{
-				if (j == i || bodyIdR[j] == bodyIdR[i]) { continue; }
-				const float dx = x - xPosR[j];
-				const float dy = y - yPosR[j];
-				const float dz = z - zPosR[j];
-				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
+				const bool hasBR = cellRange.rangeB.begin < cellRange.rangeB.end || cellRangeR.begin < cellRangeR.end;
+				const uint32_t occupiedBR = __ballot_sync(0xffffffffu, hasBR);
+				const uint32_t cBR = N_cellsBR + static_cast<uint32_t>(__popc(occupiedBR & lowerLanes));
+				if (hasBR && cBR < N_MAX_CHUNK_CELLS) { scratch.cellAnysBR[cBR] = cellAny; }
+				N_cellsBR += static_cast<uint32_t>(__popc(occupiedBR));
+			});
+		__syncwarp();
 
-				if (distSqu <= c_ns.kernelRadiusSqu) // neighbor found
-				{
-					// add rigid neighbor to the list
-					StoreNeighbor_CompressedSell32(
-						baseRR, pitchRR, lane, wrRR, rowGroupRR, j,
-						baseIdxRR, formatRR,
-						nbrListDelta16RR, nbrListAbs32RR,
-						overflowFlag);
-				}
-			}
-		}
-
-		// store the last neighbors of the lists
-		StoreOpenRowGroup_CompressedSell32(
-			baseRF, lane, wrRF, rowGroupRF, formatRF, nbrListDelta16RF, nbrListAbs32RF);
-		StoreOpenRowGroup_CompressedSell32(
-			baseRB, lane, wrRB, rowGroupRB, formatRB, nbrListDelta16RB, nbrListAbs32RB);
-		StoreOpenRowGroup_CompressedSell32(
-			baseRR, lane, wrRR, rowGroupRR, formatRR, nbrListDelta16RR, nbrListAbs32RR);
+		// (the fluid list comes first, the others overwrite its cell ranges)
+		BuildChunkNeighborBlocks<Base::ParticleType::Fluid, false>(
+			own, listF, bodyIdR, cellRangeByAny, cellRangeRByAny, queryCellRefAnyByCellI, N_queryCellSlots,
+			i, N_I, N_cellsF, N_cellsBR, scratch);
+		BuildChunkNeighborBlocks<Base::ParticleType::Boundary, false>(
+			own, listB, bodyIdR, cellRangeByAny, cellRangeRByAny, queryCellRefAnyByCellI, N_queryCellSlots,
+			i, N_I, N_cellsF, N_cellsBR, scratch);
+		BuildChunkNeighborBlocks<Base::ParticleType::Rigid, IS_RIGID_I>(
+			own, listR, bodyIdR, cellRangeByAny, cellRangeRByAny, queryCellRefAnyByCellI, N_queryCellSlots,
+			i, N_I, N_cellsF, N_cellsBR, scratch);
 	}
 
 } // namespace GPU
@@ -1938,246 +1374,35 @@ namespace GPU
 		GPU::CheckLastKernel("K_FillCellIdAndInitParticleIdx()");
 	}
 
-	void Launch_CellLinkedList_Compact_Query_FF(
-		const float* xPosF, const float* yPosF, const float* zPosF,
-		const CellRangeByAny* cellRangeByAny,
-		const uint32_t* compactCellIdxByParticleF,
-		const uint32_t* queryCellRefAnyByCellF,
-		const uint32_t N_queryCellSlots,
-		const uint32_t N_F, const uint32_t N_ownedF, const uint8_t* particleFlags,
-		const uint64_t capacityDelta16, const uint64_t capacityAbs32,
-		cudaStream_t stream,
-		// destinations
-		uint64_t* listEntriesFF,
-		uint16_t* nbrCountFF,
-		uint16_t* nbrChunkBlockCountFF,
-		uint32_t* nbrChunkBaseIdxFF,
-		uint32_t* nbrChunkBaseIdx2FF,
-		uint8_t* nbrChunkFormatFF,
-		uint64_t* nbrChunkOffsetsFF,
-		uint16_t* nbrListDelta16FF,
-		uint32_t* nbrListAbs32FF)
-	{
-		const uint32_t N_BLOCK_SIZE = N_QUERY_BLOCK_CHUNKS * N_SELL_WIDTH;
-		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
-
-		K_CellLinkedList_Compact_Query_FF<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			xPosF, yPosF, zPosF,
-			cellRangeByAny,
-			compactCellIdxByParticleF,
-			queryCellRefAnyByCellF, N_queryCellSlots,
-			N_F, N_ownedF, particleFlags,
-			capacityDelta16, capacityAbs32,
-			listEntriesFF, nbrCountFF,
-			nbrChunkBlockCountFF, nbrChunkBaseIdxFF, nbrChunkBaseIdx2FF, nbrChunkFormatFF, nbrChunkOffsetsFF,
-			nbrListDelta16FF, nbrListAbs32FF);
-
-		GPU::CheckLastKernel("K_CellLinkedList_Compact_Query_FF()");
-	}
-
-	void Launch_CellLinkedList_Compact_Query_Count_FB_FR(
-		const float* xPosF, const float* yPosF, const float* zPosF,
-		const float* xPosB, const float* yPosB, const float* zPosB,
-		const float* xPosR, const float* yPosR, const float* zPosR,
-		const CellRangeByAny* cellRangeByAny,
-		const uint32_t* compactCellIdxByParticleF,
-		const uint32_t* queryCellRefAnyByCellF,
-		const CellRange* cellRangeRByAny,
-		const uint32_t N_queryCellSlots,
-		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
-		const uint32_t N_ownedF, const uint8_t* particleFlags,
-		cudaStream_t stream,
-		// destinations
-		uint16_t* nbrCountFB,
-		uint16_t* nbrCountFR,
-		uint16_t* nbrChunkMaxCountFB,
-		uint16_t* nbrChunkMaxCountFR,
-		uint32_t* nbrChunkBaseIdxFB,
-		uint32_t* nbrChunkBaseIdxFR,
-		uint8_t* nbrChunkFormatFB,
-		uint8_t* nbrChunkFormatFR)
-	{
-		(void)N_B;
-		(void)N_R;
-
-		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
-
-		K_CellLinkedList_Compact_Query_Count_FB_FR<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
-			cellRangeByAny,
-			compactCellIdxByParticleF,
-			queryCellRefAnyByCellF, N_queryCellSlots,
-			cellRangeRByAny,
-			N_F, N_ownedF, particleFlags,
-			nbrCountFB, nbrCountFR,
-			nbrChunkMaxCountFB, nbrChunkMaxCountFR,
-			nbrChunkBaseIdxFB, nbrChunkBaseIdxFR,
-			nbrChunkFormatFB, nbrChunkFormatFR);
-
-		GPU::CheckLastKernel("K_CellLinkedList_Compact_Query_Count_FB_FR()");
-	}
-
-	void Launch_CellLinkedList_Compact_Query_Fill_FB_FR(
-		const float* xPosF, const float* yPosF, const float* zPosF,
-		const float* xPosB, const float* yPosB, const float* zPosB,
-		const float* xPosR, const float* yPosR, const float* zPosR,
-		const CellRangeByAny* cellRangeByAny,
-		const uint32_t* compactCellIdxByParticleF,
-		const uint32_t* queryCellRefAnyByCellF,
-		const CellRange* cellRangeRByAny,
-		const uint32_t N_queryCellSlots,
-		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
-		const uint32_t N_ownedF, const uint8_t* particleFlags,
-		cudaStream_t stream,
-		const uint16_t* nbrChunkMaxCountFB,
-		const uint16_t* nbrChunkMaxCountFR,
-		const uint64_t* nbrChunkOffsetsFB,
-		const uint64_t* nbrChunkOffsetsFR,
-		const uint32_t* nbrChunkBaseIdxFB,
-		const uint32_t* nbrChunkBaseIdxFR,
-		const uint8_t* nbrChunkFormatFB,
-		const uint8_t* nbrChunkFormatFR,
-		// destinations
-		uint16_t* nbrListDelta16FB,
-		uint16_t* nbrListDelta16FR,
-		uint32_t* nbrListAbs32FB,
-		uint32_t* nbrListAbs32FR,
-		uint32_t* overflowFlag)
-	{
-		(void)N_B;
-		(void)N_R;
-
-		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
-
-		K_CellLinkedList_Compact_Query_Fill_FB_FR<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
-			cellRangeByAny,
-			compactCellIdxByParticleF,
-			queryCellRefAnyByCellF, N_queryCellSlots,
-			cellRangeRByAny,
-			nbrChunkMaxCountFB, nbrChunkMaxCountFR,
-			nbrChunkOffsetsFB, nbrChunkOffsetsFR,
-			nbrChunkBaseIdxFB, nbrChunkBaseIdxFR,
-			nbrChunkFormatFB, nbrChunkFormatFR,
-			N_F, N_ownedF, particleFlags,
-			nbrListDelta16FB, nbrListDelta16FR,
-			nbrListAbs32FB, nbrListAbs32FR,
-			overflowFlag);
-
-		GPU::CheckLastKernel("K_CellLinkedList_Compact_Query_Fill_FB_FR()");
-	}
-
-	void Launch_CellLinkedList_Compact_Query_Count_RF_RB_RR(
-		const float* xPosF, const float* yPosF, const float* zPosF,
-		const float* xPosB, const float* yPosB, const float* zPosB,
-		const float* xPosR, const float* yPosR, const float* zPosR,
+	void Launch_CellLinkedList_Compact_Query(
+		const float* xPosI, const float* yPosI, const float* zPosI,
 		const uint32_t* bodyIdR,
 		const CellRangeByAny* cellRangeByAny,
-		const uint32_t* compactCellIdxByParticleR,
-		const uint32_t* queryCellRefAnyByCellR,
 		const CellRange* cellRangeRByAny,
+		const uint32_t* compactCellIdxByParticleI,
+		const uint32_t* queryCellRefAnyByCellI,
 		const uint32_t N_queryCellSlots,
-		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
-		const uint32_t N_ownedR,
+		const uint32_t N_I, const uint32_t N_ownedI, const uint8_t* particleFlags,
 		cudaStream_t stream,
 		// destinations
-		uint16_t* nbrCountRF,
-		uint16_t* nbrCountRB,
-		uint16_t* nbrCountRR,
-		uint16_t* nbrChunkMaxCountRF,
-		uint16_t* nbrChunkMaxCountRB,
-		uint16_t* nbrChunkMaxCountRR,
-		uint32_t* nbrChunkBaseIdxRF,
-		uint32_t* nbrChunkBaseIdxRB,
-		uint32_t* nbrChunkBaseIdxRR,
-		uint8_t* nbrChunkFormatRF,
-		uint8_t* nbrChunkFormatRB,
-		uint8_t* nbrChunkFormatRR)
+		const NbrQueryList& listF, const NbrQueryList& listB, const NbrQueryList& listR)
 	{
-		(void)N_F;
-		(void)N_B;
-
-		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = (N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
-
-		if (N_R > 0)
+		const uint32_t N_BLOCK_SIZE = N_QUERY_BLOCK_CHUNKS * N_CHUNK_WIDTH;
+		const uint32_t N_GRID_SIZE = (N_I + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
+		const auto launch = [&](const auto kernel)
 		{
-			K_CellLinkedList_Compact_Query_Count_RF_RB_RR<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-				xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR, bodyIdR,
-				cellRangeByAny,
-				compactCellIdxByParticleR,
-				queryCellRefAnyByCellR, N_queryCellSlots,
-				cellRangeRByAny,
-				N_ownedR,
-				nbrCountRF, nbrCountRB, nbrCountRR,
-				nbrChunkMaxCountRF, nbrChunkMaxCountRB, nbrChunkMaxCountRR,
-				nbrChunkBaseIdxRF, nbrChunkBaseIdxRB, nbrChunkBaseIdxRR,
-				nbrChunkFormatRF, nbrChunkFormatRB, nbrChunkFormatRR);
-			GPU::CheckLastKernel("K_CellLinkedList_Compact_Query_Count_RF_RB_RR()");
-		}
-	}
+			kernel<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
+				xPosI, yPosI, zPosI, bodyIdR,
+				cellRangeByAny, cellRangeRByAny,
+				compactCellIdxByParticleI,
+				queryCellRefAnyByCellI, N_queryCellSlots,
+				N_I, N_ownedI, particleFlags,
+				listF, listB, listR);
+		};
+		if (bodyIdR == nullptr) { launch(K_CellLinkedList_Compact_Query<false>); }
+		else { launch(K_CellLinkedList_Compact_Query<true>); }
 
-	void Launch_CellLinkedList_Compact_Query_Fill_RF_RB_RR(
-		const float* xPosF, const float* yPosF, const float* zPosF,
-		const float* xPosB, const float* yPosB, const float* zPosB,
-		const float* xPosR, const float* yPosR, const float* zPosR,
-		const uint32_t* bodyIdR,
-		const CellRangeByAny* cellRangeByAny,
-		const uint32_t* compactCellIdxByParticleR,
-		const uint32_t* queryCellRefAnyByCellR,
-		const CellRange* cellRangeRByAny,
-		const uint32_t N_queryCellSlots,
-		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R,
-		const uint32_t N_ownedR,
-		cudaStream_t stream,
-		const uint16_t* nbrChunkMaxCountRF,
-		const uint16_t* nbrChunkMaxCountRB,
-		const uint16_t* nbrChunkMaxCountRR,
-		const uint64_t* nbrChunkOffsetsRF,
-		const uint64_t* nbrChunkOffsetsRB,
-		const uint64_t* nbrChunkOffsetsRR,
-		const uint32_t* nbrChunkBaseIdxRF,
-		const uint32_t* nbrChunkBaseIdxRB,
-		const uint32_t* nbrChunkBaseIdxRR,
-		const uint8_t* nbrChunkFormatRF,
-		const uint8_t* nbrChunkFormatRB,
-		const uint8_t* nbrChunkFormatRR,
-		// destinations
-		uint16_t* nbrListDelta16RF,
-		uint16_t* nbrListDelta16RB,
-		uint16_t* nbrListDelta16RR,
-		uint32_t* nbrListAbs32RF,
-		uint32_t* nbrListAbs32RB,
-		uint32_t* nbrListAbs32RR,
-		uint32_t* overflowFlag)
-	{
-		(void)N_F;
-		(void)N_B;
-
-		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
-		const uint32_t N_GRID_SIZE = (N_R + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
-
-		if (N_R > 0)
-		{
-			K_CellLinkedList_Compact_Query_Fill_RF_RB_RR<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-				xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
-				bodyIdR,
-				cellRangeByAny,
-				compactCellIdxByParticleR,
-				queryCellRefAnyByCellR, N_queryCellSlots,
-				cellRangeRByAny,
-				N_ownedR,
-				nbrChunkMaxCountRF, nbrChunkMaxCountRB, nbrChunkMaxCountRR,
-				nbrChunkOffsetsRF, nbrChunkOffsetsRB, nbrChunkOffsetsRR,
-				nbrChunkBaseIdxRF, nbrChunkBaseIdxRB, nbrChunkBaseIdxRR,
-				nbrChunkFormatRF, nbrChunkFormatRB, nbrChunkFormatRR,
-				nbrListDelta16RF, nbrListDelta16RB, nbrListDelta16RR,
-				nbrListAbs32RF, nbrListAbs32RB, nbrListAbs32RR,
-				overflowFlag);
-			GPU::CheckLastKernel("K_CellLinkedList_Compact_Query_Fill_RF_RB_RR()");
-		}
+		GPU::CheckLastKernel("K_CellLinkedList_Compact_Query()");
 	}
 
 } // namespace GPU

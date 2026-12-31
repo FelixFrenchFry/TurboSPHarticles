@@ -14,12 +14,9 @@
 #include <thrust/device_ptr.h>
 #include <thrust/execution_policy.h>
 #include <thrust/gather.h>
-#include <thrust/iterator/transform_iterator.h>
-#include <thrust/iterator/zip_iterator.h>
 #include <thrust/sequence.h>
 #include <thrust/set_operations.h>
 #include <thrust/sort.h>
-#include <thrust/tuple.h>
 
 // internal
 #include "common.cuh"
@@ -35,22 +32,6 @@ using namespace Sim;
 
 namespace
 {
-	struct SellChunkPitchIfFormat
-	{
-		explicit SellChunkPitchIfFormat(const uint8_t targetFormat)
-			: targetFormat_{ targetFormat } {}
-
-		__host__ __device__ uint64_t operator()(
-			const thrust::tuple<uint16_t, uint8_t>& t) const
-		{
-			if (thrust::get<1>(t) != targetFormat_) { return 0u; }
-
-			return static_cast<uint64_t>(GPU::SellChunkStoredPitch(thrust::get<0>(t))) * GPU::N_SELL_WIDTH;
-		}
-
-		uint8_t targetFormat_;
-	};
-
 	inline uint32_t QueryCellSlotCount(const uint32_t cellQueryReach)
 	{
 		const uint64_t N_queryWidth =
@@ -89,31 +70,6 @@ namespace
 
 		return offset;
 	}
-
-	// neighbor list totals collected on the device by the finalize step
-	struct NbrListTotals
-	{
-		// list entries per chunk format, indexed by GPU::NbrChunkFormat
-		uint64_t N_formatEntriesFF[2];
-		uint64_t N_formatEntriesFB[2];
-		uint64_t N_formatEntriesFR[2];
-		uint64_t N_formatEntriesRF[2];
-		uint64_t N_formatEntriesRB[2];
-		uint64_t N_formatEntriesRR[2];
-		uint64_t N_totalFF;
-		uint64_t N_totalFB;
-		uint64_t N_totalFR;
-		uint64_t N_totalRF;
-		uint64_t N_totalRB;
-		uint64_t N_totalRR;
-	};
-
-	struct NeighborSearch_FinalizeScratchLayout
-	{
-		uint64_t chunkOffsetsScratch = 0;
-		uint64_t finalizeTotals = 0;
-		uint64_t N_totalBytes = 0;
-	};
 
 	struct NeighborSearch_CompactBuildScratchLayout
 	{
@@ -212,21 +168,6 @@ namespace
 			d_tempStorage.Data(), tempBytes, d_in, d_out, static_cast<int>(N), stream));
 	}
 
-	// chunk offset scratch for the larger of the F list scans or the R list scans, which run one after another
-	inline NeighborSearch_FinalizeScratchLayout BuildFinalizeScratchLayout(const uint32_t N_F, const uint32_t N_R)
-	{
-		NeighborSearch_FinalizeScratchLayout layout{};
-		uint64_t cursor = 0;
-		const uint32_t N_chunks = GPU::SellChunkNumTotal(std::max(N_F, N_R));
-
-		layout.chunkOffsetsScratch = ReserveScratchElems<uint64_t>(
-			cursor, static_cast<uint64_t>(N_chunks) + 1ull);
-		layout.finalizeTotals = ReserveScratchElems<NbrListTotals>(cursor, 1ull);
-		layout.N_totalBytes = cursor;
-
-		return layout;
-	}
-
 	inline NeighborSearch_CompactBuildScratchLayout BuildCompactBuildScratchLayout(
 		const uint32_t N_F, const uint32_t N_B, const uint32_t N_R)
 	{
@@ -245,13 +186,11 @@ namespace
 	}
 
 	// query phase scratch, overlays the build scratch once all sorts and cell lists are done
-	// (behind the finalize chunk offsets, which are written between count and fill)
 	inline NeighborSearch_CompactQueryScratchLayout BuildCompactQueryScratchLayout(
-		const uint32_t N_F, const uint32_t N_R,
 		const uint32_t N_nonEmptyCellsF, const uint32_t N_nonEmptyCellsR, const uint32_t N_queryCellSlots)
 	{
 		NeighborSearch_CompactQueryScratchLayout layout{};
-		uint64_t cursor = BuildFinalizeScratchLayout(N_F, N_R).N_totalBytes;
+		uint64_t cursor = 0;
 
 		layout.queryCellRefAnyByCellF = ReserveScratchElems<uint32_t>(cursor,
 			static_cast<uint64_t>(N_nonEmptyCellsF) * N_queryCellSlots);
@@ -353,92 +292,6 @@ namespace
 		return static_cast<uint64_t>(endOut - beginOut);
 	}
 
-	#if defined(_DEBUG)
-	inline void CheckNbrListErrorFlag(
-		const DeviceBuffer<uint32_t>& d_errorFlag,
-		cudaStream_t stream,
-		const char* context)
-	{
-		uint32_t errorFlag = 0u;
-		GPU::Copy_DeviceToHost(&errorFlag, d_errorFlag.Data(), 1, stream);
-		GPU::StreamSync(stream);
-
-		if (errorFlag == 0u) { return; }
-
-		std::string msg = std::string(context)
-			+ " failed while building compressed SELL32 neighbor lists";
-		if (errorFlag & GPU::NbrListError_FillOverflow)
-		{
-			msg += "; fill count exceeded chunk pitch";
-		}
-		if (errorFlag & GPU::NbrListError_InvalidChunkFormat)
-		{
-			msg += "; invalid compressed SELL32 chunk format";
-		}
-		if (errorFlag & GPU::NbrListError_DeltaRangeOverflow)
-		{
-			msg += "; neighbor index does not fit selected delta format";
-		}
-
-		throw std::runtime_error(msg + ".");
-	}
-	#endif
-
-	__global__ void K_SelectChunkOffsetsByFormat(
-		const uint64_t* __restrict__ offsetsByFormat,
-		const uint8_t* __restrict__ chunkFormat,
-		const uint8_t targetFormat,
-		const uint32_t N_chunks,
-		// destinations
-		uint64_t* __restrict__ chunkOffsets)
-	{
-		const uint32_t chunk = blockIdx.x * blockDim.x + threadIdx.x;
-		if (chunk >= N_chunks) { return; }
-
-		if (chunkFormat[chunk] == targetFormat)
-		{
-			chunkOffsets[chunk] = offsetsByFormat[chunk];
-		}
-	}
-
-	// sums the neighbor counts of the three lists of one source species
-	__global__ void K_SumSELLNeighborCounts3(
-		const uint16_t* __restrict__ nbrCount0,
-		const uint16_t* __restrict__ nbrCount1,
-		const uint16_t* __restrict__ nbrCount2,
-		const uint32_t N,
-		// destinations
-		uint64_t* __restrict__ N_total0,
-		uint64_t* __restrict__ N_total1,
-		uint64_t* __restrict__ N_total2)
-	{
-		uint64_t sum0 = 0u;
-		uint64_t sum1 = 0u;
-		uint64_t sum2 = 0u;
-
-		const uint32_t stride = gridDim.x * blockDim.x;
-		for (uint32_t i = blockIdx.x * blockDim.x + threadIdx.x; i < N; i += stride)
-		{
-			sum0 += static_cast<uint64_t>(nbrCount0[i]);
-			sum1 += static_cast<uint64_t>(nbrCount1[i]);
-			sum2 += static_cast<uint64_t>(nbrCount2[i]);
-		}
-
-		for (uint32_t offset = 16u; offset > 0u; offset >>= 1u)
-		{
-			sum0 += __shfl_down_sync(0xffffffffu, sum0, offset);
-			sum1 += __shfl_down_sync(0xffffffffu, sum1, offset);
-			sum2 += __shfl_down_sync(0xffffffffu, sum2, offset);
-		}
-
-		if ((threadIdx.x & 31u) == 0u)
-		{
-			atomicAdd(reinterpret_cast<unsigned long long*>(N_total0), static_cast<unsigned long long>(sum0));
-			atomicAdd(reinterpret_cast<unsigned long long*>(N_total1), static_cast<unsigned long long>(sum1));
-			atomicAdd(reinterpret_cast<unsigned long long*>(N_total2), static_cast<unsigned long long>(sum2));
-		}
-	}
-
 	template <typename T>
 	inline Mem::MemUsage MemUsageOf_DeviceBuffer(
 		const DeviceBuffer<T>& src) noexcept
@@ -501,170 +354,45 @@ namespace
 
 void SimBackend_GPU_CUDA::FinalizeNeighborLists_Count()
 {
-	const uint32_t N_chunks = GPU::SellChunkNumTotal(N_F_);
-	const uint32_t N_chunksR = GPU::SellChunkNumTotal(N_R_);
-	const NeighborSearch_FinalizeScratchLayout scratchLayout = BuildFinalizeScratchLayout(N_F_, N_R_);
-	EnsureNsSharedScratchCapacity(scratchLayout.N_totalBytes);
-	uint64_t* const d_nbrChunkOffsetsScratch = ScratchPtr<uint64_t>(d_nsSharedScratch_, scratchLayout.chunkOffsetsScratch);
-	NbrListTotals* const d_finalizeTotals =
-		ScratchPtr<NbrListTotals>(d_nsSharedScratch_, scratchLayout.finalizeTotals);
+	// single host readback for all neighbor list entry counts
+	uint64_t h_nbrListEntries[GPU::N_NBR_LISTS][2] = {};
+	GPU::Copy_DeviceToHost(&h_nbrListEntries[0][0], d_nbrListEntries_.Data(), 2u * GPU::N_NBR_LISTS, stream_);
+	GPU::StreamSync(stream_);
 
-	// the SELL32 totals are collected on the device and read back together
-	GPU::MemsetZero(d_finalizeTotals, 1, stream_);
-
-	const uint32_t N_BLOCK_SIZE = GPU::N_DEFAULT_BLOCK_SIZE;
-	const auto scanSELL = [&](
-		const char* label,
-		const uint32_t N_chunksList,
-		const auto& d_nbrChunkMaxCount,
-		const auto& d_nbrChunkFormat,
-		auto& d_nbrChunkOffsets,
-		uint64_t* const d_formatTotalsOut)
-	{
-		const uint32_t N_GRID_SIZE = (N_chunksList + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
-		for (uint8_t format = 0; format < 2; format++)
-		{
-			GPU::MemsetZero(d_nbrChunkOffsetsScratch, 1, stream_);
-			InclusiveSum_Device(
-				thrust::make_transform_iterator(
-					thrust::make_zip_iterator(thrust::make_tuple(
-						d_nbrChunkMaxCount.Data(), d_nbrChunkFormat.Data())),
-					SellChunkPitchIfFormat(format)),
-				d_nbrChunkOffsetsScratch + 1, N_chunksList,
-				d_scanTempStorage_, stream_);
-			K_SelectChunkOffsetsByFormat<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream_>>>(
-				d_nbrChunkOffsetsScratch, d_nbrChunkFormat.Data(), format,
-				N_chunksList, d_nbrChunkOffsets.Data());
-			GPU::CheckLastKernel(label);
-			GPU::Check(
-				cudaMemcpyAsync(
-					&d_formatTotalsOut[format], d_nbrChunkOffsetsScratch + N_chunksList,
-					sizeof(uint64_t), cudaMemcpyDeviceToDevice, stream_),
-				"cudaMemcpyAsync() SELL32 total");
-		}
-	};
-
-	if (N_F_ == 0)
-	{
-		N_totalFF_ = N_totalFB_ = N_totalFR_ = 0;
-		N_packedFF_ = N_packedFB_ = N_packedFR_ = 0;
-		N_delta16FF_ = N_delta16FB_ = N_delta16FR_ = 0;
-		N_abs32FF_ = N_abs32FB_ = N_abs32FR_ = 0;
-		GPU::MemsetZero(d_nbrChunkOffsetsFF_.Data(), 1, stream_);
-		GPU::MemsetZero(d_nbrChunkOffsetsFB_.Data(), 1, stream_);
-		GPU::MemsetZero(d_nbrChunkOffsetsFR_.Data(), 1, stream_);
-	}
-	else
-	{
-		// the FF query placed its lists already
-		GPU::Check(
-			cudaMemcpyAsync(
-				d_finalizeTotals->N_formatEntriesFF, d_nbrListEntriesFF_.Data(),
-				2 * sizeof(uint64_t), cudaMemcpyDeviceToDevice, stream_),
-			"cudaMemcpyAsync() FF list entries");
-		scanSELL("Finalize SELL32 FB", N_chunks, d_nbrChunkMaxCountFB_, d_nbrChunkFormatFB_,
-			d_nbrChunkOffsetsFB_, d_finalizeTotals->N_formatEntriesFB);
-		scanSELL("Finalize SELL32 FR", N_chunks, d_nbrChunkMaxCountFR_, d_nbrChunkFormatFR_,
-			d_nbrChunkOffsetsFR_, d_finalizeTotals->N_formatEntriesFR);
-
-		const uint32_t N_sumGrid = std::min((N_F_ + N_BLOCK_SIZE - 1u) / N_BLOCK_SIZE, 1024u);
-		K_SumSELLNeighborCounts3<<<N_sumGrid, N_BLOCK_SIZE, 0, stream_>>>(
-			d_nbrCountFF_.Data(), d_nbrCountFB_.Data(), d_nbrCountFR_.Data(), N_F_,
-			&d_finalizeTotals->N_totalFF, &d_finalizeTotals->N_totalFB, &d_finalizeTotals->N_totalFR);
-		GPU::CheckLastKernel("K_SumSELLNeighborCounts3()");
-	}
-
-	if (N_R_ == 0)
-	{
-		N_totalRF_ = N_totalRB_ = N_totalRR_ = 0;
-		N_packedRF_ = N_packedRB_ = N_packedRR_ = 0;
-		N_delta16RF_ = N_delta16RB_ = N_delta16RR_ = 0;
-		N_abs32RF_ = N_abs32RB_ = N_abs32RR_ = 0;
-		GPU::MemsetZero(d_nbrChunkOffsetsRF_.Data(), 1, stream_);
-		GPU::MemsetZero(d_nbrChunkOffsetsRB_.Data(), 1, stream_);
-		GPU::MemsetZero(d_nbrChunkOffsetsRR_.Data(), 1, stream_);
-	}
-	else
-	{
-		scanSELL("Finalize SELL32 RF", N_chunksR, d_nbrChunkMaxCountRF_, d_nbrChunkFormatRF_,
-			d_nbrChunkOffsetsRF_, d_finalizeTotals->N_formatEntriesRF);
-		scanSELL("Finalize SELL32 RB", N_chunksR, d_nbrChunkMaxCountRB_, d_nbrChunkFormatRB_,
-			d_nbrChunkOffsetsRB_, d_finalizeTotals->N_formatEntriesRB);
-		scanSELL("Finalize SELL32 RR", N_chunksR, d_nbrChunkMaxCountRR_, d_nbrChunkFormatRR_,
-			d_nbrChunkOffsetsRR_, d_finalizeTotals->N_formatEntriesRR);
-
-		const uint32_t N_sumGrid = std::min((N_R_ + N_BLOCK_SIZE - 1u) / N_BLOCK_SIZE, 1024u);
-		K_SumSELLNeighborCounts3<<<N_sumGrid, N_BLOCK_SIZE, 0, stream_>>>(
-			d_nbrCountRF_.Data(), d_nbrCountRB_.Data(), d_nbrCountRR_.Data(), N_R_,
-			&d_finalizeTotals->N_totalRF, &d_finalizeTotals->N_totalRB, &d_finalizeTotals->N_totalRR);
-		GPU::CheckLastKernel("K_SumSELLNeighborCounts3()");
-	}
-
-	// single host readback for all SELL32 totals
-	NbrListTotals h_totals{};
-	if (N_F_ > 0 || N_R_ > 0)
-	{
-		GPU::Copy_DeviceToHost(&h_totals, d_finalizeTotals, 1, stream_);
-		GPU::StreamSync(stream_);
-	}
-
-	const auto growSELL = [&](auto& buffer, const uint64_t required)
+	const auto growList = [&](auto& buffer, const uint64_t required, const float extraPct)
 	{
 		if (required <= buffer.Size()) { return; }
 		buffer.Resize(Sim::CheckedCapacityWithSlack(
 			required,
-			Base::ExtraPercent(required, extraAllocCapacityPct_),
+			Base::ExtraPercent(required, extraPct),
 			std::numeric_limits<uint64_t>::max(),
-			"GPU SELL reserve"));
+			"GPU neighbor list reserve"));
 	};
 
-	const auto applySELLTotals = [&](
-		const uint64_t delta16Total, const uint64_t abs32Total, const uint64_t countTotal,
-		auto& d_nbrListDelta16, auto& d_nbrListAbs32,
-		uint64_t& N_total, uint64_t& N_packed, uint64_t& N_delta16, uint64_t& N_abs32)
+	const auto applyListEntries = [&](
+		const GPU::NbrList list, auto& d_nbrListDelta16, auto& d_nbrListAbs32, uint64_t& N_packed)
 	{
-		N_total = countTotal;
-		N_delta16 = delta16Total;
-		N_abs32 = abs32Total;
+		const uint32_t listIdx = static_cast<uint32_t>(list);
+		const uint64_t N_delta16 = h_nbrListEntries[listIdx][static_cast<uint32_t>(GPU::NbrChunkFormat::Delta16)];
+		const uint64_t N_abs32 = h_nbrListEntries[listIdx][static_cast<uint32_t>(GPU::NbrChunkFormat::Abs32)];
 		N_packed = Sim::CheckedParticleAdd(
 			Sim::CheckedParticleMultiply(
-				N_delta16, sizeof(uint16_t), "GPU SELL packed bytes"),
+				N_delta16, sizeof(uint16_t), "GPU neighbor list packed bytes"),
 			Sim::CheckedParticleMultiply(
-				N_abs32, sizeof(uint32_t), "GPU SELL packed bytes"),
-			"GPU SELL packed bytes");
-		growSELL(d_nbrListDelta16, N_delta16);
-		growSELL(d_nbrListAbs32, N_abs32);
+				N_abs32, sizeof(uint32_t), "GPU neighbor list packed bytes"),
+			"GPU neighbor list packed bytes");
+		nbrListsFit_[listIdx] = N_delta16 <= d_nbrListDelta16.Size() && N_abs32 <= d_nbrListAbs32.Size();
+		const float extraPct = (list == GPU::NbrList::FF) ? extraAllocCapacityPct_ : extraAllocCapacityPct_NonFF_;
+		growList(d_nbrListDelta16, N_delta16, extraPct);
+		growList(d_nbrListAbs32, N_abs32, extraPct);
 	};
 
-	const uint8_t idxDelta16 = static_cast<uint8_t>(GPU::NbrChunkFormat::Delta16);
-	const uint8_t idxAbs32 = static_cast<uint8_t>(GPU::NbrChunkFormat::Abs32);
-	if (N_F_ > 0)
-	{
-		nbrListsFitFF_ =
-			h_totals.N_formatEntriesFF[idxDelta16] <= d_nbrListDelta16FF_.Size() &&
-			h_totals.N_formatEntriesFF[idxAbs32] <= d_nbrListAbs32FF_.Size();
-		applySELLTotals(
-			h_totals.N_formatEntriesFF[idxDelta16], h_totals.N_formatEntriesFF[idxAbs32], h_totals.N_totalFF,
-			d_nbrListDelta16FF_, d_nbrListAbs32FF_, N_totalFF_, N_packedFF_, N_delta16FF_, N_abs32FF_);
-		applySELLTotals(
-			h_totals.N_formatEntriesFB[idxDelta16], h_totals.N_formatEntriesFB[idxAbs32], h_totals.N_totalFB,
-			d_nbrListDelta16FB_, d_nbrListAbs32FB_, N_totalFB_, N_packedFB_, N_delta16FB_, N_abs32FB_);
-		applySELLTotals(
-			h_totals.N_formatEntriesFR[idxDelta16], h_totals.N_formatEntriesFR[idxAbs32], h_totals.N_totalFR,
-			d_nbrListDelta16FR_, d_nbrListAbs32FR_, N_totalFR_, N_packedFR_, N_delta16FR_, N_abs32FR_);
-	}
-	if (N_R_ > 0)
-	{
-		applySELLTotals(
-			h_totals.N_formatEntriesRF[idxDelta16], h_totals.N_formatEntriesRF[idxAbs32], h_totals.N_totalRF,
-			d_nbrListDelta16RF_, d_nbrListAbs32RF_, N_totalRF_, N_packedRF_, N_delta16RF_, N_abs32RF_);
-		applySELLTotals(
-			h_totals.N_formatEntriesRB[idxDelta16], h_totals.N_formatEntriesRB[idxAbs32], h_totals.N_totalRB,
-			d_nbrListDelta16RB_, d_nbrListAbs32RB_, N_totalRB_, N_packedRB_, N_delta16RB_, N_abs32RB_);
-		applySELLTotals(
-			h_totals.N_formatEntriesRR[idxDelta16], h_totals.N_formatEntriesRR[idxAbs32], h_totals.N_totalRR,
-			d_nbrListDelta16RR_, d_nbrListAbs32RR_, N_totalRR_, N_packedRR_, N_delta16RR_, N_abs32RR_);
-	}
+	applyListEntries(GPU::NbrList::FF, d_nbrListDelta16FF_, d_nbrListAbs32FF_, N_packedFF_);
+	applyListEntries(GPU::NbrList::FB, d_nbrListDelta16FB_, d_nbrListAbs32FB_, N_packedFB_);
+	applyListEntries(GPU::NbrList::FR, d_nbrListDelta16FR_, d_nbrListAbs32FR_, N_packedFR_);
+	applyListEntries(GPU::NbrList::RF, d_nbrListDelta16RF_, d_nbrListAbs32RF_, N_packedRF_);
+	applyListEntries(GPU::NbrList::RB, d_nbrListDelta16RB_, d_nbrListAbs32RB_, N_packedRB_);
+	applyListEntries(GPU::NbrList::RR, d_nbrListDelta16RR_, d_nbrListAbs32RR_, N_packedRR_);
 }
 
 void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::Init()
@@ -919,173 +647,132 @@ void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::Construct(const SimParams& 
 	// (the halo stencil cells get slots of their own behind the owned ones)
 	N_queryCellSlots_ = QueryCellSlotCount(cellQueryReach_) * N_cellIdPartitions;
 	be_.EnsureNsSharedScratchCapacity(BuildCompactQueryScratchLayout(
-		N_F, N_R, N_nonEmptyCellsF_, N_nonEmptyCellsR_, N_queryCellSlots_).N_totalBytes);
+		N_nonEmptyCellsF_, N_nonEmptyCellsR_, N_queryCellSlots_).N_totalBytes);
 
 	BuildCellPrefixStartIdx();
 	BuildQueryCellRefCache();
 
 	// the compact cell IDs live in shared scratch and are no longer considered reusable
-	// after construction completes, since later query/finalize phases alias that storage
+	// after construction completes, since later query phases alias that storage
 	cellIdsAvailableForReuse_ = false;
 }
 
-void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::QueryFluidNeighborBlocks(
-	const uint32_t N_ownedF, const uint8_t* particleFlagsF)
+void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::QueryNeighborLists(
+	const SimParams& params, const bool onlyUnfitLists)
 {
-	const NeighborSearch_CompactQueryScratchLayout scratchLayout = BuildCompactQueryScratchLayout(
-		be_.N_F_, be_.N_R_, N_nonEmptyCellsF_, N_nonEmptyCellsR_, N_queryCellSlots_);
+	// distributed steps only build neighbor lists for the owned particles,
+	// plus the first halo layer in DoubleHalo mode, which computes its own pressure accelerations
+	const bool useSelectedFluidCenters = be_.useDistributedStepWork_;
+	const uint32_t N_ownedF = useSelectedFluidCenters ? be_.N_ownedF_ : be_.N_F_;
+	const uint32_t N_ownedR = useSelectedFluidCenters ? be_.N_ownedR_ : be_.N_R_;
+	const uint8_t* const particleFlagsF =
+		(useSelectedFluidCenters && params.distHaloMode == Base::DistHaloMode::DoubleHalo)
+		? be_.d_pressureAccFluidParticleFlags_.Data() : nullptr;
 
-	GPU::MemsetZero(be_.d_nbrListEntriesFF_.Data(), 2, be_.stream_);
-	GPU::Launch_CellLinkedList_Compact_Query_FF(
-		be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
-		d_cellRangeByAny_.Data(),
-		d_sortedParticleIdxF_.Data(),
-		ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellF),
-		N_queryCellSlots_, be_.N_F_, N_ownedF, particleFlagsF,
-		be_.d_nbrListDelta16FF_.Size(), be_.d_nbrListAbs32FF_.Size(), be_.stream_,
-		be_.d_nbrListEntriesFF_.Data(), be_.d_nbrCountFF_.Data(),
-		be_.d_nbrChunkBlockCountFF_.Data(),
-		be_.d_nbrChunkBaseIdxFF_.Data(), be_.d_nbrChunkBaseIdx2FF_.Data(),
-		be_.d_nbrChunkFormatFF_.Data(), be_.d_nbrChunkOffsetsFF_.Data(),
-		be_.d_nbrListDelta16FF_.Data(), be_.d_nbrListAbs32FF_.Data());
+	if (!particlesMatchCurrentCellOrder_)
+	{
+		throw std::runtime_error(
+			"GPU compact CLL query requires particle arrays to match the compact cell ordering");
+	}
+
+	const NeighborSearch_CompactQueryScratchLayout scratchLayout = BuildCompactQueryScratchLayout(
+		N_nonEmptyCellsF_, N_nonEmptyCellsR_, N_queryCellSlots_);
+
+	const auto addList = [&](
+		GPU::NbrQueryList& queryList, const GPU::NbrList list,
+		const uint32_t N_I, const uint32_t N_J,
+		const auto& d_xPosJ, const auto& d_yPosJ, const auto& d_zPosJ,
+		auto& d_nbrCount, auto& d_nbrChunks, auto& d_nbrListDelta16, auto& d_nbrListAbs32)
+	{
+		const uint32_t listIdx = static_cast<uint32_t>(list);
+		if (onlyUnfitLists && be_.nbrListsFit_[listIdx]) { return; }
+
+		uint64_t* const d_listEntries = be_.d_nbrListEntries_.Data() + 2u * listIdx;
+		if (onlyUnfitLists) { GPU::MemsetZero(d_listEntries, 2, be_.stream_); }
+
+		// an absent neighbor species needs no query
+		if (N_J == 0)
+		{
+			GPU::MemsetZero(d_nbrCount.Data(), N_I, be_.stream_);
+			GPU::MemsetZero(d_nbrChunks.Data(), GPU::ChunkNumTotal(N_I), be_.stream_);
+			return;
+		}
+
+		queryList.isActive = true;
+		queryList.xPosJ = d_xPosJ.Data();
+		queryList.yPosJ = d_yPosJ.Data();
+		queryList.zPosJ = d_zPosJ.Data();
+		queryList.capacityDelta16 = d_nbrListDelta16.Size();
+		queryList.capacityAbs32 = d_nbrListAbs32.Size();
+		queryList.listEntries = d_listEntries;
+		queryList.nbrCount = d_nbrCount.Data();
+		queryList.nbrChunks = d_nbrChunks.Data();
+		queryList.nbrListDelta16 = d_nbrListDelta16.Data();
+		queryList.nbrListAbs32 = d_nbrListAbs32.Data();
+	};
+
+	if (be_.N_F_ > 0)
+	{
+		GPU::NbrQueryList listF, listB, listR;
+		addList(listF, GPU::NbrList::FF, be_.N_F_, be_.N_F_,
+			be_.d_xPosF_, be_.d_yPosF_, be_.d_zPosF_,
+			be_.d_nbrCountFF_, be_.d_nbrChunksFF_, be_.d_nbrListDelta16FF_, be_.d_nbrListAbs32FF_);
+		addList(listB, GPU::NbrList::FB, be_.N_F_, be_.N_B_,
+			be_.d_xPosB_, be_.d_yPosB_, be_.d_zPosB_,
+			be_.d_nbrCountFB_, be_.d_nbrChunksFB_, be_.d_nbrListDelta16FB_, be_.d_nbrListAbs32FB_);
+		addList(listR, GPU::NbrList::FR, be_.N_F_, be_.N_R_,
+			be_.d_xPosR_, be_.d_yPosR_, be_.d_zPosR_,
+			be_.d_nbrCountFR_, be_.d_nbrChunksFR_, be_.d_nbrListDelta16FR_, be_.d_nbrListAbs32FR_);
+		if (listF.isActive || listB.isActive || listR.isActive)
+		{
+			GPU::Launch_CellLinkedList_Compact_Query(
+				be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
+				nullptr,
+				d_cellRangeByAny_.Data(), (be_.N_R_ > 0) ? d_cellRangeRByAny_.Data() : nullptr,
+				d_sortedParticleIdxF_.Data(),
+				ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellF),
+				N_queryCellSlots_, be_.N_F_, N_ownedF, particleFlagsF, be_.stream_,
+				listF, listB, listR);
+		}
+	}
+
+	if (be_.N_R_ > 0)
+	{
+		GPU::NbrQueryList listF, listB, listR;
+		addList(listF, GPU::NbrList::RF, be_.N_R_, be_.N_F_,
+			be_.d_xPosF_, be_.d_yPosF_, be_.d_zPosF_,
+			be_.d_nbrCountRF_, be_.d_nbrChunksRF_, be_.d_nbrListDelta16RF_, be_.d_nbrListAbs32RF_);
+		addList(listB, GPU::NbrList::RB, be_.N_R_, be_.N_B_,
+			be_.d_xPosB_, be_.d_yPosB_, be_.d_zPosB_,
+			be_.d_nbrCountRB_, be_.d_nbrChunksRB_, be_.d_nbrListDelta16RB_, be_.d_nbrListAbs32RB_);
+		addList(listR, GPU::NbrList::RR, be_.N_R_, be_.N_R_,
+			be_.d_xPosR_, be_.d_yPosR_, be_.d_zPosR_,
+			be_.d_nbrCountRR_, be_.d_nbrChunksRR_, be_.d_nbrListDelta16RR_, be_.d_nbrListAbs32RR_);
+		if (listF.isActive || listB.isActive || listR.isActive)
+		{
+			GPU::Launch_CellLinkedList_Compact_Query(
+				be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
+				be_.d_bodyIdR_.Data(),
+				d_cellRangeByAny_.Data(), d_cellRangeRByAny_.Data(),
+				d_sortedParticleIdxR_.Data(),
+				ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellR),
+				N_queryCellSlots_, be_.N_R_, N_ownedR, nullptr, be_.stream_,
+				listF, listB, listR);
+		}
+	}
 }
 
 void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::Query_Count(const SimParams& params)
 {
-	// distributed steps only build neighbor lists for the owned particles,
-	// plus the first halo layer in DoubleHalo mode, which computes its own pressure accelerations
-	const bool useSelectedFluidCenters = be_.useDistributedStepWork_;
-	const uint32_t N_ownedF = useSelectedFluidCenters ? be_.N_ownedF_ : be_.N_F_;
-	const uint32_t N_ownedR = useSelectedFluidCenters ? be_.N_ownedR_ : be_.N_R_;
-	const uint8_t* const particleFlagsF =
-		(useSelectedFluidCenters && params.distHaloMode == Base::DistHaloMode::DoubleHalo)
-		? be_.d_pressureAccFluidParticleFlags_.Data() : nullptr;
-
-	if (!particlesMatchCurrentCellOrder_)
-	{
-		throw std::runtime_error(
-			"GPU compact CLL query requires particle arrays to match the compact cell ordering");
-	}
-
-	// (no count reset needed, query overwrites every per-particle count)
-
-	const NeighborSearch_CompactQueryScratchLayout scratchLayout = BuildCompactQueryScratchLayout(
-		be_.N_F_, be_.N_R_, N_nonEmptyCellsF_, N_nonEmptyCellsR_, N_queryCellSlots_);
-
-	if (be_.N_F_ > 0)
-	{
-		QueryFluidNeighborBlocks(N_ownedF, particleFlagsF);
-
-		GPU::Launch_CellLinkedList_Compact_Query_Count_FB_FR(
-			be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
-			be_.d_xPosB_.Data(), be_.d_yPosB_.Data(), be_.d_zPosB_.Data(),
-			be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
-			d_cellRangeByAny_.Data(),
-			d_sortedParticleIdxF_.Data(),
-			ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellF),
-			d_cellRangeRByAny_.Data(),
-			N_queryCellSlots_, be_.N_F_, be_.N_B_, be_.N_R_,
-			N_ownedF, particleFlagsF, be_.stream_,
-			be_.d_nbrCountFB_.Data(), be_.d_nbrCountFR_.Data(),
-			be_.d_nbrChunkMaxCountFB_.Data(),
-			be_.d_nbrChunkMaxCountFR_.Data(),
-			be_.d_nbrChunkBaseIdxFB_.Data(),
-			be_.d_nbrChunkBaseIdxFR_.Data(),
-			be_.d_nbrChunkFormatFB_.Data(),
-			be_.d_nbrChunkFormatFR_.Data());
-	}
-
-	GPU::Launch_CellLinkedList_Compact_Query_Count_RF_RB_RR(
-		be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
-		be_.d_xPosB_.Data(), be_.d_yPosB_.Data(), be_.d_zPosB_.Data(),
-		be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
-		be_.d_bodyIdR_.Data(),
-		d_cellRangeByAny_.Data(),
-		d_sortedParticleIdxR_.Data(),
-		ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellR),
-		d_cellRangeRByAny_.Data(),
-		N_queryCellSlots_, be_.N_F_, be_.N_B_, be_.N_R_, N_ownedR, be_.stream_,
-		be_.d_nbrCountRF_.Data(), be_.d_nbrCountRB_.Data(), be_.d_nbrCountRR_.Data(),
-		be_.d_nbrChunkMaxCountRF_.Data(), be_.d_nbrChunkMaxCountRB_.Data(), be_.d_nbrChunkMaxCountRR_.Data(),
-		be_.d_nbrChunkBaseIdxRF_.Data(), be_.d_nbrChunkBaseIdxRB_.Data(), be_.d_nbrChunkBaseIdxRR_.Data(),
-		be_.d_nbrChunkFormatRF_.Data(), be_.d_nbrChunkFormatRB_.Data(), be_.d_nbrChunkFormatRR_.Data());
+	// (the query stores every list that fits into its buffers right away)
+	GPU::MemsetZero(be_.d_nbrListEntries_.Data(), be_.d_nbrListEntries_.Size(), be_.stream_);
+	QueryNeighborLists(params, false);
 }
 
 void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::Query_Fill(const SimParams& params)
 {
-	// distributed steps only build neighbor lists for the owned particles,
-	// plus the first halo layer in DoubleHalo mode, which computes its own pressure accelerations
-	const bool useSelectedFluidCenters = be_.useDistributedStepWork_;
-	const uint32_t N_ownedF = useSelectedFluidCenters ? be_.N_ownedF_ : be_.N_F_;
-	const uint32_t N_ownedR = useSelectedFluidCenters ? be_.N_ownedR_ : be_.N_R_;
-	const uint8_t* const particleFlagsF =
-		(useSelectedFluidCenters && params.distHaloMode == Base::DistHaloMode::DoubleHalo)
-		? be_.d_pressureAccFluidParticleFlags_.Data() : nullptr;
-
-	if (!particlesMatchCurrentCellOrder_)
-	{
-		throw std::runtime_error(
-			"GPU compact CLL query requires particle arrays to match the compact cell ordering");
-	}
-
-	// reset overflow before filling packed SELL32 lists
-	GPU::MemsetZero(be_.d_nbrOverflowFlag_.Data(), 1, be_.stream_);
-
-	const NeighborSearch_CompactQueryScratchLayout scratchLayout = BuildCompactQueryScratchLayout(
-		be_.N_F_, be_.N_R_, N_nonEmptyCellsF_, N_nonEmptyCellsR_, N_queryCellSlots_);
-
-	if (be_.N_F_ > 0)
-	{
-		// FF lists without enough space were only counted
-		if (!be_.nbrListsFitFF_) { QueryFluidNeighborBlocks(N_ownedF, particleFlagsF); }
-
-		GPU::Launch_CellLinkedList_Compact_Query_Fill_FB_FR(
-			be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
-			be_.d_xPosB_.Data(), be_.d_yPosB_.Data(), be_.d_zPosB_.Data(),
-			be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
-			d_cellRangeByAny_.Data(),
-			d_sortedParticleIdxF_.Data(),
-			ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellF),
-			d_cellRangeRByAny_.Data(),
-			N_queryCellSlots_, be_.N_F_, be_.N_B_, be_.N_R_,
-			N_ownedF, particleFlagsF, be_.stream_,
-			be_.d_nbrChunkMaxCountFB_.Data(),
-			be_.d_nbrChunkMaxCountFR_.Data(),
-			be_.d_nbrChunkOffsetsFB_.Data(),
-			be_.d_nbrChunkOffsetsFR_.Data(),
-			be_.d_nbrChunkBaseIdxFB_.Data(),
-			be_.d_nbrChunkBaseIdxFR_.Data(),
-			be_.d_nbrChunkFormatFB_.Data(),
-			be_.d_nbrChunkFormatFR_.Data(),
-			be_.d_nbrListDelta16FB_.Data(),
-			be_.d_nbrListDelta16FR_.Data(),
-			be_.d_nbrListAbs32FB_.Data(),
-			be_.d_nbrListAbs32FR_.Data(),
-			be_.d_nbrOverflowFlag_.Data());
-	}
-
-	GPU::Launch_CellLinkedList_Compact_Query_Fill_RF_RB_RR(
-		be_.d_xPosF_.Data(), be_.d_yPosF_.Data(), be_.d_zPosF_.Data(),
-		be_.d_xPosB_.Data(), be_.d_yPosB_.Data(), be_.d_zPosB_.Data(),
-		be_.d_xPosR_.Data(), be_.d_yPosR_.Data(), be_.d_zPosR_.Data(),
-		be_.d_bodyIdR_.Data(),
-		d_cellRangeByAny_.Data(),
-		d_sortedParticleIdxR_.Data(),
-		ScratchPtr<uint32_t>(be_.d_nsSharedScratch_, scratchLayout.queryCellRefAnyByCellR),
-		d_cellRangeRByAny_.Data(),
-		N_queryCellSlots_, be_.N_F_, be_.N_B_, be_.N_R_, N_ownedR, be_.stream_,
-		be_.d_nbrChunkMaxCountRF_.Data(), be_.d_nbrChunkMaxCountRB_.Data(), be_.d_nbrChunkMaxCountRR_.Data(),
-		be_.d_nbrChunkOffsetsRF_.Data(), be_.d_nbrChunkOffsetsRB_.Data(), be_.d_nbrChunkOffsetsRR_.Data(),
-		be_.d_nbrChunkBaseIdxRF_.Data(), be_.d_nbrChunkBaseIdxRB_.Data(), be_.d_nbrChunkBaseIdxRR_.Data(),
-		be_.d_nbrChunkFormatRF_.Data(), be_.d_nbrChunkFormatRB_.Data(), be_.d_nbrChunkFormatRR_.Data(),
-		be_.d_nbrListDelta16RF_.Data(), be_.d_nbrListDelta16RB_.Data(), be_.d_nbrListDelta16RR_.Data(),
-		be_.d_nbrListAbs32RF_.Data(), be_.d_nbrListAbs32RB_.Data(), be_.d_nbrListAbs32RR_.Data(),
-		be_.d_nbrOverflowFlag_.Data());
-
-	#if defined(_DEBUG)
-	CheckNbrListErrorFlag(be_.d_nbrOverflowFlag_, be_.stream_,
-		"GPU compact CLL SELL32 fill-query");
-	#endif
+	// lists without enough space were only counted
+	QueryNeighborLists(params, true);
 }
 
 void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::DataReOrder(const SimParams& params)
@@ -1360,7 +1047,6 @@ void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::EnsureStorageAllocation()
 	}
 
 	be_.EnsureNsSharedScratchCapacity(std::max({
-		BuildFinalizeScratchLayout(N_F, N_R).N_totalBytes,
 		BuildCompactBuildScratchLayout(N_F, N_B, N_R).N_totalBytes,
 		GPU::QueryBuildRigidParticleIndicesByBodyScratchBytes(N_R, be_.N_RB_) }));
 }
@@ -1553,7 +1239,7 @@ void NeighborSearch_CellLinkedList_Compact_GPU_CUDA::BuildQueryCellRefCache()
 
 	const NeighborSearch_CompactQueryScratchLayout scratchLayout =
 		BuildCompactQueryScratchLayout(
-			be_.N_F_, be_.N_R_, N_nonEmptyCellsF_, N_nonEmptyCellsR_, N_queryCellSlots_);
+			N_nonEmptyCellsF_, N_nonEmptyCellsR_, N_queryCellSlots_);
 
 	if (N_nonEmptyCellsF_ > 0) // fluid
 	{

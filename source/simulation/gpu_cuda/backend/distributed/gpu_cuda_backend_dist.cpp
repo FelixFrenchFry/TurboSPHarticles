@@ -735,8 +735,8 @@ void SimBackend_GPU_CUDA::ApplyParticleRedistribution(
 		? mutationB->N_retained + payloadsB.N_recv() + payloadsB.N_localHalo()
 		: N_B_;
 	const uint32_t N_finalR = mutationR.N_retained + payloadsR.N_recv() + payloadsR.N_localHalo();
-	const uint32_t N_finalChunksF = GPU::SellChunkNumTotal(N_finalF);
-	const uint32_t N_finalChunksR = GPU::SellChunkNumTotal(N_finalR);
+	const uint32_t N_finalChunksF = GPU::ChunkNumTotal(N_finalF);
+	const uint32_t N_finalChunksR = GPU::ChunkNumTotal(N_finalR);
 	const float extraPct = particleFieldExtraAllocCapacityPct_;
 
 	// reserve all required field capacity before compacting particles in place,
@@ -792,34 +792,15 @@ void SimBackend_GPU_CUDA::ApplyParticleRedistribution(
 	ReserveParticleFieldWithExtra(d_nbrCountFF_, N_finalF, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrCountFB_, N_finalF, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrCountFR_, N_finalF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkBlockCountFF_, N_finalChunksF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountFB_, N_finalChunksF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountFR_, N_finalChunksF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxFF_, N_finalChunksF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxFB_, N_finalChunksF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxFR_, N_finalChunksF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdx2FF_, N_finalChunksF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkFormatFF_, N_finalChunksF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkFormatFB_, N_finalChunksF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkFormatFR_, N_finalChunksF, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsFF_, N_finalChunksF + 1ull, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsFB_, N_finalChunksF + 1ull, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsFR_, N_finalChunksF + 1ull, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunksFF_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunksFB_, N_finalChunksF, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunksFR_, N_finalChunksF, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrCountRF_, N_finalR, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrCountRB_, N_finalR, 0, extraPct, stream_);
 	ReserveParticleFieldWithExtra(d_nbrCountRR_, N_finalR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountRF_, N_finalChunksR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountRB_, N_finalChunksR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkMaxCountRR_, N_finalChunksR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxRF_, N_finalChunksR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxRB_, N_finalChunksR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkBaseIdxRR_, N_finalChunksR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkFormatRF_, N_finalChunksR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkFormatRB_, N_finalChunksR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkFormatRR_, N_finalChunksR, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsRF_, N_finalChunksR + 1ull, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsRB_, N_finalChunksR + 1ull, 0, extraPct, stream_);
-	ReserveParticleFieldWithExtra(d_nbrChunkOffsetsRR_, N_finalChunksR + 1ull, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunksRF_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunksRB_, N_finalChunksR, 0, extraPct, stream_);
+	ReserveParticleFieldWithExtra(d_nbrChunksRR_, N_finalChunksR, 0, extraPct, stream_);
 
 	// compact retained fluid particles into a dense prefix, filling its holes with particles from the old tail
 	GPU::Launch_CompactFluidParticles(
@@ -1453,8 +1434,8 @@ void SimBackend_GPU_CUDA::ApplyLastParticleReOrderToDistributedFluidParticleLoca
 void SimBackend_GPU_CUDA::BuildDistributedSolverChunkIdxs(
 	const bool computeFirstHaloLayerPressAcc)
 {
-	const uint32_t N_chunks = GPU::SellChunkNumTotal(N_F_);
-	const uint32_t N_ownedChunks = GPU::SellChunkNumTotal(N_ownedF_);
+	const uint32_t N_chunks = GPU::ChunkNumTotal(N_F_);
+	const uint32_t N_ownedChunks = GPU::ChunkNumTotal(N_ownedF_);
 	ReserveParticleFieldWithExtra(d_chunkFlagsScratch_, computeFirstHaloLayerPressAcc ? N_chunks : N_ownedChunks,
 		0, particleFieldExtraAllocCapacityPct_, stream_);
 	ReserveParticleFieldWithExtra(d_outerFluidChunkIdxs_, N_ownedChunks, 0, particleFieldExtraAllocCapacityPct_, stream_);

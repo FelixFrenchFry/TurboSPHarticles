@@ -210,7 +210,7 @@ namespace GPU
 		const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 		if (i >= N_localIdxs) { return; }
 
-		chunkFlags[localIdxs[i] / N_SELL_WIDTH] = 1u;
+		chunkFlags[localIdxs[i] / N_CHUNK_WIDTH] = 1u;
 	}
 
 	__global__
@@ -226,7 +226,7 @@ namespace GPU
 
 		const uint32_t localIdx = localIdxs[i];
 		particleFlags[localIdx] = 1u;
-		chunkFlags[localIdx / N_SELL_WIDTH] = 1u;
+		chunkFlags[localIdx / N_CHUNK_WIDTH] = 1u;
 	}
 
 	struct IsMarkedChunk
@@ -1366,8 +1366,8 @@ namespace GPU
 		uint32_t* chunkIdxs,
 		uint32_t& N_chunkIdxs)
 	{
-		const uint32_t N_chunks = (N_F + N_SELL_WIDTH - 1) / N_SELL_WIDTH;
-		const uint32_t N_ownedChunks = (N_ownedF + N_SELL_WIDTH - 1) / N_SELL_WIDTH;
+		const uint32_t N_chunks = (N_F + N_CHUNK_WIDTH - 1) / N_CHUNK_WIDTH;
+		const uint32_t N_ownedChunks = (N_ownedF + N_CHUNK_WIDTH - 1) / N_CHUNK_WIDTH;
 		N_chunkIdxs = 0;
 		if (N_chunks == 0) { return; }
 
@@ -1408,7 +1408,7 @@ namespace GPU
 		uint32_t& N_outerChunkIdxs,
 		uint32_t& N_innerChunkIdxs)
 	{
-		const uint32_t N_ownedChunks = (N_ownedF + N_SELL_WIDTH - 1) / N_SELL_WIDTH;
+		const uint32_t N_ownedChunks = (N_ownedF + N_CHUNK_WIDTH - 1) / N_CHUNK_WIDTH;
 		N_outerChunkIdxs = 0;
 		N_innerChunkIdxs = 0;
 		if (N_ownedChunks == 0) { return; }

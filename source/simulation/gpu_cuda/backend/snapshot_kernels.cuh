@@ -6,6 +6,7 @@
 #include <cuda_runtime.h>
 
 // internal
+#include "common.cuh"
 #include "source/base/enum_hub.h"
 #include "source/simulation/sync/mailboxes_cuda.h"
 
@@ -30,9 +31,7 @@ namespace GPU
 	void Launch_FillFluidParticleNearSurfaceFlags(
 		const float* xPosF, const float* yPosF, const float* zPosF,
 		const uint16_t* nbrCountFF, const uint16_t* nbrCountFB, const uint16_t* nbrCountFR,
-		const uint64_t* nbrChunkOffsetsFF,
-		const uint32_t* nbrChunkBaseIdxFF, const uint32_t* nbrChunkBaseIdx2FF,
-		const uint8_t* nbrChunkFormatFF,
+		const NbrChunk* nbrChunksFF,
 		const uint16_t* nbrListDelta16FF, const uint32_t* nbrListAbs32FF,
 		const uint32_t nbrCountThreshold,
 		const uint32_t N_F,
@@ -42,9 +41,7 @@ namespace GPU
 
 	void Launch_ClassifyExportSurfaceParticles(
 		const uint16_t* nbrCountFF,
-		const uint64_t* nbrChunkOffsetsFF,
-		const uint32_t* nbrChunkBaseIdxFF, const uint32_t* nbrChunkBaseIdx2FF,
-		const uint8_t* nbrChunkFormatFF,
+		const NbrChunk* nbrChunksFF,
 		const uint16_t* nbrListDelta16FF, const uint32_t* nbrListAbs32FF,
 		const uint8_t* nearSurfaceFlags,
 		const uint32_t N_packF,

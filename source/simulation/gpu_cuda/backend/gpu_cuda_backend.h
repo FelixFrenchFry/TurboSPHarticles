@@ -462,38 +462,19 @@ namespace Sim
 		DeviceBuffer<float> d_iBodyInv20RB_, d_iBodyInv21RB_, d_iBodyInv22RB_;
 
 		// neighbor list storage
-		// (neighbor blocks for the FF list, compressed SELL32 for every other one)
-		DeviceBuffer<uint16_t> d_nbrCountFF_; // temporary counts written by count-query
+		// (blocks of 32 distinct neighbors shared by the 32 particles of a chunk, with one neighbor mask per particle)
+		DeviceBuffer<uint16_t> d_nbrCountFF_; // per-particle neighbor counts
 		DeviceBuffer<uint16_t> d_nbrCountFB_;
 		DeviceBuffer<uint16_t> d_nbrCountFR_;
 		DeviceBuffer<uint16_t> d_nbrCountRF_;
 		DeviceBuffer<uint16_t> d_nbrCountRB_;
 		DeviceBuffer<uint16_t> d_nbrCountRR_;
-		DeviceBuffer<uint16_t> d_nbrChunkBlockCountFF_; // per-chunk number of 32-neighbor blocks
-		DeviceBuffer<uint16_t> d_nbrChunkMaxCountFB_; // per-SELL32-chunk max neighbor count (pitch)
-		DeviceBuffer<uint16_t> d_nbrChunkMaxCountFR_;
-		DeviceBuffer<uint16_t> d_nbrChunkMaxCountRF_;
-		DeviceBuffer<uint16_t> d_nbrChunkMaxCountRB_;
-		DeviceBuffer<uint16_t> d_nbrChunkMaxCountRR_;
-		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxFF_; // per-chunk base index used for delta storage
-		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxFB_;
-		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxFR_;
-		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxRF_;
-		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxRB_;
-		DeviceBuffer<uint32_t> d_nbrChunkBaseIdxRR_;
-		DeviceBuffer<uint32_t> d_nbrChunkBaseIdx2FF_; // per-chunk second base index of Delta16 neighbor blocks
-		DeviceBuffer<uint8_t> d_nbrChunkFormatFF_; // per-chunk storage format
-		DeviceBuffer<uint8_t> d_nbrChunkFormatFB_;
-		DeviceBuffer<uint8_t> d_nbrChunkFormatFR_;
-		DeviceBuffer<uint8_t> d_nbrChunkFormatRF_;
-		DeviceBuffer<uint8_t> d_nbrChunkFormatRB_;
-		DeviceBuffer<uint8_t> d_nbrChunkFormatRR_;
-		DeviceBuffer<uint64_t> d_nbrChunkOffsetsFF_; // per-chunk starting index into the selected format buffer
-		DeviceBuffer<uint64_t> d_nbrChunkOffsetsFB_;
-		DeviceBuffer<uint64_t> d_nbrChunkOffsetsFR_;
-		DeviceBuffer<uint64_t> d_nbrChunkOffsetsRF_;
-		DeviceBuffer<uint64_t> d_nbrChunkOffsetsRB_;
-		DeviceBuffer<uint64_t> d_nbrChunkOffsetsRR_;
+		DeviceBuffer<GPU::NbrChunk> d_nbrChunksFF_; // per-chunk storage format, block count, and location in the selected format buffer
+		DeviceBuffer<GPU::NbrChunk> d_nbrChunksFB_;
+		DeviceBuffer<GPU::NbrChunk> d_nbrChunksFR_;
+		DeviceBuffer<GPU::NbrChunk> d_nbrChunksRF_;
+		DeviceBuffer<GPU::NbrChunk> d_nbrChunksRB_;
+		DeviceBuffer<GPU::NbrChunk> d_nbrChunksRR_;
 		DeviceBuffer<uint16_t> d_nbrListDelta16FF_; // contiguous delta16 neighbor storage
 		DeviceBuffer<uint16_t> d_nbrListDelta16FB_;
 		DeviceBuffer<uint16_t> d_nbrListDelta16FR_;
@@ -506,36 +487,18 @@ namespace Sim
 		DeviceBuffer<uint32_t> d_nbrListAbs32RF_;
 		DeviceBuffer<uint32_t> d_nbrListAbs32RB_;
 		DeviceBuffer<uint32_t> d_nbrListAbs32RR_;
-		DeviceBuffer<uint32_t> d_nbrOverflowFlag_; // TODO: use smaller data type?
-		DeviceBuffer<uint64_t> d_nbrListEntriesFF_; // FF list entries per chunk format, indexed by GPU::NbrChunkFormat
-		bool nbrListsFitFF_ = true; // whether the last FF query had space for all lists
-		uint64_t N_totalFF_ = 0; // actual neighbor count sum over all particles
-		uint64_t N_totalFB_ = 0;
-		uint64_t N_totalFR_ = 0;
-		uint64_t N_totalRF_ = 0;
-		uint64_t N_totalRB_ = 0;
-		uint64_t N_totalRR_ = 0;
+		DeviceBuffer<uint64_t> d_nbrListEntries_; // list entries per GPU::NbrList and GPU::NbrChunkFormat
+		bool nbrListsFit_[GPU::N_NBR_LISTS] = {}; // whether the last query had space for each GPU::NbrList
 		uint64_t N_packedFF_ = 0; // total compressed storage length in bytes
 		uint64_t N_packedFB_ = 0;
 		uint64_t N_packedFR_ = 0;
 		uint64_t N_packedRF_ = 0;
 		uint64_t N_packedRB_ = 0;
 		uint64_t N_packedRR_ = 0;
-		uint64_t N_delta16FF_ = 0; // compressed delta16 storage length in refs
-		uint64_t N_delta16FB_ = 0;
-		uint64_t N_delta16FR_ = 0;
-		uint64_t N_delta16RF_ = 0;
-		uint64_t N_delta16RB_ = 0;
-		uint64_t N_delta16RR_ = 0;
-		uint64_t N_abs32FF_ = 0; // compressed abs32 storage length in refs
-		uint64_t N_abs32FB_ = 0;
-		uint64_t N_abs32FR_ = 0;
-		uint64_t N_abs32RF_ = 0;
-		uint64_t N_abs32RB_ = 0;
-		uint64_t N_abs32RR_ = 0;
 
 		const float extraAllocCapacityPct_ = 2.0f; // TODO: fine-tune
-		mutable DeviceBuffer<uint8_t> d_nsSharedScratch_; // shared scratch arena for neighbor search/query/finalize
+		const float extraAllocCapacityPct_NonFF_ = 10.0f; // for every neighbor list but FF
+		mutable DeviceBuffer<uint8_t> d_nsSharedScratch_; // shared scratch arena for neighbor search/query
 		DeviceBuffer<uint8_t> d_scanTempStorage_; // prefix sum / set union temp storage, kept between steps
 
 		// distributed particle redistribution
@@ -796,8 +759,8 @@ namespace Sim
 			(void)CheckedLocalParticleCount(N_newF, "GPU fluid capacity");
 			(void)CheckedLocalParticleCount(N_newB, "GPU boundary capacity");
 
-			const uint32_t N_newChunks = GPU::SellChunkNumTotal(N_newF);
-			const bool needOverflow = d_nbrOverflowFlag_.Size() != 1 || d_nbrListEntriesFF_.Size() != 2;
+			const uint32_t N_newChunks = GPU::ChunkNumTotal(N_newF);
+			const bool needListEntries = d_nbrListEntries_.Size() != 2u * GPU::N_NBR_LISTS;
 			const bool needParticlesF = force || N_newF != N_F_ ||
 				d_idF_.Size() != N_newF ||
 				d_xPosF_.Size() != N_newF || d_yPosF_.Size() != N_newF || d_zPosF_.Size() != N_newF ||
@@ -807,18 +770,12 @@ namespace Sim
 				d_sourceTermF_.Size() != N_newF || d_diagElemF_.Size() != N_newF ||
 				d_pressureF_.Size() != N_newF || d_densityF_.Size() != N_newF ||
 				d_nbrCountFF_.Size() != N_newF || d_nbrCountFB_.Size() != N_newF || d_nbrCountFR_.Size() != N_newF ||
-				d_nbrChunkBlockCountFF_.Size() != N_newChunks || d_nbrChunkMaxCountFB_.Size() != N_newChunks || d_nbrChunkMaxCountFR_.Size() != N_newChunks ||
-				d_nbrChunkBaseIdxFF_.Size() != N_newChunks || d_nbrChunkBaseIdxFB_.Size() != N_newChunks || d_nbrChunkBaseIdxFR_.Size() != N_newChunks ||
-				d_nbrChunkBaseIdx2FF_.Size() != N_newChunks ||
-				d_nbrChunkFormatFF_.Size() != N_newChunks || d_nbrChunkFormatFB_.Size() != N_newChunks || d_nbrChunkFormatFR_.Size() != N_newChunks ||
-				d_nbrChunkOffsetsFF_.Size() != static_cast<uint64_t>(N_newChunks) + 1 ||
-				d_nbrChunkOffsetsFB_.Size() != static_cast<uint64_t>(N_newChunks) + 1 ||
-				d_nbrChunkOffsetsFR_.Size() != static_cast<uint64_t>(N_newChunks) + 1;
+				d_nbrChunksFF_.Size() != N_newChunks || d_nbrChunksFB_.Size() != N_newChunks || d_nbrChunksFR_.Size() != N_newChunks;
 			const bool needParticlesB = force || N_newB != N_B_ ||
 				d_idB_.Size() != N_newB ||
 				d_xPosB_.Size() != N_newB || d_yPosB_.Size() != N_newB || d_zPosB_.Size() != N_newB ||
 				d_volB_.Size() != N_newB || d_psiB_.Size() != N_newB;
-			if (!(needParticlesF || needParticlesB || needOverflow)) { return; }
+			if (!(needParticlesF || needParticlesB || needListEntries)) { return; }
 
 			N_F_ = N_newF;
 			N_B_ = N_newB;
@@ -835,15 +792,8 @@ namespace Sim
 			d_volB_.Resize(N_B_); d_psiB_.Resize(N_B_);
 
 			d_nbrCountFF_.Resize(N_F_); d_nbrCountFB_.Resize(N_F_); d_nbrCountFR_.Resize(N_F_);
-			d_nbrChunkBlockCountFF_.Resize(N_newChunks); d_nbrChunkMaxCountFB_.Resize(N_newChunks); d_nbrChunkMaxCountFR_.Resize(N_newChunks);
-			d_nbrChunkBaseIdxFF_.Resize(N_newChunks); d_nbrChunkBaseIdxFB_.Resize(N_newChunks); d_nbrChunkBaseIdxFR_.Resize(N_newChunks);
-			d_nbrChunkBaseIdx2FF_.Resize(N_newChunks);
-			d_nbrChunkFormatFF_.Resize(N_newChunks); d_nbrChunkFormatFB_.Resize(N_newChunks); d_nbrChunkFormatFR_.Resize(N_newChunks);
-			d_nbrChunkOffsetsFF_.Resize(static_cast<uint64_t>(N_newChunks) + 1);
-			d_nbrChunkOffsetsFB_.Resize(static_cast<uint64_t>(N_newChunks) + 1);
-			d_nbrChunkOffsetsFR_.Resize(static_cast<uint64_t>(N_newChunks) + 1);
-			d_nbrOverflowFlag_.Resize(1);
-			d_nbrListEntriesFF_.Resize(2);
+			d_nbrChunksFF_.Resize(N_newChunks); d_nbrChunksFB_.Resize(N_newChunks); d_nbrChunksFR_.Resize(N_newChunks);
+			d_nbrListEntries_.Resize(2u * GPU::N_NBR_LISTS);
 		}
 
 		void EnsureRigidCapacity(
@@ -880,9 +830,9 @@ namespace Sim
 				d_volR_.Size() != N_newR || d_psiR_.Size() != N_newR ||
 				d_nbrCountRF_.Size() != N_newR || d_nbrCountRB_.Size() != N_newR ||
 				d_nbrCountRR_.Size() != N_newR ||
-				d_nbrChunkOffsetsRF_.Size() != static_cast<uint64_t>(GPU::SellChunkNumTotal(N_newR)) + 1 ||
-				d_nbrChunkOffsetsRB_.Size() != static_cast<uint64_t>(GPU::SellChunkNumTotal(N_newR)) + 1 ||
-				d_nbrChunkOffsetsRR_.Size() != static_cast<uint64_t>(GPU::SellChunkNumTotal(N_newR)) + 1;
+				d_nbrChunksRF_.Size() != GPU::ChunkNumTotal(N_newR) ||
+				d_nbrChunksRB_.Size() != GPU::ChunkNumTotal(N_newR) ||
+				d_nbrChunksRR_.Size() != GPU::ChunkNumTotal(N_newR);
 			if (!(needRigidBodies || needParticlesR)) { return; }
 
 			N_RB_ = N_newRB;
@@ -895,13 +845,8 @@ namespace Sim
 			d_xForceR_.Resize(N_R_); d_yForceR_.Resize(N_R_); d_zForceR_.Resize(N_R_);
 			d_volR_.Resize(N_R_); d_psiR_.Resize(N_R_);
 			d_nbrCountRF_.Resize(N_R_); d_nbrCountRB_.Resize(N_R_); d_nbrCountRR_.Resize(N_R_);
-			const uint32_t N_chunksR = GPU::SellChunkNumTotal(N_R_);
-			d_nbrChunkMaxCountRF_.Resize(N_chunksR); d_nbrChunkMaxCountRB_.Resize(N_chunksR); d_nbrChunkMaxCountRR_.Resize(N_chunksR);
-			d_nbrChunkBaseIdxRF_.Resize(N_chunksR); d_nbrChunkBaseIdxRB_.Resize(N_chunksR); d_nbrChunkBaseIdxRR_.Resize(N_chunksR);
-			d_nbrChunkFormatRF_.Resize(N_chunksR); d_nbrChunkFormatRB_.Resize(N_chunksR); d_nbrChunkFormatRR_.Resize(N_chunksR);
-			d_nbrChunkOffsetsRF_.Resize(static_cast<uint64_t>(N_chunksR) + 1);
-			d_nbrChunkOffsetsRB_.Resize(static_cast<uint64_t>(N_chunksR) + 1);
-			d_nbrChunkOffsetsRR_.Resize(static_cast<uint64_t>(N_chunksR) + 1);
+			const uint32_t N_chunksR = GPU::ChunkNumTotal(N_R_);
+			d_nbrChunksRF_.Resize(N_chunksR); d_nbrChunksRB_.Resize(N_chunksR); d_nbrChunksRR_.Resize(N_chunksR);
 
 			d_idRB_.Resize(N_RB_);
 			d_particleOffsetsR_ByBody_.Resize(static_cast<uint64_t>(N_RB_) + 1);
@@ -929,8 +874,7 @@ namespace Sim
 			if (d_rigidReducePartials_.Size() < N_partials) { d_rigidReducePartials_.Resize(N_partials); }
 		}
 
-		// turns temporary count-query output into compressed SELL32 metadata
-		// and ensures list-storage capacity for the fill-query (and a repeated FF query).
+		// reads back the list sizes of the count-query, then grows the storage of lists that did not fit
 		void FinalizeNeighborLists_Count();
 
 		void EnsureNsSharedScratchCapacity(const uint64_t N_requiredBytes) const

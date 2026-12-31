@@ -112,7 +112,7 @@ namespace Sim
 		void BuildMergedCompactCellRanges();
 		void BuildCellPrefixStartIdx();
 		void BuildQueryCellRefCache();
-		void QueryFluidNeighborBlocks(uint32_t N_ownedF, const uint8_t* particleFlagsF);
+		void QueryNeighborLists(const SimParams& params, bool onlyUnfitLists);
 	};
 
 } // namespace Sim

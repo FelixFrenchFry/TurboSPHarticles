@@ -88,7 +88,9 @@ namespace GPU
 		struct FluidNbrIdxReader
 		{
 			uint32_t lane;
-			FluidNbrBlocks nbrBlocks;
+			NbrChunk nbrChunk;
+			const uint16_t* nbrListDelta16;
+			const uint32_t* nbrListAbs32;
 			mutable uint32_t lastK = 0u;
 			mutable uint32_t block = 0xffffffffu;
 			mutable uint32_t mask = 0u;
@@ -105,10 +107,11 @@ namespace GPU
 				// skip to the k-th neighbor in the neighbor masks
 				while (mask == 0u || lastK < k)
 				{
-					if (mask == 0u) { mask = nbrBlocks.NbrMask(++block, lane); }
+					if (mask == 0u) { mask = nbrChunk.NbrMask(++block, lane, nbrListDelta16, nbrListAbs32); }
 					else { mask &= mask - 1u; lastK++; }
 				}
-				return nbrBlocks.NbrIdx(block, static_cast<uint32_t>(cuda::std::countr_zero(mask)));
+				return nbrChunk.NbrIdx(
+					block, static_cast<uint32_t>(cuda::std::countr_zero(mask)), nbrListDelta16, nbrListAbs32);
 			}
 		};
 
@@ -120,10 +123,7 @@ namespace GPU
 			const uint16_t* __restrict__ nbrCountFF,
 			const uint16_t* __restrict__ nbrCountFB,
 			const uint16_t* __restrict__ nbrCountFR,
-			const uint64_t* __restrict__ nbrChunkOffsetsFF,
-			const uint32_t* __restrict__ nbrChunkBaseIdxFF,
-			const uint32_t* __restrict__ nbrChunkBaseIdx2FF,
-			const uint8_t* __restrict__ nbrChunkFormatFF,
+			const NbrChunk* __restrict__ nbrChunksFF,
 			const uint16_t* __restrict__ nbrListDelta16FF,
 			const uint32_t* __restrict__ nbrListAbs32FF,
 			const uint32_t nbrCountThreshold,
@@ -134,12 +134,9 @@ namespace GPU
 			const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 			if (i >= N_F) { return; }
 
-			const uint32_t chunk = i / N_SELL_WIDTH;
+			const uint32_t chunk = i / N_CHUNK_WIDTH;
 			const FluidNbrIdxReader nbrIdxFF{
-				i % N_SELL_WIDTH, {
-					nbrChunkOffsetsFF[chunk],
-					nbrChunkBaseIdxFF[chunk], nbrChunkBaseIdx2FF[chunk], nbrChunkFormatFF[chunk],
-					nbrListDelta16FF, nbrListAbs32FF } };
+				i % N_CHUNK_WIDTH, nbrChunksFF[chunk], nbrListDelta16FF, nbrListAbs32FF };
 			nearSurfaceFlags[i] = static_cast<uint8_t>(Sim::IsNearSurfaceFluidParticle(
 				i, nbrCountFF[i], nbrCountFB[i], nbrCountFR[i], nbrCountThreshold,
 				xPosF, yPosF, zPosF, nbrIdxFF));
@@ -150,10 +147,7 @@ namespace GPU
 		__global__
 		void K_ClassifyExportSurfaceParticles(
 			const uint16_t* __restrict__ nbrCountFF,
-			const uint64_t* __restrict__ nbrChunkOffsetsFF,
-			const uint32_t* __restrict__ nbrChunkBaseIdxFF,
-			const uint32_t* __restrict__ nbrChunkBaseIdx2FF,
-			const uint8_t* __restrict__ nbrChunkFormatFF,
+			const NbrChunk* __restrict__ nbrChunksFF,
 			const uint16_t* __restrict__ nbrListDelta16FF,
 			const uint32_t* __restrict__ nbrListAbs32FF,
 			const uint8_t* __restrict__ nearSurfaceFlags,
@@ -164,12 +158,9 @@ namespace GPU
 			const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
 			if (i >= N_packF) { return; }
 
-			const uint32_t chunk = i / N_SELL_WIDTH;
+			const uint32_t chunk = i / N_CHUNK_WIDTH;
 			const FluidNbrIdxReader nbrIdxFF{
-				i % N_SELL_WIDTH, {
-					nbrChunkOffsetsFF[chunk],
-					nbrChunkBaseIdxFF[chunk], nbrChunkBaseIdx2FF[chunk], nbrChunkFormatFF[chunk],
-					nbrListDelta16FF, nbrListAbs32FF } };
+				i % N_CHUNK_WIDTH, nbrChunksFF[chunk], nbrListDelta16FF, nbrListAbs32FF };
 			surfaceFlags[i] = static_cast<uint8_t>(Sim::IsExportSurfaceFluidParticle(
 				i, nbrCountFF[i], nearSurfaceFlags, nbrIdxFF));
 		}
@@ -230,9 +221,7 @@ namespace GPU
 	void Launch_FillFluidParticleNearSurfaceFlags(
 		const float* xPosF, const float* yPosF, const float* zPosF,
 		const uint16_t* nbrCountFF, const uint16_t* nbrCountFB, const uint16_t* nbrCountFR,
-		const uint64_t* nbrChunkOffsetsFF,
-		const uint32_t* nbrChunkBaseIdxFF, const uint32_t* nbrChunkBaseIdx2FF,
-		const uint8_t* nbrChunkFormatFF,
+		const NbrChunk* nbrChunksFF,
 		const uint16_t* nbrListDelta16FF, const uint32_t* nbrListAbs32FF,
 		const uint32_t nbrCountThreshold,
 		const uint32_t N_F,
@@ -246,16 +235,14 @@ namespace GPU
 		const uint32_t N_GRID_SIZE = (N_F + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 		K_FillFluidParticleNearSurfaceFlags<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, nbrCountFF, nbrCountFB, nbrCountFR,
-			nbrChunkOffsetsFF, nbrChunkBaseIdxFF, nbrChunkBaseIdx2FF, nbrChunkFormatFF,
+			nbrChunksFF,
 			nbrListDelta16FF, nbrListAbs32FF, nbrCountThreshold, N_F, nearSurfaceFlags);
 		GPU::CheckLastKernel("K_FillFluidParticleNearSurfaceFlags()");
 	}
 
 	void Launch_ClassifyExportSurfaceParticles(
 		const uint16_t* nbrCountFF,
-		const uint64_t* nbrChunkOffsetsFF,
-		const uint32_t* nbrChunkBaseIdxFF, const uint32_t* nbrChunkBaseIdx2FF,
-		const uint8_t* nbrChunkFormatFF,
+		const NbrChunk* nbrChunksFF,
 		const uint16_t* nbrListDelta16FF, const uint32_t* nbrListAbs32FF,
 		const uint8_t* nearSurfaceFlags,
 		const uint32_t N_packF,
@@ -268,7 +255,7 @@ namespace GPU
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_packF + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 		K_ClassifyExportSurfaceParticles<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
-			nbrCountFF, nbrChunkOffsetsFF, nbrChunkBaseIdxFF, nbrChunkBaseIdx2FF, nbrChunkFormatFF,
+			nbrCountFF, nbrChunksFF,
 			nbrListDelta16FF, nbrListAbs32FF, nearSurfaceFlags, N_packF, surfaceFlags);
 		GPU::CheckLastKernel("K_ClassifyExportSurfaceParticles()");
 	}

@@ -5,6 +5,9 @@
 #include <cuda_runtime.h>
 #include <cstdint>
 
+// internal
+#include "common.cuh"
+
 
 
 namespace GPU
@@ -23,10 +26,7 @@ namespace GPU
 
 	struct RigidBoundaryContactNeighbors
 	{
-		const uint16_t* nbrCountRR = nullptr;
-		const uint64_t* nbrChunkOffsetsRR = nullptr;
-		const uint32_t* nbrChunkBaseIdxRR = nullptr;
-		const uint8_t* nbrChunkFormatRR = nullptr;
+		const NbrChunk* nbrChunksRR = nullptr;
 		const uint16_t* nbrListDelta16RR = nullptr;
 		const uint32_t* nbrListAbs32RR = nullptr;
 		const uint16_t* nbrCountRB = nullptr;
@@ -77,10 +77,7 @@ namespace GPU
 		const float* xVelF, const float* yVelF, const float* zVelF,
 		const float* xVelR, const float* yVelR, const float* zVelR,
 		const float* volR,
-		const uint16_t* nbrCountRF,
-		const uint64_t* nbrChunkOffsetsRF,
-		const uint32_t* nbrChunkBaseIdxRF,
-		const uint8_t* nbrChunkFormatRF,
+		const NbrChunk* nbrChunksRF,
 		const uint16_t* nbrListDelta16RF,
 		const uint32_t* nbrListAbs32RF,
 		float particleSizeInvF,
@@ -99,10 +96,7 @@ namespace GPU
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const float* pressureF,
 		const float* psiR,
-		const uint16_t* nbrCountRF,
-		const uint64_t* nbrChunkOffsetsRF,
-		const uint32_t* nbrChunkBaseIdxRF,
-		const uint8_t* nbrChunkFormatRF,
+		const NbrChunk* nbrChunksRF,
 		const uint16_t* nbrListDelta16RF,
 		const uint32_t* nbrListAbs32RF,
 		float particleSizeInvF,
@@ -182,10 +176,7 @@ namespace GPU
 	// counts the rigid neighbors of every boundary particle, returns the number of boundary particles referenced by them
 	// (syncs the stream)
 	uint32_t Launch_CountRigidBoundaryNeighbors(
-		const uint16_t* nbrCountRB,
-		const uint64_t* nbrChunkOffsetsRB,
-		const uint32_t* nbrChunkBaseIdxRB,
-		const uint8_t* nbrChunkFormatRB,
+		const NbrChunk* nbrChunksRB,
 		const uint16_t* nbrListDelta16RB,
 		const uint32_t* nbrListAbs32RB,
 		uint32_t N_R, uint32_t N_B,
@@ -195,9 +186,7 @@ namespace GPU
 
 	void Launch_BuildRigidBoundaryNeighbors(
 		const uint16_t* nbrCountRB,
-		const uint64_t* nbrChunkOffsetsRB,
-		const uint32_t* nbrChunkBaseIdxRB,
-		const uint8_t* nbrChunkFormatRB,
+		const NbrChunk* nbrChunksRB,
 		const uint16_t* nbrListDelta16RB,
 		const uint32_t* nbrListAbs32RB,
 		const uint32_t* countsB, const uint32_t* contactIdxsB,

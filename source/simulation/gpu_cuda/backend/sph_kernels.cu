@@ -155,6 +155,7 @@ namespace GPU
 		None = 0,
 		NonPressureAcceleration,
 		SourceTermAndDiagonalElement,
+		PressureAcceleration,
 		PressureRelaxedJacobi,
 		Count
 	};
@@ -210,7 +211,7 @@ namespace GPU
 	}
 
 	// local index of the fluid particle a solver thread computes, N_F or above for threads without one
-	// (null chunk indices cover the first N_F particles, otherwise only the listed SELL32 chunks, one warp each)
+	// (null chunk indices cover the first N_F particles, otherwise only the listed chunks, one warp each)
 	// (kernels on the SM wave schedule take their tile from it, SMWaveKernel::None keeps the block order)
 	__device__ __forceinline__
 	uint32_t SolverParticleIdx(
@@ -226,50 +227,10 @@ namespace GPU
 
 		const uint32_t thread = blockIdx.x * blockDim.x + threadIdx.x;
 
-		const uint32_t listIdx = thread / N_SELL_WIDTH;
+		const uint32_t listIdx = thread / N_CHUNK_WIDTH;
 		if (listIdx >= N_chunkIdxs) { return N_F; }
 
-		return chunkIdxs[listIdx] * N_SELL_WIDTH + thread % N_SELL_WIDTH;
-	}
-
-	// runs func(fields of a neighbor, whether the lane needs it) for the fluid neighbors of a chunk
-	// (each lane loads one neighbor of a block for the lanes that need it, all 32 have to take part)
-	template <uint32_t N_fields, typename F>
-	__device__ __forceinline__
-	void ComputeForEachNeighbor_FluidBlocks(
-		const uint64_t chunkBase,
-		const uint32_t chunkBaseIdx,
-		const uint32_t chunkBaseIdx2,
-		const uint8_t chunkFormat,
-		const uint32_t lane,
-		const uint32_t blockCount,
-		const uint16_t* __restrict__ nbrListDelta16,
-		const uint32_t* __restrict__ nbrListAbs32,
-		const float* const (&fields)[N_fields],
-		F&& func)
-	{
-		const FluidNbrBlocks nbrBlocks{
-			chunkBase, chunkBaseIdx, chunkBaseIdx2, chunkFormat, nbrListDelta16, nbrListAbs32 };
-		for (uint32_t block = 0; block < blockCount; block++)
-		{
-			uint32_t mask = nbrBlocks.NbrMask(block, lane);
-			const uint32_t j = nbrBlocks.NbrIdx(block, lane);
-			float loaded[N_fields];
-			for (uint32_t f = 0; f < N_fields; f++) { loaded[f] = fields[f][j]; }
-
-			// lanes without neighbors left repeat the exchange until all are done
-			while (__any_sync(0xffffffffu, mask != 0u))
-			{
-				const bool isNbr = mask != 0u;
-				// (shuffles only use the low 5 bits of src, which is 0xffffffff for an empty mask)
-				const uint32_t src = 31u - static_cast<uint32_t>(__clz(mask));
-				mask &= ~(1u << (src % N_SELL_WIDTH));
-
-				float nbr[N_fields];
-				for (uint32_t f = 0; f < N_fields; f++) { nbr[f] = __shfl_sync(0xffffffffu, loaded[f], src); }
-				func(nbr, isNbr);
-			}
-		}
+		return chunkIdxs[listIdx] * N_CHUNK_WIDTH + thread % N_CHUNK_WIDTH;
 	}
 
 	__global__
@@ -285,19 +246,9 @@ namespace GPU
 		const float* __restrict__ zPosR,
 		const float* __restrict__ psiB,
 		const float* __restrict__ psiR,
-		const uint16_t* __restrict__ nbrChunkBlockCountFF,
-		const uint16_t* __restrict__ nbrCountFB,
-		const uint16_t* __restrict__ nbrCountFR,
-		const uint64_t* __restrict__ nbrChunkOffsetsFF,
-		const uint64_t* __restrict__ nbrChunkOffsetsFB,
-		const uint64_t* __restrict__ nbrChunkOffsetsFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFF,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFB,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdx2FF,
-		const uint8_t* __restrict__ nbrChunkFormatFF,
-		const uint8_t* __restrict__ nbrChunkFormatFB,
-		const uint8_t* __restrict__ nbrChunkFormatFR,
+		const NbrChunk* __restrict__ nbrChunksFF,
+		const NbrChunk* __restrict__ nbrChunksFB,
+		const NbrChunk* __restrict__ nbrChunksFR,
 		const uint16_t* __restrict__ nbrListDelta16FF,
 		const uint16_t* __restrict__ nbrListDelta16FB,
 		const uint16_t* __restrict__ nbrListDelta16FR,
@@ -324,25 +275,12 @@ namespace GPU
 
 		float weightSumFF = 0.0f;
 
-		const uint32_t chunk = i / N_SELL_WIDTH;
-		const uint32_t lane = threadIdx.x % N_SELL_WIDTH;
-		const uint64_t baseFF = nbrChunkOffsetsFF[chunk];
-		const uint64_t baseFB = nbrChunkOffsetsFB[chunk];
-		const uint64_t baseFR = nbrChunkOffsetsFR[chunk];
-		const uint32_t baseIdxFF = nbrChunkBaseIdxFF[chunk];
-		const uint32_t baseIdxFB = nbrChunkBaseIdxFB[chunk];
-		const uint32_t baseIdxFR = nbrChunkBaseIdxFR[chunk];
-		const uint8_t formatFF = nbrChunkFormatFF[chunk];
-		const uint8_t formatFB = nbrChunkFormatFB[chunk];
-		const uint8_t formatFR = nbrChunkFormatFR[chunk];
-		const uint32_t baseIdx2FF = nbrChunkBaseIdx2FF[chunk];
-		const uint32_t blockCountFF = static_cast<uint32_t>(nbrChunkBlockCountFF[chunk]);
-		const uint32_t countFB = static_cast<uint32_t>(nbrCountFB[i]);
-		const uint32_t countFR = static_cast<uint32_t>(nbrCountFR[i]);
+		const uint32_t chunk = i / N_CHUNK_WIDTH;
+		const uint32_t lane = threadIdx.x % N_CHUNK_WIDTH;
 
 		// FF density contribution
-		ComputeForEachNeighbor_FluidBlocks(
-			baseFF, baseIdxFF, baseIdx2FF, formatFF, lane, blockCountFF,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFF[chunk], lane,
 			nbrListDelta16FF, nbrListAbs32FF,
 			{ xPosF, yPosF, zPosF },
 			[&](const float (&nbr)[3u], const bool isNbr)
@@ -354,38 +292,40 @@ namespace GPU
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
 				weightSumFF += isNbr ? KernelWeightUnscaled_CubicSpline(distSqu) : 0.0f;
 			});
-		if (!active) { return; }
 
 		// mass scales the whole FF sum
 		float tmp_density = weightSumFF * c_sph.massF;
 
 		// FB density contribution
-		ComputeForEachNeighbor_SELL32(
-			baseFB, baseIdxFB, formatFB, lane, countFB,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFB[chunk], lane,
 			nbrListDelta16FB, nbrListAbs32FB,
-			[&](const uint32_t j)
+			{ xPosB, yPosB, zPosB, psiB },
+			[&](const float (&nbr)[4u], const bool isNbr)
 			{
-				const float dx = xi - xPosB[j];
-				const float dy = yi - yPosB[j];
-				const float dz = zi - zPosB[j];
+				const float dx = xi - nbr[0];
+				const float dy = yi - nbr[1];
+				const float dz = zi - nbr[2];
 
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-				tmp_density = fmaf(psiB[j], KernelWeightUnscaled_CubicSpline(distSqu), tmp_density);
+				tmp_density = fmaf(nbr[3], isNbr ? KernelWeightUnscaled_CubicSpline(distSqu) : 0.0f, tmp_density);
 			});
 
 		// FR density contribution
-		ComputeForEachNeighbor_SELL32(
-			baseFR, baseIdxFR, formatFR, lane, countFR,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFR[chunk], lane,
 			nbrListDelta16FR, nbrListAbs32FR,
-			[&](const uint32_t j)
+			{ xPosR, yPosR, zPosR, psiR },
+			[&](const float (&nbr)[4u], const bool isNbr)
 			{
-				const float dx = xi - xPosR[j];
-				const float dy = yi - yPosR[j];
-				const float dz = zi - zPosR[j];
+				const float dx = xi - nbr[0];
+				const float dy = yi - nbr[1];
+				const float dz = zi - nbr[2];
 
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-				tmp_density = fmaf(psiR[j], KernelWeightUnscaled_CubicSpline(distSqu), tmp_density);
+				tmp_density = fmaf(nbr[3], isNbr ? KernelWeightUnscaled_CubicSpline(distSqu) : 0.0f, tmp_density);
 			});
+		if (!active) { return; }
 
 		// alpha and 1 / size^3 scale the whole sum
 		densityF[i] = tmp_density * c_sph.weightScale;
@@ -411,19 +351,9 @@ namespace GPU
 		const float* __restrict__ densityF,
 		const float* __restrict__ volB,
 		const float* __restrict__ volR,
-		const uint16_t* __restrict__ nbrChunkBlockCountFF,
-		const uint16_t* __restrict__ nbrCountFB,
-		const uint16_t* __restrict__ nbrCountFR,
-		const uint64_t* __restrict__ nbrChunkOffsetsFF,
-		const uint64_t* __restrict__ nbrChunkOffsetsFB,
-		const uint64_t* __restrict__ nbrChunkOffsetsFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFF,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFB,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdx2FF,
-		const uint8_t* __restrict__ nbrChunkFormatFF,
-		const uint8_t* __restrict__ nbrChunkFormatFB,
-		const uint8_t* __restrict__ nbrChunkFormatFR,
+		const NbrChunk* __restrict__ nbrChunksFF,
+		const NbrChunk* __restrict__ nbrChunksFB,
+		const NbrChunk* __restrict__ nbrChunksFR,
 		const uint16_t* __restrict__ nbrListDelta16FF,
 		const uint16_t* __restrict__ nbrListDelta16FB,
 		const uint16_t* __restrict__ nbrListDelta16FR,
@@ -458,25 +388,12 @@ namespace GPU
 		float tmp_yAccViscF = 0.0f;
 		float tmp_zAccViscF = 0.0f;
 
-		const uint32_t chunk = i / N_SELL_WIDTH;
-		const uint32_t lane = threadIdx.x % N_SELL_WIDTH;
-		const uint64_t baseFF = nbrChunkOffsetsFF[chunk];
-		const uint64_t baseFB = nbrChunkOffsetsFB[chunk];
-		const uint64_t baseFR = nbrChunkOffsetsFR[chunk];
-		const uint32_t baseIdxFF = nbrChunkBaseIdxFF[chunk];
-		const uint32_t baseIdxFB = nbrChunkBaseIdxFB[chunk];
-		const uint32_t baseIdxFR = nbrChunkBaseIdxFR[chunk];
-		const uint8_t formatFF = nbrChunkFormatFF[chunk];
-		const uint8_t formatFB = nbrChunkFormatFB[chunk];
-		const uint8_t formatFR = nbrChunkFormatFR[chunk];
-		const uint32_t baseIdx2FF = nbrChunkBaseIdx2FF[chunk];
-		const uint32_t blockCountFF = static_cast<uint32_t>(nbrChunkBlockCountFF[chunk]);
-		const uint32_t countFB = static_cast<uint32_t>(nbrCountFB[i]);
-		const uint32_t countFR = static_cast<uint32_t>(nbrCountFR[i]);
+		const uint32_t chunk = i / N_CHUNK_WIDTH;
+		const uint32_t lane = threadIdx.x % N_CHUNK_WIDTH;
 
 		// FF viscosity acceleration
-		ComputeForEachNeighbor_FluidBlocks(
-			baseFF, baseIdxFF, baseIdx2FF, formatFF, lane, blockCountFF,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFF[chunk], lane,
 			nbrListDelta16FF, nbrListAbs32FF,
 			{ xPosF, yPosF, zPosF, xVelF, yVelF, zVelF, densityF },
 			[&](const float (&nbr)[7u], const bool isNbr)
@@ -501,7 +418,6 @@ namespace GPU
 				tmp_yAccViscF = fmaf(accViscCoeff, dy, tmp_yAccViscF);
 				tmp_zAccViscF = fmaf(accViscCoeff, dz, tmp_zAccViscF);
 			});
-		if (!active) { return; }
 
 		// temp accumulation variables
 		float tmp_xAccViscB = 0.0f;
@@ -509,23 +425,24 @@ namespace GPU
 		float tmp_zAccViscB = 0.0f;
 
 		// FB viscosity acceleration
-		ComputeForEachNeighbor_SELL32(
-			baseFB, baseIdxFB, formatFB, lane, countFB,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFB[chunk], lane,
 			nbrListDelta16FB, nbrListAbs32FB,
-			[&](const uint32_t j)
+			{ xPosB, yPosB, zPosB, volB },
+			[&](const float (&nbr)[4u], const bool isNbr)
 			{
-				const float dx = xi - xPosB[j];
-				const float dy = yi - yPosB[j];
-				const float dz = zi - zPosB[j];
+				const float dx = xi - nbr[0];
+				const float dy = yi - nbr[1];
+				const float dz = zi - nbr[2];
 				const float dvx = vxi;
 				const float dvy = vyi;
 				const float dvz = vzi;
 
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-				const float kgFac = KernelGradientFactorNoMinDist_CubicSpline(distSqu);
+				const float kgFac = isNbr ? KernelGradientFactorNoMinDist_CubicSpline(distSqu) : 0.0f;
 
 				const float dot = fmaf(dvx, dx, fmaf(dvy, dy, dvz * dz));
-				const float accViscCoeff = (volB[j] * dot) / (distSqu + c_sph.sizeSquEps) * kgFac;
+				const float accViscCoeff = (nbr[3] * dot) / (distSqu + c_sph.sizeSquEps) * kgFac;
 
 				tmp_xAccViscB = fmaf(accViscCoeff, dx, tmp_xAccViscB);
 				tmp_yAccViscB = fmaf(accViscCoeff, dy, tmp_yAccViscB);
@@ -533,28 +450,30 @@ namespace GPU
 			});
 
 		// FR viscosity acceleration
-		ComputeForEachNeighbor_SELL32(
-			baseFR, baseIdxFR, formatFR, lane, countFR,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFR[chunk], lane,
 			nbrListDelta16FR, nbrListAbs32FR,
-			[&](const uint32_t j)
+			{ xPosR, yPosR, zPosR, xVelR, yVelR, zVelR, volR },
+			[&](const float (&nbr)[7u], const bool isNbr)
 			{
-				const float dx = xi - xPosR[j];
-				const float dy = yi - yPosR[j];
-				const float dz = zi - zPosR[j];
-				const float dvx = vxi - xVelR[j];
-				const float dvy = vyi - yVelR[j];
-				const float dvz = vzi - zVelR[j];
+				const float dx = xi - nbr[0];
+				const float dy = yi - nbr[1];
+				const float dz = zi - nbr[2];
+				const float dvx = vxi - nbr[3];
+				const float dvy = vyi - nbr[4];
+				const float dvz = vzi - nbr[5];
 
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-				const float kgFac = KernelGradientFactorNoMinDist_CubicSpline(distSqu);
+				const float kgFac = isNbr ? KernelGradientFactorNoMinDist_CubicSpline(distSqu) : 0.0f;
 
 				const float dot = fmaf(dvx, dx, fmaf(dvy, dy, dvz * dz));
-				const float accViscCoeff = (volR[j] * dot) / (distSqu + c_sph.sizeSquEps) * kgFac;
+				const float accViscCoeff = (nbr[6] * dot) / (distSqu + c_sph.sizeSquEps) * kgFac;
 
 				tmp_xAccViscB = fmaf(accViscCoeff, dx, tmp_xAccViscB);
 				tmp_yAccViscB = fmaf(accViscCoeff, dy, tmp_yAccViscB);
 				tmp_zAccViscB = fmaf(accViscCoeff, dz, tmp_zAccViscB);
 			});
+		if (!active) { return; }
 
 		// finalize accelerations, mass scales the whole FF sum
 		// (3D -> factor 2 * (dim + 2))
@@ -596,19 +515,9 @@ namespace GPU
 		const float* __restrict__ densityF,
 		const float* __restrict__ psiB,
 		const float* __restrict__ psiR,
-		const uint16_t* __restrict__ nbrChunkBlockCountFF,
-		const uint16_t* __restrict__ nbrCountFB,
-		const uint16_t* __restrict__ nbrCountFR,
-		const uint64_t* __restrict__ nbrChunkOffsetsFF,
-		const uint64_t* __restrict__ nbrChunkOffsetsFB,
-		const uint64_t* __restrict__ nbrChunkOffsetsFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFF,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFB,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdx2FF,
-		const uint8_t* __restrict__ nbrChunkFormatFF,
-		const uint8_t* __restrict__ nbrChunkFormatFB,
-		const uint8_t* __restrict__ nbrChunkFormatFR,
+		const NbrChunk* __restrict__ nbrChunksFF,
+		const NbrChunk* __restrict__ nbrChunksFB,
+		const NbrChunk* __restrict__ nbrChunksFR,
 		const uint16_t* __restrict__ nbrListDelta16FF,
 		const uint16_t* __restrict__ nbrListDelta16FB,
 		const uint16_t* __restrict__ nbrListDelta16FR,
@@ -644,25 +553,12 @@ namespace GPU
 		float yCTermF = 0.0f;
 		float zCTermF = 0.0f;
 		float gradSquSumF = 0.0f;
-		const uint32_t chunk = i / N_SELL_WIDTH;
-		const uint32_t lane = threadIdx.x % N_SELL_WIDTH;
-		const uint64_t baseFF = nbrChunkOffsetsFF[chunk];
-		const uint64_t baseFB = nbrChunkOffsetsFB[chunk];
-		const uint64_t baseFR = nbrChunkOffsetsFR[chunk];
-		const uint32_t baseIdxFF = nbrChunkBaseIdxFF[chunk];
-		const uint32_t baseIdxFB = nbrChunkBaseIdxFB[chunk];
-		const uint32_t baseIdxFR = nbrChunkBaseIdxFR[chunk];
-		const uint8_t formatFF = nbrChunkFormatFF[chunk];
-		const uint8_t formatFB = nbrChunkFormatFB[chunk];
-		const uint8_t formatFR = nbrChunkFormatFR[chunk];
-		const uint32_t baseIdx2FF = nbrChunkBaseIdx2FF[chunk];
-		const uint32_t blockCountFF = static_cast<uint32_t>(nbrChunkBlockCountFF[chunk]);
-		const uint32_t countFB = static_cast<uint32_t>(nbrCountFB[i]);
-		const uint32_t countFR = static_cast<uint32_t>(nbrCountFR[i]);
+		const uint32_t chunk = i / N_CHUNK_WIDTH;
+		const uint32_t lane = threadIdx.x % N_CHUNK_WIDTH;
 
 		// FF pressure source term and diagonal
-		ComputeForEachNeighbor_FluidBlocks(
-			baseFF, baseIdxFF, baseIdx2FF, formatFF, lane, blockCountFF,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFF[chunk], lane,
 			nbrListDelta16FF, nbrListAbs32FF,
 			{ xPosF, yPosF, zPosF, xVelPredF, yVelPredF, zVelPredF },
 			[&](const float (&nbr)[6u], const bool isNbr)
@@ -688,7 +584,6 @@ namespace GPU
 				// (kgFac * distSqu first keeps the self pair exactly zero)
 				gradSquSumF = fmaf(kgFac, kgFac * distSqu, gradSquSumF);
 			});
-		if (!active) { return; }
 		tmp_sourceTermF *= c_sph.massF;
 
 		// temp accumulation variables for boundary
@@ -698,20 +593,21 @@ namespace GPU
 		float zCTermB = 0.0f;
 
 		// FB pressure source term and diagonal
-		ComputeForEachNeighbor_SELL32(
-			baseFB, baseIdxFB, formatFB, lane, countFB,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFB[chunk], lane,
 			nbrListDelta16FB, nbrListAbs32FB,
-			[&](const uint32_t j)
+			{ xPosB, yPosB, zPosB, psiB },
+			[&](const float (&nbr)[4u], const bool isNbr)
 			{
-				const float dx = xi - xPosB[j];
-				const float dy = yi - yPosB[j];
-				const float dz = zi - zPosB[j];
+				const float dx = xi - nbr[0];
+				const float dy = yi - nbr[1];
+				const float dz = zi - nbr[2];
 				const float dvpx = vpxi;
 				const float dvpy = vpyi;
 				const float dvpz = vpzi;
 
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-				const float kgFacWeighted = psiB[j] * KernelGradientFactorNoMinDist_CubicSpline(distSqu);
+				const float kgFacWeighted = isNbr ? nbr[3] * KernelGradientFactorNoMinDist_CubicSpline(distSqu) : 0.0f;
 
 				const float sourceTerm = fmaf(dvpx, dx, fmaf(dvpy, dy, dvpz * dz));
 				tmp_sourceTermB = fmaf(kgFacWeighted, sourceTerm, tmp_sourceTermB);
@@ -722,20 +618,21 @@ namespace GPU
 			});
 
 		// FR pressure source term and diagonal
-		ComputeForEachNeighbor_SELL32(
-			baseFR, baseIdxFR, formatFR, lane, countFR,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFR[chunk], lane,
 			nbrListDelta16FR, nbrListAbs32FR,
-			[&](const uint32_t j)
+			{ xPosR, yPosR, zPosR, xVelR, yVelR, zVelR, psiR },
+			[&](const float (&nbr)[7u], const bool isNbr)
 			{
-				const float dx = xi - xPosR[j];
-				const float dy = yi - yPosR[j];
-				const float dz = zi - zPosR[j];
-				const float dvpx = vpxi - xVelR[j];
-				const float dvpy = vpyi - yVelR[j];
-				const float dvpz = vpzi - zVelR[j];
+				const float dx = xi - nbr[0];
+				const float dy = yi - nbr[1];
+				const float dz = zi - nbr[2];
+				const float dvpx = vpxi - nbr[3];
+				const float dvpy = vpyi - nbr[4];
+				const float dvpz = vpzi - nbr[5];
 
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-				const float kgFacWeighted = psiR[j] * KernelGradientFactorNoMinDist_CubicSpline(distSqu);
+				const float kgFacWeighted = isNbr ? nbr[6] * KernelGradientFactorNoMinDist_CubicSpline(distSqu) : 0.0f;
 
 				const float sourceTerm = fmaf(dvpx, dx, fmaf(dvpy, dy, dvpz * dz));
 				tmp_sourceTermB = fmaf(kgFacWeighted, sourceTerm, tmp_sourceTermB);
@@ -744,6 +641,7 @@ namespace GPU
 				yCTermB = fmaf(kgFacWeighted, dy, yCTermB);
 				zCTermB = fmaf(kgFacWeighted, dz, zCTermB);
 			});
+		if (!active) { return; }
 
 		// finalize source term
 		const float fin_sourceTermF = c_sph.restDensity - densityF[i] - c_sph.timeStep
@@ -803,19 +701,9 @@ namespace GPU
 		const float* __restrict__ pressureF,
 		const float* __restrict__ psiB,
 		const float* __restrict__ psiR,
-		const uint16_t* __restrict__ nbrChunkBlockCountFF,
-		const uint16_t* __restrict__ nbrCountFB,
-		const uint16_t* __restrict__ nbrCountFR,
-		const uint64_t* __restrict__ nbrChunkOffsetsFF,
-		const uint64_t* __restrict__ nbrChunkOffsetsFB,
-		const uint64_t* __restrict__ nbrChunkOffsetsFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFF,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFB,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdx2FF,
-		const uint8_t* __restrict__ nbrChunkFormatFF,
-		const uint8_t* __restrict__ nbrChunkFormatFB,
-		const uint8_t* __restrict__ nbrChunkFormatFR,
+		const NbrChunk* __restrict__ nbrChunksFF,
+		const NbrChunk* __restrict__ nbrChunksFB,
+		const NbrChunk* __restrict__ nbrChunksFR,
 		const uint16_t* __restrict__ nbrListDelta16FF,
 		const uint16_t* __restrict__ nbrListDelta16FB,
 		const uint16_t* __restrict__ nbrListDelta16FR,
@@ -831,7 +719,7 @@ namespace GPU
 		float* __restrict__ yAccPressF,
 		float* __restrict__ zAccPressF)
 	{
-		uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F, SMWaveKernel::None);
+		uint32_t i = SolverParticleIdx(chunkIdxs, N_chunkIdxs, N_F, SMWaveKernel::PressureAcceleration);
 		const bool active = i < N_F && (particleFlags == nullptr || particleFlags[i] != 0u);
 		if (!__any_sync(0xffffffffu, active)) { return; }
 
@@ -849,25 +737,12 @@ namespace GPU
 		float tmp_xAccPressF = 0.0f;
 		float tmp_yAccPressF = 0.0f;
 		float tmp_zAccPressF = 0.0f;
-		const uint32_t chunk = i / N_SELL_WIDTH;
-		const uint32_t lane = threadIdx.x % N_SELL_WIDTH;
-		const uint64_t baseFF = nbrChunkOffsetsFF[chunk];
-		const uint64_t baseFB = nbrChunkOffsetsFB[chunk];
-		const uint64_t baseFR = nbrChunkOffsetsFR[chunk];
-		const uint32_t baseIdxFF = nbrChunkBaseIdxFF[chunk];
-		const uint32_t baseIdxFB = nbrChunkBaseIdxFB[chunk];
-		const uint32_t baseIdxFR = nbrChunkBaseIdxFR[chunk];
-		const uint8_t formatFF = nbrChunkFormatFF[chunk];
-		const uint8_t formatFB = nbrChunkFormatFB[chunk];
-		const uint8_t formatFR = nbrChunkFormatFR[chunk];
-		const uint32_t baseIdx2FF = nbrChunkBaseIdx2FF[chunk];
-		const uint32_t blockCountFF = static_cast<uint32_t>(nbrChunkBlockCountFF[chunk]);
-		const uint32_t countFB = static_cast<uint32_t>(nbrCountFB[i]);
-		const uint32_t countFR = static_cast<uint32_t>(nbrCountFR[i]);
+		const uint32_t chunk = i / N_CHUNK_WIDTH;
+		const uint32_t lane = threadIdx.x % N_CHUNK_WIDTH;
 
 		// FF pressure acceleration
-		ComputeForEachNeighbor_FluidBlocks(
-			baseFF, baseIdxFF, baseIdx2FF, formatFF, lane, blockCountFF,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFF[chunk], lane,
 			nbrListDelta16FF, nbrListAbs32FF,
 			{ xPosF, yPosF, zPosF, pressureF },
 			[&](const float (&nbr)[4u], const bool isNbr)
@@ -885,7 +760,6 @@ namespace GPU
 				tmp_yAccPressF = fmaf(accCoeffF, dy, tmp_yAccPressF);
 				tmp_zAccPressF = fmaf(accCoeffF, dz, tmp_zAccPressF);
 			});
-		if (!active) { return; }
 
 		// scale the FF sum by massF / restDensity^2, shared by all FF terms
 		tmp_xAccPressF *= c_sph.massF * c_sph.restDensitySquInv;
@@ -893,19 +767,20 @@ namespace GPU
 		tmp_zAccPressF *= c_sph.massF * c_sph.restDensitySquInv;
 
 		// FB pressure acceleration
-		ComputeForEachNeighbor_SELL32(
-			baseFB, baseIdxFB, formatFB, lane, countFB,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFB[chunk], lane,
 			nbrListDelta16FB, nbrListAbs32FB,
-			[&](const uint32_t j)
+			{ xPosB, yPosB, zPosB, psiB },
+			[&](const float (&nbr)[4u], const bool isNbr)
 			{
-				const float dx = xi - xPosB[j];
-				const float dy = yi - yPosB[j];
-				const float dz = zi - zPosB[j];
+				const float dx = xi - nbr[0];
+				const float dy = yi - nbr[1];
+				const float dz = zi - nbr[2];
 
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-				const float kgFac = KernelGradientFactorNoMinDist_CubicSpline(distSqu);
+				const float kgFac = isNbr ? KernelGradientFactorNoMinDist_CubicSpline(distSqu) : 0.0f;
 
-				const float accCoeffB = accCoeffB_i * psiB[j] * kgFac;
+				const float accCoeffB = accCoeffB_i * nbr[3] * kgFac;
 
 				tmp_xAccPressF = fmaf(accCoeffB, dx, tmp_xAccPressF);
 				tmp_yAccPressF = fmaf(accCoeffB, dy, tmp_yAccPressF);
@@ -913,24 +788,26 @@ namespace GPU
 			});
 
 		// FR pressure acceleration
-		ComputeForEachNeighbor_SELL32(
-			baseFR, baseIdxFR, formatFR, lane, countFR,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFR[chunk], lane,
 			nbrListDelta16FR, nbrListAbs32FR,
-			[&](const uint32_t j)
+			{ xPosR, yPosR, zPosR, psiR },
+			[&](const float (&nbr)[4u], const bool isNbr)
 			{
-				const float dx = xi - xPosR[j];
-				const float dy = yi - yPosR[j];
-				const float dz = zi - zPosR[j];
+				const float dx = xi - nbr[0];
+				const float dy = yi - nbr[1];
+				const float dz = zi - nbr[2];
 
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-				const float kgFac = KernelGradientFactorNoMinDist_CubicSpline(distSqu);
+				const float kgFac = isNbr ? KernelGradientFactorNoMinDist_CubicSpline(distSqu) : 0.0f;
 
-				const float accCoeffB = accCoeffB_i * psiR[j] * kgFac;
+				const float accCoeffB = accCoeffB_i * nbr[3] * kgFac;
 
 				tmp_xAccPressF = fmaf(accCoeffB, dx, tmp_xAccPressF);
 				tmp_yAccPressF = fmaf(accCoeffB, dy, tmp_yAccPressF);
 				tmp_zAccPressF = fmaf(accCoeffB, dz, tmp_zAccPressF);
 			});
+		if (!active) { return; }
 
 		// finalize pressure acceleration
 		tmp_xAccPressF *= -1.0f;
@@ -963,19 +840,9 @@ namespace GPU
 		const float* __restrict__ diagElemF,
 		const float* __restrict__ psiB,
 		const float* __restrict__ psiR,
-		const uint16_t* __restrict__ nbrChunkBlockCountFF,
-		const uint16_t* __restrict__ nbrCountFB,
-		const uint16_t* __restrict__ nbrCountFR,
-		const uint64_t* __restrict__ nbrChunkOffsetsFF,
-		const uint64_t* __restrict__ nbrChunkOffsetsFB,
-		const uint64_t* __restrict__ nbrChunkOffsetsFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFF,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFB,
-		const uint32_t* __restrict__ nbrChunkBaseIdxFR,
-		const uint32_t* __restrict__ nbrChunkBaseIdx2FF,
-		const uint8_t* __restrict__ nbrChunkFormatFF,
-		const uint8_t* __restrict__ nbrChunkFormatFB,
-		const uint8_t* __restrict__ nbrChunkFormatFR,
+		const NbrChunk* __restrict__ nbrChunksFF,
+		const NbrChunk* __restrict__ nbrChunksFB,
+		const NbrChunk* __restrict__ nbrChunksFR,
 		const uint16_t* __restrict__ nbrListDelta16FF,
 		const uint16_t* __restrict__ nbrListDelta16FB,
 		const uint16_t* __restrict__ nbrListDelta16FR,
@@ -1012,25 +879,12 @@ namespace GPU
 
 		// temp accumulation variables
 		float tmp_sysVecElem = 0.0f;
-		const uint32_t chunk = i / N_SELL_WIDTH;
-		const uint32_t lane = threadIdx.x % N_SELL_WIDTH;
-		const uint64_t baseFF = nbrChunkOffsetsFF[chunk];
-		const uint64_t baseFB = nbrChunkOffsetsFB[chunk];
-		const uint64_t baseFR = nbrChunkOffsetsFR[chunk];
-		const uint32_t baseIdxFF = nbrChunkBaseIdxFF[chunk];
-		const uint32_t baseIdxFB = nbrChunkBaseIdxFB[chunk];
-		const uint32_t baseIdxFR = nbrChunkBaseIdxFR[chunk];
-		const uint8_t formatFF = nbrChunkFormatFF[chunk];
-		const uint8_t formatFB = nbrChunkFormatFB[chunk];
-		const uint8_t formatFR = nbrChunkFormatFR[chunk];
-		const uint32_t baseIdx2FF = nbrChunkBaseIdx2FF[chunk];
-		const uint32_t blockCountFF = static_cast<uint32_t>(nbrChunkBlockCountFF[chunk]);
-		const uint32_t countFB = active ? static_cast<uint32_t>(nbrCountFB[i]) : 0u;
-		const uint32_t countFR = active ? static_cast<uint32_t>(nbrCountFR[i]) : 0u;
+		const uint32_t chunk = i / N_CHUNK_WIDTH;
+		const uint32_t lane = threadIdx.x % N_CHUNK_WIDTH;
 
 		// FF pressure system vector element
-		ComputeForEachNeighbor_FluidBlocks(
-			baseFF, baseIdxFF, baseIdx2FF, formatFF, lane, blockCountFF,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFF[chunk], lane,
 			nbrListDelta16FF, nbrListAbs32FF,
 			{ xPosF, yPosF, zPosF, xAccPressF, yAccPressF, zAccPressF },
 			[&](const float (&nbr)[6u], const bool isNbr)
@@ -1052,43 +906,50 @@ namespace GPU
 		tmp_sysVecElem *= c_sph.massF;
 
 		// FB pressure system vector element
-		ComputeForEachNeighbor_SELL32(
-			baseFB, baseIdxFB, formatFB, lane, countFB,
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFB[chunk], lane,
 			nbrListDelta16FB, nbrListAbs32FB,
-			[&](const uint32_t j)
+			{ xPosB, yPosB, zPosB, psiB },
+			[&](const float (&nbr)[4u], const bool isNbr)
 			{
-				const float dx = xi - xPosB[j];
-				const float dy = yi - yPosB[j];
-				const float dz = zi - zPosB[j];
+				const float dx = xi - nbr[0];
+				const float dy = yi - nbr[1];
+				const float dz = zi - nbr[2];
 
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-				const float kgFacWeighted = psiB[j] * KernelGradientFactorNoMinDist_CubicSpline(distSqu);
+				const float kgFacWeighted = isNbr ? nbr[3] * KernelGradientFactorNoMinDist_CubicSpline(distSqu) : 0.0f;
 
 				const float dotAccB = fmaf(axi, dx, fmaf(ayi, dy, azi * dz));
 				tmp_sysVecElem = fmaf(kgFacWeighted, dotAccB, tmp_sysVecElem);
 			});
 
 		// FR pressure system vector element
-		ComputeForEachNeighbor_SELL32(
-			baseFR, baseIdxFR, formatFR, lane, countFR,
+		// (rigid positions stand in for missing pressure accelerations, which are not used below)
+		ComputeForEachNeighbor_Blocks(
+			nbrChunksFR[chunk], lane,
 			nbrListDelta16FR, nbrListAbs32FR,
-			[&](const uint32_t j)
 			{
-				const float dx = xi - xPosR[j];
-				const float dy = yi - yPosR[j];
-				const float dz = zi - zPosR[j];
+				xPosR, yPosR, zPosR, psiR,
+				hasAccPressR ? xAccPressR : xPosR,
+				hasAccPressR ? yAccPressR : yPosR,
+				hasAccPressR ? zAccPressR : zPosR },
+			[&](const float (&nbr)[7u], const bool isNbr)
+			{
+				const float dx = xi - nbr[0];
+				const float dy = yi - nbr[1];
+				const float dz = zi - nbr[2];
 
 				const float distSqu = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
-				const float kgFacWeighted = psiR[j] * KernelGradientFactorNoMinDist_CubicSpline(distSqu);
+				const float kgFacWeighted = isNbr ? nbr[3] * KernelGradientFactorNoMinDist_CubicSpline(distSqu) : 0.0f;
 
 				float dapx = axi;
 				float dapy = ayi;
 				float dapz = azi;
 				if (hasAccPressR)
 				{
-					dapx -= xAccPressR[j];
-					dapy -= yAccPressR[j];
-					dapz -= zAccPressR[j];
+					dapx -= nbr[4];
+					dapy -= nbr[5];
+					dapz -= nbr[6];
 				}
 				const float dotAccR = fmaf(dapx, dx, fmaf(dapy, dy, dapz * dz));
 				tmp_sysVecElem = fmaf(kgFacWeighted, dotAccR, tmp_sysVecElem);
@@ -1292,9 +1153,10 @@ namespace GPU
 				"cudaGetSymbolAddress(d_smWaveTileCounters)");
 
 			// largest L1 for the scheduled kernels, and as many tiles per SM and wave as their blocks fit on one SM
-			const std::array<std::pair<SMWaveKernel, const void*>, 3> scheduledKernels{ {
+			const std::array<std::pair<SMWaveKernel, const void*>, 4> scheduledKernels{ {
 				{ SMWaveKernel::NonPressureAcceleration, reinterpret_cast<const void*>(K_NonPressureAcceleration) },
 				{ SMWaveKernel::SourceTermAndDiagonalElement, reinterpret_cast<const void*>(K_SourceTermAndDiagonalElementAndPressureJacobiInit) },
+				{ SMWaveKernel::PressureAcceleration, reinterpret_cast<const void*>(K_PressureAcceleration) },
 				{ SMWaveKernel::PressureRelaxedJacobi, reinterpret_cast<const void*>(K_PressureRelaxedJacobiSolver) } } };
 			std::array<uint32_t, static_cast<uint32_t>(SMWaveKernel::Count)> tilesPerSM{};
 			tilesPerSM.fill(1u);
@@ -1325,19 +1187,9 @@ namespace GPU
 		const float* xPosB, const float* yPosB, const float* zPosB,
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const float* psiB, const float* psiR,
-		const uint16_t* nbrChunkBlockCountFF,
-		const uint16_t* nbrCountFB,
-		const uint16_t* nbrCountFR,
-		const uint64_t* nbrChunkOffsetsFF,
-		const uint64_t* nbrChunkOffsetsFB,
-		const uint64_t* nbrChunkOffsetsFR,
-		const uint32_t* nbrChunkBaseIdxFF,
-		const uint32_t* nbrChunkBaseIdxFB,
-		const uint32_t* nbrChunkBaseIdxFR,
-		const uint32_t* nbrChunkBaseIdx2FF,
-		const uint8_t* nbrChunkFormatFF,
-		const uint8_t* nbrChunkFormatFB,
-		const uint8_t* nbrChunkFormatFR,
+		const NbrChunk* nbrChunksFF,
+		const NbrChunk* nbrChunksFB,
+		const NbrChunk* nbrChunksFR,
 		const uint16_t* nbrListDelta16FF,
 		const uint16_t* nbrListDelta16FB,
 		const uint16_t* nbrListDelta16FR,
@@ -1358,11 +1210,7 @@ namespace GPU
 
 		K_Density<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR, psiB, psiR,
-			nbrChunkBlockCountFF, nbrCountFB, nbrCountFR,
-			nbrChunkOffsetsFF, nbrChunkOffsetsFB, nbrChunkOffsetsFR,
-			nbrChunkBaseIdxFF, nbrChunkBaseIdxFB, nbrChunkBaseIdxFR,
-			nbrChunkBaseIdx2FF,
-			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
+			nbrChunksFF, nbrChunksFB, nbrChunksFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR, N_F, chunkIdxs, N_chunkIdxs, densityF);
 		GPU::CheckLastKernel("K_Density()");
@@ -1376,19 +1224,9 @@ namespace GPU
 		const float* xVelR, const float* yVelR, const float* zVelR,
 		const float* densityF,
 		const float* volB, const float* volR,
-		const uint16_t* nbrChunkBlockCountFF,
-		const uint16_t* nbrCountFB,
-		const uint16_t* nbrCountFR,
-		const uint64_t* nbrChunkOffsetsFF,
-		const uint64_t* nbrChunkOffsetsFB,
-		const uint64_t* nbrChunkOffsetsFR,
-		const uint32_t* nbrChunkBaseIdxFF,
-		const uint32_t* nbrChunkBaseIdxFB,
-		const uint32_t* nbrChunkBaseIdxFR,
-		const uint32_t* nbrChunkBaseIdx2FF,
-		const uint8_t* nbrChunkFormatFF,
-		const uint8_t* nbrChunkFormatFB,
-		const uint8_t* nbrChunkFormatFR,
+		const NbrChunk* nbrChunksFF,
+		const NbrChunk* nbrChunksFB,
+		const NbrChunk* nbrChunksFR,
 		const uint16_t* nbrListDelta16FF,
 		const uint16_t* nbrListDelta16FB,
 		const uint16_t* nbrListDelta16FR,
@@ -1411,11 +1249,7 @@ namespace GPU
 		K_NonPressureAcceleration<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
 			xVelF, yVelF, zVelF, xVelR, yVelR, zVelR, densityF, volB, volR,
-			nbrChunkBlockCountFF, nbrCountFB, nbrCountFR,
-			nbrChunkOffsetsFF, nbrChunkOffsetsFB, nbrChunkOffsetsFR,
-			nbrChunkBaseIdxFF, nbrChunkBaseIdxFB, nbrChunkBaseIdxFR,
-			nbrChunkBaseIdx2FF,
-			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
+			nbrChunksFF, nbrChunksFB, nbrChunksFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
 			N_F, chunkIdxs, N_chunkIdxs, xVelPredF, yVelPredF, zVelPredF);
@@ -1430,19 +1264,9 @@ namespace GPU
 		const float* xVelR, const float* yVelR, const float* zVelR,
 		const float* densityF,
 		const float* psiB, const float* psiR,
-		const uint16_t* nbrChunkBlockCountFF,
-		const uint16_t* nbrCountFB,
-		const uint16_t* nbrCountFR,
-		const uint64_t* nbrChunkOffsetsFF,
-		const uint64_t* nbrChunkOffsetsFB,
-		const uint64_t* nbrChunkOffsetsFR,
-		const uint32_t* nbrChunkBaseIdxFF,
-		const uint32_t* nbrChunkBaseIdxFB,
-		const uint32_t* nbrChunkBaseIdxFR,
-		const uint32_t* nbrChunkBaseIdx2FF,
-		const uint8_t* nbrChunkFormatFF,
-		const uint8_t* nbrChunkFormatFB,
-		const uint8_t* nbrChunkFormatFR,
+		const NbrChunk* nbrChunksFF,
+		const NbrChunk* nbrChunksFB,
+		const NbrChunk* nbrChunksFR,
 		const uint16_t* nbrListDelta16FF,
 		const uint16_t* nbrListDelta16FB,
 		const uint16_t* nbrListDelta16FR,
@@ -1467,11 +1291,7 @@ namespace GPU
 		K_SourceTermAndDiagonalElementAndPressureJacobiInit<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
 			xVelPredF, yVelPredF, zVelPredF, xVelR, yVelR, zVelR, densityF, psiB, psiR,
-			nbrChunkBlockCountFF, nbrCountFB, nbrCountFR,
-			nbrChunkOffsetsFF, nbrChunkOffsetsFB, nbrChunkOffsetsFR,
-			nbrChunkBaseIdxFF, nbrChunkBaseIdxFB, nbrChunkBaseIdxFR,
-			nbrChunkBaseIdx2FF,
-			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
+			nbrChunksFF, nbrChunksFB, nbrChunksFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
 			N_F, chunkIdxs, N_chunkIdxs, sourceTermF, diagElemF, pressureF);
@@ -1484,19 +1304,9 @@ namespace GPU
 		const float* xPosR, const float* yPosR, const float* zPosR,
 		const float* pressureF,
 		const float* psiB, const float* psiR,
-		const uint16_t* nbrChunkBlockCountFF,
-		const uint16_t* nbrCountFB,
-		const uint16_t* nbrCountFR,
-		const uint64_t* nbrChunkOffsetsFF,
-		const uint64_t* nbrChunkOffsetsFB,
-		const uint64_t* nbrChunkOffsetsFR,
-		const uint32_t* nbrChunkBaseIdxFF,
-		const uint32_t* nbrChunkBaseIdxFB,
-		const uint32_t* nbrChunkBaseIdxFR,
-		const uint32_t* nbrChunkBaseIdx2FF,
-		const uint8_t* nbrChunkFormatFF,
-		const uint8_t* nbrChunkFormatFB,
-		const uint8_t* nbrChunkFormatFR,
+		const NbrChunk* nbrChunksFF,
+		const NbrChunk* nbrChunksFB,
+		const NbrChunk* nbrChunksFR,
 		const uint16_t* nbrListDelta16FF,
 		const uint16_t* nbrListDelta16FB,
 		const uint16_t* nbrListDelta16FR,
@@ -1518,13 +1328,10 @@ namespace GPU
 		const uint32_t N_BLOCK_SIZE = N_DEFAULT_BLOCK_SIZE;
 		const uint32_t N_GRID_SIZE = (N_threads + N_BLOCK_SIZE - 1) / N_BLOCK_SIZE;
 
+		PrepareSMWaveLaunch(chunkIdxs, stream);
 		K_PressureAcceleration<<<N_GRID_SIZE, N_BLOCK_SIZE, 0, stream>>>(
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR, pressureF, psiB, psiR,
-			nbrChunkBlockCountFF, nbrCountFB, nbrCountFR,
-			nbrChunkOffsetsFF, nbrChunkOffsetsFB, nbrChunkOffsetsFR,
-			nbrChunkBaseIdxFF, nbrChunkBaseIdxFB, nbrChunkBaseIdxFR,
-			nbrChunkBaseIdx2FF,
-			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
+			nbrChunksFF, nbrChunksFB, nbrChunksFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR,
 			N_F, chunkIdxs, N_chunkIdxs, particleFlags, xAccPressF, yAccPressF, zAccPressF);
@@ -1540,19 +1347,9 @@ namespace GPU
 		const float* sourceTermF,
 		const float* diagElemF,
 		const float* psiB, const float* psiR,
-		const uint16_t* nbrChunkBlockCountFF,
-		const uint16_t* nbrCountFB,
-		const uint16_t* nbrCountFR,
-		const uint64_t* nbrChunkOffsetsFF,
-		const uint64_t* nbrChunkOffsetsFB,
-		const uint64_t* nbrChunkOffsetsFR,
-		const uint32_t* nbrChunkBaseIdxFF,
-		const uint32_t* nbrChunkBaseIdxFB,
-		const uint32_t* nbrChunkBaseIdxFR,
-		const uint32_t* nbrChunkBaseIdx2FF,
-		const uint8_t* nbrChunkFormatFF,
-		const uint8_t* nbrChunkFormatFB,
-		const uint8_t* nbrChunkFormatFR,
+		const NbrChunk* nbrChunksFF,
+		const NbrChunk* nbrChunksFB,
+		const NbrChunk* nbrChunksFR,
 		const uint16_t* nbrListDelta16FF,
 		const uint16_t* nbrListDelta16FB,
 		const uint16_t* nbrListDelta16FR,
@@ -1584,11 +1381,7 @@ namespace GPU
 			xPosF, yPosF, zPosF, xPosB, yPosB, zPosB, xPosR, yPosR, zPosR,
 			xAccPressF, yAccPressF, zAccPressF, xAccPressR, yAccPressR, zAccPressR,
 			sourceTermF, diagElemF, psiB, psiR,
-			nbrChunkBlockCountFF, nbrCountFB, nbrCountFR,
-			nbrChunkOffsetsFF, nbrChunkOffsetsFB, nbrChunkOffsetsFR,
-			nbrChunkBaseIdxFF, nbrChunkBaseIdxFB, nbrChunkBaseIdxFR,
-			nbrChunkBaseIdx2FF,
-			nbrChunkFormatFF, nbrChunkFormatFB, nbrChunkFormatFR,
+			nbrChunksFF, nbrChunksFB, nbrChunksFR,
 			nbrListDelta16FF, nbrListDelta16FB, nbrListDelta16FR,
 			nbrListAbs32FF, nbrListAbs32FB, nbrListAbs32FR, N_F, chunkIdxs, N_chunkIdxs, pressureF, partialErrorSums, computeErrors);
 		GPU::CheckLastKernel("K_PressureRelaxedJacobiSolver()");

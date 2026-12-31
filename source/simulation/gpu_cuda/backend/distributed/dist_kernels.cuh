@@ -486,7 +486,7 @@ namespace GPU
 		// destinations
 		uint8_t* flags);
 
-	// flags the owned particles plus the listed halo particles, and lists the SELL32 chunks holding any of them, ascending
+	// flags the owned particles plus the listed halo particles, and lists the chunks holding any of them, ascending
 	void Launch_BuildPressureAccelerationChunkIdxs(
 		const uint32_t* haloLocalIdxs,
 		uint32_t N_haloLocalIdxs,
@@ -500,7 +500,7 @@ namespace GPU
 		uint32_t* chunkIdxs,
 		uint32_t& N_chunkIdxs);
 
-	// splits the owned SELL32 chunks into those holding at least one outer particle and the rest, both ascending
+	// splits the owned chunks into those holding at least one outer particle and the rest, both ascending
 	void Launch_BuildDistributedSolverChunkIdxs(
 		const uint32_t* outerLocalIdxs,
 		uint32_t N_outerLocalIdxs,
