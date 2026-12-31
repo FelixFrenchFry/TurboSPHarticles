@@ -64,7 +64,7 @@
   "exportEnabled": true,
   "saveFinalState": false,
   "exportDir": "EEAAO25",
-  "exportInterval": 125,
+  "exportInterval": 250,
   "exportFullStep": -1,
   "checkpointTime": 0,
   "surfaceNbrCountRatio": 0.67,

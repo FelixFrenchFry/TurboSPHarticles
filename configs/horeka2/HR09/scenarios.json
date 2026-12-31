@@ -7,9 +7,9 @@
         "uDir": [ 1.0, 0.0, 0.0 ],
         "vDir": [ 0.0, 1.0, 0.0 ],
         "wDir": [ 0.0, 0.0, 1.0 ],
-        "uLen": 124.2,
-        "vLen": 40.5,
-        "wLen": 40.5
+        "uLen": 125.1,
+        "vLen": 54.0,
+        "wLen": 54.0
       },
       "fluid": {
         "origin": [ 0.0, 0.0, 0.0 ],
@@ -18,14 +18,14 @@
         "wDir": [ 0.0, 0.0, 1.0 ],
         "uLen": 121.5,
         "vLen": 5.4,
-        "wLen": 40.5
+        "wLen": 54.0
       },
       "rigidBodies": [
         {
           "model": "AirbusA350900",
           "modelTargetExtent": 27.0,
           "rigidBody": {
-            "centerOfPosition": [ 18.0, 7.1685, 20.25 ],
+            "centerOfPosition": [ 18.0, 7.1685, 27.0 ],
             "yawDeg": 180.0,
             "pitchDeg": -3.0,
             "rollDeg": 0.0
@@ -36,9 +36,9 @@
         },
         {
           "model": "WaveWall",
-          "modelTargetExtent": 40.52,
+          "modelTargetExtent": 54.02,
           "rigidBody": {
-            "centerOfPosition": [ 122.80488, 20.25, 20.25 ],
+            "centerOfPosition": [ 123.23796, 27.0, 27.0 ],
             "yawDeg": 90.0,
             "pitchDeg": 0.0,
             "rollDeg": 0.0
