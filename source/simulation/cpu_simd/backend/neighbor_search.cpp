@@ -164,20 +164,6 @@ namespace
 		return (v < static_cast<float>(i)) ? (i - 1) : i;
 	}
 
-	inline uint32_t ValidLaneMask_SIMD(
-		const uint32_t begin,
-		const uint32_t end) noexcept
-	{
-		uint32_t mask = 0u;
-
-		for (uint32_t i = begin; i < end; i++)
-		{
-			mask |= (1u << (i - begin));
-		}
-
-		return mask;
-	}
-
 	// merges the overlapping and adjacent ranges that query stencils leave behind
 	// (the merged range covers the same particles as the ranges it replaces)
 	template<typename TCellRanges>
@@ -1245,7 +1231,76 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::GatherChunkQueryRanges(
 	MergeCellRanges(rangesR);
 }
 
-void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query_Count(const SimParams& params)
+template <bool EXCLUDE_OWN_BODY>
+ChunkedDictNeighborResult NeighborSearch_CellLinkedList_Compact_CPU_SIMD::ListChunkNeighbors(
+	const CPU::Float32xSIMD xi, const CPU::Float32xSIMD yi, const CPU::Float32xSIMD zi, const CPU::UInt32xSIMD bodyIdi,
+	const float* RESTRICT xPosJ, const float* RESTRICT yPosJ, const float* RESTRICT zPosJ, const uint32_t* RESTRICT bodyIdJ,
+	const float kernelRadiusSqu,
+	const boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& ranges,
+	ChunkNeighborScratch& scratch)
+{
+	uint32_t N_candidates = 0;
+	for (const CellRange& cellRange : ranges) { N_candidates += cellRange.end - cellRange.begin; }
+	Base::ResizeGrowScratchVector(scratch.distinct, N_candidates);
+	Base::ResizeGrowScratchVector(scratch.distinctLaneMasks, N_candidates);
+	uint32_t* RESTRICT distinct = scratch.distinct.data();
+	uint32_t* RESTRICT distinctLaneMasks = scratch.distinctLaneMasks.data();
+
+	// branch-free pass, every candidate is written to the next slot and only a hit keeps it
+	const CPU::Float32xSIMD kernelRadiusSquV = CPU::SetFloat32xSIMD(kernelRadiusSqu);
+	uint32_t N_distinct = 0;
+	for (const CellRange& cellRange : ranges)
+	{
+		for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
+		{
+			const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosJ[l]);
+			const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosJ[l]);
+			const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosJ[l]);
+			const CPU::Float32xSIMD dx = xi - xj;
+			const CPU::Float32xSIMD dy = yi - yj;
+			const CPU::Float32xSIMD dz = zi - zj;
+			const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
+				xsimd::fma(dy, dy, dz * dz));
+			CPU::Mask32xSIMD hit = distSqu <= kernelRadiusSquV;
+			if constexpr (EXCLUDE_OWN_BODY)
+			{
+				hit = hit & CPU::SelectMask32xSIMD(CPU::SetUInt32xSIMD(bodyIdJ[l]) != bodyIdi);
+			}
+
+			const uint32_t hitLanes = CPU::MaskBits32xSIMD(hit);
+			distinct[N_distinct] = l;
+			distinctLaneMasks[N_distinct] = hitLanes;
+			N_distinct += (hitLanes != 0u) ? 1u : 0u;
+		}
+	}
+
+	// bit of each SIMD lane in a lane mask
+	alignas(CPU::N_SIMD_ALIGNMENT) static constexpr std::array<uint32_t, CPU::N_SIMD_WIDTH> laneBits = []()
+	{
+		std::array<uint32_t, CPU::N_SIMD_WIDTH> bits{};
+		for (uint32_t lane = 0; lane < CPU::N_SIMD_WIDTH; lane++) { bits[lane] = 1u << lane; }
+		return bits;
+	}();
+	const CPU::UInt32xSIMD laneBitsV = CPU::LoadUInt32xSIMD(laneBits.data());
+	const CPU::UInt32xSIMD zeroU = CPU::SetUInt32xSIMD(0u);
+
+	// counts and index range from the kept slots
+	CPU::UInt32xSIMD counts = zeroU;
+	uint32_t minRef = std::numeric_limits<uint32_t>::max();
+	uint32_t maxRef = 0;
+	for (uint32_t n = 0; n < N_distinct; n++)
+	{
+		minRef = std::min(minRef, distinct[n]);
+		maxRef = std::max(maxRef, distinct[n]);
+		counts = CPU::AddMaskedOneUInt32xSIMD(counts, CPU::SelectMask32xSIMD(
+			(CPU::SetUInt32xSIMD(distinctLaneMasks[n]) & laneBitsV) != zeroU));
+	}
+	counts.store_unaligned(scratch.counts);
+
+	return { scratch.counts, minRef, maxRef, N_distinct, distinct, distinctLaneMasks };
+}
+
+void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query(const SimParams& params)
 {
 	{
 		const float kernelRadiusSqu = params.kernelRadiusSqu;
@@ -1253,7 +1308,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query_Count(const SimParams
 		const uint32_t N_R = be_.N_R_;
 		if (N_F == 0 && N_R == 0)
 		{
-			be_.neighborList_->PrepareFluidCountWrite(true);
+			be_.neighborList_->PrepareQueryWrite(true);
 			return;
 		}
 
@@ -1275,34 +1330,15 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query_Count(const SimParams
 		const uint32_t N_chunks = useSelectedFluidCenters
 			? static_cast<uint32_t>(be_.pressureAccChunkIdxs_.size())
 			: N_totalChunks;
-		const CPU::Float32xSIMD kernelRadiusSquV = CPU::SetFloat32xSIMD(kernelRadiusSqu);
-
-		// bit of each SIMD lane in a lane mask
-		alignas(CPU::N_SIMD_ALIGNMENT) uint32_t laneBits[CPU::N_SIMD_WIDTH]{};
-		for (uint32_t lane = 0; lane < CPU::N_SIMD_WIDTH; lane++)
-		{
-			laneBits[lane] = 1u << lane;
-		}
-		const CPU::UInt32xSIMD laneBitsV = CPU::LoadUInt32xSIMD(laneBits);
-		const CPU::UInt32xSIMD zeroU = CPU::SetUInt32xSIMD(0u);
 
 		// the distributed chunk indices are unique and ascending, a full list spans every chunk
-		be_.neighborList_->PrepareFluidCountWrite(N_chunks == N_totalChunks);
+		be_.neighborList_->PrepareQueryWrite(N_chunks == N_totalChunks);
 
 		tbb::parallel_for(
 			tbb::blocked_range<uint32_t>(0, N_chunks),
 			[&](const tbb::blocked_range<uint32_t>& range)
 			{
 				auto& queryMetaScratch = queryMetaScratch_.local();
-				const float* const RESTRICT xPosNbrF = xPosF;
-				const float* const RESTRICT yPosNbrF = yPosF;
-				const float* const RESTRICT zPosNbrF = zPosF;
-				const float* const RESTRICT xPosNbrB = xPosB;
-				const float* const RESTRICT yPosNbrB = yPosB;
-				const float* const RESTRICT zPosNbrB = zPosB;
-				const float* const RESTRICT xPosNbrR = xPosR;
-				const float* const RESTRICT yPosNbrR = yPosR;
-				const float* const RESTRICT zPosNbrR = zPosR;
 				auto& rangesF = queryMetaScratch.rangesF;
 				auto& rangesB = queryMetaScratch.rangesB;
 				auto& rangesR = queryMetaScratch.rangesR;
@@ -1326,154 +1362,19 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query_Count(const SimParams
 						validLanes, CPU::LoadFloat32xSIMDPartial(yPosF, begin, end), farV);
 					const CPU::Float32xSIMD zi = CPU::SelectFloat32xSIMD(
 						validLanes, CPU::LoadFloat32xSIMDPartial(zPosF, begin, end), farV);
-					CPU::UInt32xSIMD cntFF = CPU::SetUInt32xSIMD(0u);
-					CPU::UInt32xSIMD cntFB = CPU::SetUInt32xSIMD(0u);
-					CPU::UInt32xSIMD cntFR = CPU::SetUInt32xSIMD(0u);
-					uint32_t minRefFF = std::numeric_limits<uint32_t>::max();
-					uint32_t minRefFB = std::numeric_limits<uint32_t>::max();
-					uint32_t minRefFR = std::numeric_limits<uint32_t>::max();
-					uint32_t maxRefFF = 0;
-					uint32_t maxRefFB = 0;
-					uint32_t maxRefFR = 0;
-					uint32_t N_distinctFF = 0;
-					// (one spare slot takes the candidates written past a full dictionary)
-					uint32_t distinctFF[N_SELL_DICT_SIZE_MAX + 1];
-					uint32_t distinctLaneMasksFF[N_SELL_DICT_SIZE_MAX + 1];
 
 					GatherChunkQueryRanges(begin, end, cellIdF_, xPosF, yPosF, zPosF, rangesF, rangesB, rangesR);
 
-					// FF count neighbors
-					// (with the lanes of each distinct neighbor, the neighbor list writes dict chunks right away)
-					// branch-free pass, every candidate is written to the next slot and only a hit keeps it
-					for (const CellRange& cellRange : rangesF)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosNbrF[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosNbrF[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosNbrF[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const CPU::Mask32xSIMD hit = distSqu <= kernelRadiusSquV;
-
-							const uint32_t hitLanes = CPU::MaskBits32xSIMD(hit);
-							const uint32_t slot = std::min(N_distinctFF, N_SELL_DICT_SIZE_MAX);
-							distinctFF[slot] = l;
-							distinctLaneMasksFF[slot] = hitLanes;
-							N_distinctFF += (hitLanes != 0u) ? 1u : 0u;
-						}
-					}
-
-					// counts and index range from the kept slots, unless the dictionary overflowed
-					if (N_distinctFF <= N_SELL_DICT_SIZE_MAX)
-					{
-						for (uint32_t n = 0; n < N_distinctFF; n++)
-						{
-							minRefFF = std::min(minRefFF, distinctFF[n]);
-							maxRefFF = std::max(maxRefFF, distinctFF[n]);
-							cntFF = CPU::AddMaskedOneUInt32xSIMD(cntFF, CPU::SelectMask32xSIMD(
-								(CPU::SetUInt32xSIMD(distinctLaneMasksFF[n]) & laneBitsV) != zeroU));
-						}
-					}
-					else
-					{
-						// overflowed dictionaries count every candidate
-						N_distinctFF = 0;
-						for (const CellRange& cellRange : rangesF)
-						{
-							for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-							{
-								const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosNbrF[l]);
-								const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosNbrF[l]);
-								const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosNbrF[l]);
-								const CPU::Float32xSIMD dx = xi - xj;
-								const CPU::Float32xSIMD dy = yi - yj;
-								const CPU::Float32xSIMD dz = zi - zj;
-								const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-									xsimd::fma(dy, dy, dz * dz));
-								const CPU::Mask32xSIMD hit = distSqu <= kernelRadiusSquV;
-
-								const uint32_t hitLanes = CPU::MaskBits32xSIMD(hit);
-								if (hitLanes != 0u)
-								{
-									minRefFF = std::min(minRefFF, l);
-									maxRefFF = std::max(maxRefFF, l);
-									if (N_distinctFF < N_SELL_DICT_SIZE_MAX)
-									{
-										distinctFF[N_distinctFF] = l;
-									}
-									N_distinctFF++;
-								}
-
-								cntFF = CPU::AddMaskedOneUInt32xSIMD(cntFF, hit);
-							}
-						}
-					}
-
-					// FB count neighbors
-					for (const CellRange& cellRange : rangesB)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosNbrB[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosNbrB[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosNbrB[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const CPU::Mask32xSIMD hit = distSqu <= kernelRadiusSquV;
-
-							if (CPU::MaskBits32xSIMD(hit) != 0u)
-							{
-								minRefFB = std::min(minRefFB, l);
-								maxRefFB = std::max(maxRefFB, l);
-							}
-
-							cntFB = CPU::AddMaskedOneUInt32xSIMD(cntFB, hit);
-						}
-					}
-
-					// FR count neighbors
-					for (const CellRange& cellRange : rangesR)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosNbrR[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosNbrR[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosNbrR[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const CPU::Mask32xSIMD hit = distSqu <= kernelRadiusSquV;
-							if (CPU::MaskBits32xSIMD(hit) != 0u)
-							{
-								minRefFR = std::min(minRefFR, l);
-								maxRefFR = std::max(maxRefFR, l);
-							}
-							cntFR = CPU::AddMaskedOneUInt32xSIMD(cntFR, hit);
-						}
-					}
-
-					// commit final neighbor counts to backend storage
-					alignas(CPU::N_SIMD_ALIGNMENT) uint32_t cntLanesFF[CPU::N_SIMD_WIDTH]{};
-					alignas(CPU::N_SIMD_ALIGNMENT) uint32_t cntLanesFB[CPU::N_SIMD_WIDTH]{};
-					alignas(CPU::N_SIMD_ALIGNMENT) uint32_t cntLanesFR[CPU::N_SIMD_WIDTH]{};
-					cntFF.store_aligned(cntLanesFF);
-					cntFB.store_aligned(cntLanesFB);
-					cntFR.store_aligned(cntLanesFR);
-
-					be_.neighborList_->CommitFluidChunkCounts(
+					// list and store the FF, FB, FR neighbors
+					const CPU::UInt32xSIMD zeroU = CPU::SetUInt32xSIMD(0u);
+					be_.neighborList_->WriteFluidChunk(
 						chunk,
-						{ cntLanesFF, minRefFF, maxRefFF, N_distinctFF, distinctFF, distinctLaneMasksFF },
-						{ cntLanesFB, minRefFB, maxRefFB },
-						{ cntLanesFR, minRefFR, maxRefFR });
+						ListChunkNeighbors<false>(
+							xi, yi, zi, zeroU, xPosF, yPosF, zPosF, nullptr, kernelRadiusSqu, rangesF, queryMetaScratch.nbrsF),
+						ListChunkNeighbors<false>(
+							xi, yi, zi, zeroU, xPosB, yPosB, zPosB, nullptr, kernelRadiusSqu, rangesB, queryMetaScratch.nbrsB),
+						ListChunkNeighbors<false>(
+							xi, yi, zi, zeroU, xPosR, yPosR, zPosR, nullptr, kernelRadiusSqu, rangesR, queryMetaScratch.nbrsR));
 				}
 			},
 			tbb::auto_partitioner{}
@@ -1507,424 +1408,18 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query_Count(const SimParams
 					const CPU::Float32xSIMD zi = CPU::SelectFloat32xSIMD(
 						validLanes, CPU::LoadFloat32xSIMDPartial(zPosR, begin, end), farV);
 					const CPU::UInt32xSIMD bodyIdi = CPU::LoadUInt32xSIMDPartial(bodyIdR, begin, end);
-					CPU::UInt32xSIMD cntRF = CPU::SetUInt32xSIMD(0u);
-					CPU::UInt32xSIMD cntRB = CPU::SetUInt32xSIMD(0u);
-					CPU::UInt32xSIMD cntRR = CPU::SetUInt32xSIMD(0u);
-					uint32_t minRefRF = std::numeric_limits<uint32_t>::max();
-					uint32_t minRefRB = std::numeric_limits<uint32_t>::max();
-					uint32_t minRefRR = std::numeric_limits<uint32_t>::max();
-					uint32_t maxRefRF = 0;
-					uint32_t maxRefRB = 0;
-					uint32_t maxRefRR = 0;
 
 					GatherChunkQueryRanges(begin, endWork, cellIdR_, xPosR, yPosR, zPosR, rangesF, rangesB, rangesR);
 
-					// RF count neighbors
-					for (const CellRange& cellRange : rangesF)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosF[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosF[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosF[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const CPU::Mask32xSIMD hit = distSqu <= kernelRadiusSquV;
-
-							if (CPU::MaskBits32xSIMD(hit) != 0u)
-							{
-								minRefRF = std::min(minRefRF, l);
-								maxRefRF = std::max(maxRefRF, l);
-							}
-
-							cntRF = CPU::AddMaskedOneUInt32xSIMD(cntRF, hit);
-						}
-					}
-
-					// RB count neighbors
-					for (const CellRange& cellRange : rangesB)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosB[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosB[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosB[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const CPU::Mask32xSIMD hit = distSqu <= kernelRadiusSquV;
-
-							if (CPU::MaskBits32xSIMD(hit) != 0u)
-							{
-								minRefRB = std::min(minRefRB, l);
-								maxRefRB = std::max(maxRefRB, l);
-							}
-
-							cntRB = CPU::AddMaskedOneUInt32xSIMD(cntRB, hit);
-						}
-					}
-
-					// RR count neighbors from other bodies
-					for (const CellRange& cellRange : rangesR)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosR[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosR[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosR[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const CPU::Mask32xSIMD hit = (distSqu <= kernelRadiusSquV)
-								& CPU::SelectMask32xSIMD(CPU::SetUInt32xSIMD(bodyIdR[l]) != bodyIdi);
-
-							if (CPU::MaskBits32xSIMD(hit) != 0u)
-							{
-								minRefRR = std::min(minRefRR, l);
-								maxRefRR = std::max(maxRefRR, l);
-							}
-
-							cntRR = CPU::AddMaskedOneUInt32xSIMD(cntRR, hit);
-						}
-					}
-
-					// commit final neighbor counts to backend storage
-					alignas(CPU::N_SIMD_ALIGNMENT) uint32_t cntLanesRF[CPU::N_SIMD_WIDTH]{};
-					alignas(CPU::N_SIMD_ALIGNMENT) uint32_t cntLanesRB[CPU::N_SIMD_WIDTH]{};
-					alignas(CPU::N_SIMD_ALIGNMENT) uint32_t cntLanesRR[CPU::N_SIMD_WIDTH]{};
-					cntRF.store_aligned(cntLanesRF);
-					cntRB.store_aligned(cntLanesRB);
-					cntRR.store_aligned(cntLanesRR);
-
-					be_.neighborList_->CommitRigidChunkCounts(
+					// list and store the RF, RB neighbors and the RR neighbors from other bodies
+					be_.neighborList_->WriteRigidChunk(
 						chunk,
-						{ cntLanesRF, minRefRF, maxRefRF },
-						{ cntLanesRB, minRefRB, maxRefRB },
-						{ cntLanesRR, minRefRR, maxRefRR });
-				}
-			},
-			tbb::auto_partitioner{}
-		);
-	}
-}
-
-void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::Query_Fill(const SimParams& params)
-{
-	{
-		const float kernelRadiusSqu = params.kernelRadiusSqu;
-		const uint32_t N_F = be_.N_F_;
-		const uint32_t N_R = be_.N_R_;
-		if (N_F == 0 && N_R == 0) { return; }
-
-		// local references for fewer pointer indirections
-		const float* RESTRICT xPosF = be_.xPosF_.data();
-		const float* RESTRICT yPosF = be_.yPosF_.data();
-		const float* RESTRICT zPosF = be_.zPosF_.data();
-		const float* RESTRICT xPosB = be_.xPosB_.data();
-		const float* RESTRICT yPosB = be_.yPosB_.data();
-		const float* RESTRICT zPosB = be_.zPosB_.data();
-		const float* RESTRICT xPosR = be_.xPosR_.data();
-		const float* RESTRICT yPosR = be_.yPosR_.data();
-		const float* RESTRICT zPosR = be_.zPosR_.data();
-		const uint32_t* RESTRICT bodyIdR = be_.bodyIdR_.data();
-
-		const uint32_t N_totalChunks = (N_F == 0u)
-			? 0u : ((N_F - 1u) / CPU::N_SIMD_WIDTH) + 1u;
-		const bool useSelectedFluidCenters = be_.useDistributedStepWork_;
-		const uint32_t N_chunks = useSelectedFluidCenters
-			? static_cast<uint32_t>(be_.pressureAccChunkIdxs_.size())
-			: N_totalChunks;
-		const CPU::Float32xSIMD kernelRadiusSquV = CPU::SetFloat32xSIMD(kernelRadiusSqu);
-
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, N_chunks),
-			[&](const tbb::blocked_range<uint32_t>& range)
-			{
-				auto& queryMetaScratch = queryMetaScratch_.local();
-				auto& rangesF = queryMetaScratch.rangesF;
-				auto& rangesB = queryMetaScratch.rangesB;
-				auto& rangesR = queryMetaScratch.rangesR;
-
-				for (uint32_t workIdx = range.begin(); workIdx != range.end(); workIdx++)
-				{
-					const uint32_t chunk = useSelectedFluidCenters
-						? be_.pressureAccChunkIdxs_[workIdx] : workIdx;
-					const uint32_t begin = chunk * CPU::N_SIMD_WIDTH;
-					const uint32_t end = std::min(begin + CPU::N_SIMD_WIDTH, N_F);
-					uint32_t validMask = ValidLaneMask_SIMD(begin, end);
-					if (useSelectedFluidCenters)
-					{
-						validMask = 0;
-						for (uint32_t lane = 0; lane < end - begin; lane++)
-						{
-							if (be_.pressureAccFluidParticleFlags_[begin + lane] != 0)
-							{
-								validMask |= 1u << lane;
-							}
-						}
-					}
-					const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosF, begin, end);
-					const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosF, begin, end);
-					const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosF, begin, end);
-					uint32_t writtenFF[CPU::N_SIMD_WIDTH]{};
-					uint32_t writtenFB[CPU::N_SIMD_WIDTH]{};
-					uint32_t writtenFR[CPU::N_SIMD_WIDTH]{};
-					ChunkedSELLNeighborSpan_Write chunkFF = be_.neighborList_->FFChunkWrite(chunk);
-					ChunkedSELLNeighborSpan_Write chunkFB = be_.neighborList_->FBChunkWrite(chunk);
-					ChunkedSELLNeighborSpan_Write chunkFR = be_.neighborList_->FRChunkWrite(chunk);
-					const bool isDictFF = chunkFF.dict != nullptr;
-
-					// dict chunks are written by the count-query, so they only need their B and R neighbors
-					if (isDictFF && chunkFB.pitch == 0u && chunkFR.pitch == 0u) { continue; }
-
-					GatherChunkQueryRanges(begin, end, cellIdF_, xPosF, yPosF, zPosF, rangesF, rangesB, rangesR);
-
-					// FF fill neighbor list
-					if (!isDictFF)
-					{
-						for (const CellRange& cellRange : rangesF)
-						{
-							for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-							{
-								const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosF[l]);
-								const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosF[l]);
-								const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosF[l]);
-								const CPU::Float32xSIMD dx = xi - xj;
-								const CPU::Float32xSIMD dy = yi - yj;
-								const CPU::Float32xSIMD dz = zi - zj;
-								const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-									xsimd::fma(dy, dy, dz * dz));
-								const uint32_t mask =
-									CPU::MaskBits32xSIMD(distSqu <= kernelRadiusSquV) & validMask;
-
-								// padding lanes are already cleared, so only the matching lanes are visited
-								for (uint32_t hitLanes = mask; hitLanes != 0u; hitLanes &= hitLanes - 1u)
-								{
-									const uint32_t lane = static_cast<uint32_t>(std::countr_zero(hitLanes));
-									if (writtenFF[lane] >= chunkFF.pitch) [[unlikely]]
-									{
-										throw std::runtime_error(
-											"CPU ChunkedSELL FF direct fill exceeded chunk pitch.");
-									}
-
-									chunkFF.StoreNeighbor(lane, writtenFF[lane], l);
-									writtenFF[lane]++;
-								}
-							}
-						}
-					}
-
-					// FB fill neighbor list
-					for (const CellRange& cellRange : rangesB)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosB[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosB[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosB[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const uint32_t mask =
-								CPU::MaskBits32xSIMD(distSqu <= kernelRadiusSquV) & validMask;
-
-							// padding lanes are already cleared, so only the matching lanes are visited
-							for (uint32_t hitLanes = mask; hitLanes != 0u; hitLanes &= hitLanes - 1u)
-							{
-								const uint32_t lane = static_cast<uint32_t>(std::countr_zero(hitLanes));
-								if (writtenFB[lane] >= chunkFB.pitch) [[unlikely]]
-								{
-									throw std::runtime_error(
-										"CPU ChunkedSELL FB direct fill exceeded chunk pitch.");
-								}
-
-								chunkFB.StoreNeighbor(lane, writtenFB[lane], l);
-								writtenFB[lane]++;
-							}
-						}
-					}
-
-					// FR fill neighbor list
-					for (const CellRange& cellRange : rangesR)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosR[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosR[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosR[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const uint32_t mask =
-								CPU::MaskBits32xSIMD(distSqu <= kernelRadiusSquV) & validMask;
-							// padding lanes are already cleared, so only the matching lanes are visited
-							for (uint32_t hitLanes = mask; hitLanes != 0u; hitLanes &= hitLanes - 1u)
-							{
-								const uint32_t lane = static_cast<uint32_t>(std::countr_zero(hitLanes));
-								if (writtenFR[lane] >= chunkFR.pitch) [[unlikely]]
-								{
-									throw std::runtime_error(
-										"CPU ChunkedSELL FR direct fill exceeded chunk pitch.");
-								}
-
-								chunkFR.StoreNeighbor(lane, writtenFR[lane], l);
-								writtenFR[lane]++;
-							}
-						}
-					}
-
-					if (!isDictFF) { be_.neighborList_->FinishFFChunkWrite(chunk, writtenFF); }
-					be_.neighborList_->FinishFBChunkWrite(chunk, writtenFB);
-					be_.neighborList_->FinishFRChunkWrite(chunk, writtenFR);
-				}
-			},
-			tbb::auto_partitioner{}
-		);
-
-		// fill rigid source neighbors, one SIMD chunk of rigid particles at a time
-		const uint32_t N_workR = be_.useDistributedStepWork_ ? be_.N_ownedR_ : N_R;
-		tbb::parallel_for(
-			tbb::blocked_range<uint32_t>(0, be_.neighborList_->ChunkNumTotalRigid()),
-			[&](const tbb::blocked_range<uint32_t>& range)
-			{
-				auto& queryMetaScratch = queryMetaScratch_.local();
-				auto& rangesF = queryMetaScratch.rangesF;
-				auto& rangesB = queryMetaScratch.rangesB;
-				auto& rangesR = queryMetaScratch.rangesR;
-
-				for (uint32_t chunk = range.begin(); chunk != range.end(); chunk++)
-				{
-					const uint32_t begin = chunk * CPU::N_SIMD_WIDTH;
-					const uint32_t end = std::min(begin + CPU::N_SIMD_WIDTH, N_R);
-					const uint32_t endWork = std::clamp(N_workR, begin, end);
-					const uint32_t validMask = ValidLaneMask_SIMD(begin, endWork);
-					const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosR, begin, end);
-					const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosR, begin, end);
-					const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosR, begin, end);
-					const CPU::UInt32xSIMD bodyIdi = CPU::LoadUInt32xSIMDPartial(bodyIdR, begin, end);
-					uint32_t writtenRF[CPU::N_SIMD_WIDTH]{};
-					uint32_t writtenRB[CPU::N_SIMD_WIDTH]{};
-					uint32_t writtenRR[CPU::N_SIMD_WIDTH]{};
-					ChunkedSELLNeighborSpan_Write chunkRF = be_.neighborList_->RFChunkWrite(chunk);
-					ChunkedSELLNeighborSpan_Write chunkRB = be_.neighborList_->RBChunkWrite(chunk);
-					ChunkedSELLNeighborSpan_Write chunkRR = be_.neighborList_->RRChunkWrite(chunk);
-
-					// chunks without neighbors have no storage to fill
-					if (chunkRF.pitch == 0u && chunkRB.pitch == 0u && chunkRR.pitch == 0u) { continue; }
-
-					GatherChunkQueryRanges(begin, endWork, cellIdR_, xPosR, yPosR, zPosR, rangesF, rangesB, rangesR);
-
-					// RF fill neighbor list
-					for (const CellRange& cellRange : rangesF)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosF[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosF[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosF[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const uint32_t mask =
-								CPU::MaskBits32xSIMD(distSqu <= kernelRadiusSquV) & validMask;
-
-							// padding lanes are already cleared, so only the matching lanes are visited
-							for (uint32_t hitLanes = mask; hitLanes != 0u; hitLanes &= hitLanes - 1u)
-							{
-								const uint32_t lane = static_cast<uint32_t>(std::countr_zero(hitLanes));
-								if (writtenRF[lane] >= chunkRF.pitch) [[unlikely]]
-								{
-									throw std::runtime_error(
-										"CPU ChunkedSELL RF direct fill exceeded chunk pitch.");
-								}
-
-								chunkRF.StoreNeighbor(lane, writtenRF[lane], l);
-								writtenRF[lane]++;
-							}
-						}
-					}
-
-					// RB fill neighbor list
-					for (const CellRange& cellRange : rangesB)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosB[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosB[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosB[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const uint32_t mask =
-								CPU::MaskBits32xSIMD(distSqu <= kernelRadiusSquV) & validMask;
-
-							// padding lanes are already cleared, so only the matching lanes are visited
-							for (uint32_t hitLanes = mask; hitLanes != 0u; hitLanes &= hitLanes - 1u)
-							{
-								const uint32_t lane = static_cast<uint32_t>(std::countr_zero(hitLanes));
-								if (writtenRB[lane] >= chunkRB.pitch) [[unlikely]]
-								{
-									throw std::runtime_error(
-										"CPU ChunkedSELL RB direct fill exceeded chunk pitch.");
-								}
-
-								chunkRB.StoreNeighbor(lane, writtenRB[lane], l);
-								writtenRB[lane]++;
-							}
-						}
-					}
-
-					// RR fill neighbor list from other bodies
-					for (const CellRange& cellRange : rangesR)
-					{
-						for (uint32_t l = cellRange.begin; l < cellRange.end; l++)
-						{
-							const CPU::Float32xSIMD xj = CPU::SetFloat32xSIMD(xPosR[l]);
-							const CPU::Float32xSIMD yj = CPU::SetFloat32xSIMD(yPosR[l]);
-							const CPU::Float32xSIMD zj = CPU::SetFloat32xSIMD(zPosR[l]);
-							const CPU::Float32xSIMD dx = xi - xj;
-							const CPU::Float32xSIMD dy = yi - yj;
-							const CPU::Float32xSIMD dz = zi - zj;
-							const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-								xsimd::fma(dy, dy, dz * dz));
-							const CPU::Mask32xSIMD hit = (distSqu <= kernelRadiusSquV)
-								& CPU::SelectMask32xSIMD(CPU::SetUInt32xSIMD(bodyIdR[l]) != bodyIdi);
-							const uint32_t mask = CPU::MaskBits32xSIMD(hit) & validMask;
-
-							// padding lanes are already cleared, so only the matching lanes are visited
-							for (uint32_t hitLanes = mask; hitLanes != 0u; hitLanes &= hitLanes - 1u)
-							{
-								const uint32_t lane = static_cast<uint32_t>(std::countr_zero(hitLanes));
-								if (writtenRR[lane] >= chunkRR.pitch) [[unlikely]]
-								{
-									throw std::runtime_error(
-										"CPU ChunkedSELL RR direct fill exceeded chunk pitch.");
-								}
-
-								chunkRR.StoreNeighbor(lane, writtenRR[lane], l);
-								writtenRR[lane]++;
-							}
-						}
-					}
-
-					be_.neighborList_->FinishRFChunkWrite(chunk, writtenRF);
-					be_.neighborList_->FinishRBChunkWrite(chunk, writtenRB);
-					be_.neighborList_->FinishRRChunkWrite(chunk, writtenRR);
+						ListChunkNeighbors<false>(
+							xi, yi, zi, bodyIdi, xPosF, yPosF, zPosF, nullptr, kernelRadiusSqu, rangesF, queryMetaScratch.nbrsF),
+						ListChunkNeighbors<false>(
+							xi, yi, zi, bodyIdi, xPosB, yPosB, zPosB, nullptr, kernelRadiusSqu, rangesB, queryMetaScratch.nbrsB),
+						ListChunkNeighbors<true>(
+							xi, yi, zi, bodyIdi, xPosR, yPosR, zPosR, bodyIdR, kernelRadiusSqu, rangesR, queryMetaScratch.nbrsR));
 				}
 			},
 			tbb::auto_partitioner{}

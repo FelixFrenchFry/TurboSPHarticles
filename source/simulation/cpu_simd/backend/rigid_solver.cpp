@@ -2,6 +2,7 @@
 
 // external
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <functional>
 #include <stdexcept>
@@ -24,7 +25,6 @@ namespace
 {
 	template<class Function>
 	void ForEachContactNeighbor(const bool boundary, const uint32_t i,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 		const CPU::RigidBoundaryContactNeighbors& contactNeighbors,
 		const Function& function)
 	{
@@ -38,10 +38,12 @@ namespace
 		}
 
 		// RR contact neighbors
-		const Sim::ChunkedSELLNeighborSpan_Read nbrRR = neighborList.RRChunk(i / CPU::N_SIMD_WIDTH);
-		const uint32_t lane = i % CPU::N_SIMD_WIDTH;
-		const uint32_t countRR = neighborList.CountRR(i);
-		for (uint32_t k = 0; k < countRR; k++) { function(nbrRR.ReadNeighborIdx(lane, k), false); }
+		if (!contactNeighbors.offsetsRR.empty())
+		{
+			const uint64_t begin = contactNeighbors.offsetsRR[i];
+			const uint64_t end = contactNeighbors.offsetsRR[i + 1];
+			for (uint64_t k = begin; k < end; k++) { function(contactNeighbors.indicesRR[k], false); }
+		}
 
 		// RB contact neighbors
 		if (!contactNeighbors.offsetsRB.empty())
@@ -92,38 +94,48 @@ namespace
 } // namespace anonymous
 
 bool CPU::BuildRigidBoundaryNeighbors(
-	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+	const float* RESTRICT xPosR,
+	const float* RESTRICT yPosR,
+	const float* RESTRICT zPosR,
+	const float* RESTRICT xPosB,
+	const float* RESTRICT yPosB,
+	const float* RESTRICT zPosB,
+	const uint32_t* RESTRICT bodyIdR,
+	const Sim::NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
+	const float kernelRadiusSqu,
 	const uint32_t N_R,
 	RigidBoundaryContactNeighbors& contactNeighbors)
 {
 	contactNeighbors.Clear();
+	auto& offsetsRR = contactNeighbors.offsetsRR;
+	auto& indicesRR = contactNeighbors.indicesRR;
 	auto& localIdxsB = contactNeighbors.localIdxsB;
 	auto& offsetsRB = contactNeighbors.offsetsRB;
 	auto& indicesRB = contactNeighbors.indicesRB;
 	auto& offsetsBR = contactNeighbors.offsetsBR;
 	auto& indicesBR = contactNeighbors.indicesBR;
 
-	// RB assign contact indices to boundary particles referenced by rigid neighbors
+	// RR count neighbors, RB assign contact indices to boundary particles referenced by rigid neighbors
 	std::unordered_map<uint32_t, uint32_t> contactIdx_FromLocalIdxB;
-	bool hasRigidContact = false;
 	for (uint32_t i = 0; i < N_R; i++)
 	{
-		const Sim::ChunkedSELLNeighborSpan_Read nbrRB = neighborList.RBChunk(i / CPU::N_SIMD_WIDTH);
-		const uint32_t lane = i % CPU::N_SIMD_WIDTH;
+		const uint32_t countRR = neighborList.CountRR(i);
+		if (offsetsRR.empty() && countRR > 0) { offsetsRR.resize(static_cast<uint64_t>(N_R) + 1ull, 0); }
+		if (!offsetsRR.empty()) { offsetsRR[i + 1] = offsetsRR[i] + countRR; }
+
 		const uint32_t countRB = neighborList.CountRB(i);
 		if (offsetsRB.empty())
 		{
-			if (countRB == 0)
-			{
-				hasRigidContact = hasRigidContact || neighborList.CountRR(i) > 0;
-				continue;
-			}
+			if (countRB == 0) { continue; }
 			offsetsRB.resize(static_cast<uint64_t>(N_R) + 1ull, 0);
 			offsetsBR.push_back(0);
 		}
-		for (uint32_t k = 0; k < countRB; k++)
+		const Sim::NeighborSpan nbrsRB = neighborList.RB(
+			i, xPosR, yPosR, zPosR, xPosB, yPosB, zPosB, kernelRadiusSqu);
+		assert(nbrsRB.N == countRB);
+		for (uint32_t k = 0; k < nbrsRB.N; k++)
 		{
-			const uint32_t localIdxB = nbrRB.ReadNeighborIdx(lane, k);
+			const uint32_t localIdxB = nbrsRB.data[k];
 			const auto [it, inserted] = contactIdx_FromLocalIdxB.try_emplace(
 				localIdxB, static_cast<uint32_t>(localIdxsB.size()));
 			if (inserted)
@@ -137,7 +149,24 @@ bool CPU::BuildRigidBoundaryNeighbors(
 		}
 		offsetsRB[i + 1] = indicesRB.size();
 	}
-	if (offsetsRB.empty()) { return hasRigidContact; }
+
+	// RR copy the neighbors of each rigid particle
+	if (!offsetsRR.empty())
+	{
+		indicesRR.resize(offsetsRR.back());
+		tbb::parallel_for(tbb::blocked_range<uint32_t>(0, N_R),
+			[&](const tbb::blocked_range<uint32_t>& r)
+			{
+				for (uint32_t i = r.begin(); i != r.end(); i++)
+				{
+					const Sim::NeighborSpan nbrsRR = neighborList.RR(
+						i, xPosR, yPosR, zPosR, bodyIdR, kernelRadiusSqu);
+					assert(nbrsRR.N == offsetsRR[i + 1] - offsetsRR[i]);
+					std::copy_n(nbrsRR.data, nbrsRR.N, indicesRR.data() + offsetsRR[i]);
+				}
+			}, tbb::auto_partitioner{});
+	}
+	if (offsetsRB.empty()) { return !offsetsRR.empty(); }
 
 	// BR build the reverse rigid-to-boundary neighbor list
 	const uint32_t N_contactB = static_cast<uint32_t>(localIdxsB.size());
@@ -327,7 +356,6 @@ void CPU::RigidContactDensityAndDiagonal(
 	const float* RESTRICT iWorldInv20RB,
 	const float* RESTRICT iWorldInv21RB,
 	const float* RESTRICT iWorldInv22RB,
-	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const RigidBoundaryContactNeighbors& contactNeighbors,
 	const float particleSizeInvF,
 	const float kernelRadiusSqu,
@@ -368,7 +396,7 @@ void CPU::RigidContactDensityAndDiagonal(
 					const float volRest = RIGID_CONTACT_VOLUME_FACTOR * vol[localIdx];
 					float rho = RIGID_CONTACT_VOLUME_FACTOR;
 					bool hasContact = false;
-					ForEachContactNeighbor(boundary, i, neighborList, contactNeighbors,
+					ForEachContactNeighbor(boundary, i, contactNeighbors,
 						[&](const uint32_t j, const bool neighborBoundary)
 						{
 							const uint32_t nbrLocalIdx = neighborBoundary ? contactNeighbors.localIdxsB[j] : j;
@@ -497,7 +525,6 @@ void CPU::RigidContactPressureForces(
 	const float* RESTRICT densityContactB,
 	const float* RESTRICT pressureContactR,
 	const float* RESTRICT pressureContactB,
-	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const RigidBoundaryContactNeighbors& contactNeighbors,
 	const float particleSizeInvF,
 	const float kernelRadiusSqu,
@@ -515,7 +542,7 @@ void CPU::RigidContactPressureForces(
 			{
 				float fx = 0.0f, fy = 0.0f, fz = 0.0f;
 				const float pi = pressureContactR[i] / (densityContactR[i] * densityContactR[i]);
-				ForEachContactNeighbor(false, i, neighborList, contactNeighbors,
+				ForEachContactNeighbor(false, i, contactNeighbors,
 					[&](const uint32_t j, const bool boundary)
 					{
 						const uint32_t nbrLocalIdx = boundary ? contactNeighbors.localIdxsB[j] : j;
@@ -601,7 +628,6 @@ double CPU::RigidContactDensityError(
 	const float* RESTRICT pressureContactB,
 	const float* RESTRICT diagElemContactR,
 	const float* RESTRICT diagElemContactB,
-	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const RigidBoundaryContactNeighbors& contactNeighbors,
 	const float particleSizeInvF,
 	const float kernelRadiusSqu,
@@ -631,7 +657,7 @@ double CPU::RigidContactDensityError(
 					const float vy = boundary ? 0.0f : yVelR[i];
 					const float vz = boundary ? 0.0f : zVelR[i];
 					float residual = source[i];
-					ForEachContactNeighbor(boundary, i, neighborList, contactNeighbors,
+					ForEachContactNeighbor(boundary, i, contactNeighbors,
 						[&](const uint32_t j, const bool neighborBoundary)
 						{
 							const uint32_t nbrLocalIdx = neighborBoundary ? contactNeighbors.localIdxsB[j] : j;
@@ -716,7 +742,6 @@ void CPU::RigidContactFrictionForces(
 	const float* RESTRICT iWorldInv21RB,
 	const float* RESTRICT iWorldInv22RB,
 	const float* RESTRICT jacobiOmegaContactR,
-	const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
 	const RigidBoundaryContactNeighbors& contactNeighbors,
 	const float particleSizeInvF,
 	const float kernelRadiusSqu,
@@ -751,7 +776,7 @@ void CPU::RigidContactFrictionForces(
 				{
 					const float pi = pressureContactR[i] / (densityContactR[i] * densityContactR[i]);
 					const float volRest = RIGID_CONTACT_VOLUME_FACTOR * volR[i];
-					ForEachContactNeighbor(false, i, neighborList, contactNeighbors,
+					ForEachContactNeighbor(false, i, contactNeighbors,
 						[&](const uint32_t j, const bool boundary)
 						{
 							const uint32_t nbrLocalIdx = boundary ? contactNeighbors.localIdxsB[j] : j;
@@ -814,7 +839,14 @@ bool Sim::SimBackend_CPU_SIMD::PrepareRigidContacts(const SimParams& params)
 		throw std::runtime_error("Invalid CPU rigid contact solver tolerance.");
 	}
 	rigidContactReport_ = {};
-	hasRigidContacts_ = CPU::BuildRigidBoundaryNeighbors(*neighborList_, N_R_, rigidBoundaryContactNeighbors_);
+	hasRigidContacts_ = CPU::BuildRigidBoundaryNeighbors(
+		xPosR_.data(), yPosR_.data(), zPosR_.data(),
+		xPosB_.data(), yPosB_.data(), zPosB_.data(),
+		bodyIdR_.data(),
+		*neighborList_,
+		params.kernelRadiusSqu,
+		N_R_,
+		rigidBoundaryContactNeighbors_);
 	const uint32_t N_contactB = static_cast<uint32_t>(rigidBoundaryContactNeighbors_.localIdxsB.size());
 	densityContactB_.resize(N_contactB);
 	diagElemContactB_.resize(N_contactB);
@@ -898,7 +930,6 @@ bool Sim::SimBackend_CPU_SIMD::PrepareRigidContacts(const SimParams& params)
 		iWorldInv00RB_.data(), iWorldInv01RB_.data(), iWorldInv02RB_.data(),
 		iWorldInv10RB_.data(), iWorldInv11RB_.data(), iWorldInv12RB_.data(),
 		iWorldInv20RB_.data(), iWorldInv21RB_.data(), iWorldInv22RB_.data(),
-		*neighborList_,
 		rigidBoundaryContactNeighbors_,
 		constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
 		params.timeStep,
@@ -1022,7 +1053,6 @@ void Sim::SimBackend_CPU_SIMD::FinishRigidContacts(const SimParams& params, cons
 			iWorldInv10RB_.data(), iWorldInv11RB_.data(), iWorldInv12RB_.data(),
 			iWorldInv20RB_.data(), iWorldInv21RB_.data(), iWorldInv22RB_.data(),
 			jacobiOmegaContactR_.data(),
-			*neighborList_,
 			rigidBoundaryContactNeighbors_,
 			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
 			params.rigidContactFriction,
@@ -1061,7 +1091,7 @@ void Sim::SimBackend_CPU_SIMD::ComputeRigidContactLoads(const SimParams& params,
 			volR_.data(), volB_.data(),
 			densityContactR_.data(), densityContactB_.data(),
 			pressureContactR_.data(), pressureContactB_.data(),
-			*neighborList_, rigidBoundaryContactNeighbors_,
+			rigidBoundaryContactNeighbors_,
 			constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
 			N_R_,
 			xForceContactR_.data(), yForceContactR_.data(), zForceContactR_.data());
@@ -1076,7 +1106,7 @@ void Sim::SimBackend_CPU_SIMD::ComputeRigidContactLoads(const SimParams& params,
 	// interlinked coupling also loads the rigid bodies with the fluid pressure forces of the current fluid pressures
 	if (addFluidPressureForces)
 	{
-		CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
+		CPU::AccumulateRigidParticlePressureForces_ChunkedDict(
 			xPosF_.data(), yPosF_.data(), zPosF_.data(),
 			xPosR_.data(), yPosR_.data(), zPosR_.data(),
 			pressureF_.data(),
@@ -1121,7 +1151,6 @@ float Sim::SimBackend_CPU_SIMD::ComputeRigidContactDensityError(const SimParams&
 		sourceTermContactR_.data(), sourceTermContactB_.data(),
 		pressureContactR_.data(), pressureContactB_.data(),
 		diagElemContactR_.data(), diagElemContactB_.data(),
-		*neighborList_,
 		rigidBoundaryContactNeighbors_,
 		constants.sizeInvF, params.kernelRadiusSqu, constants.cubicSplineAlpha,
 		params.timeStep,

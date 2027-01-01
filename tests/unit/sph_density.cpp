@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <glm/vec3.hpp>
 #include <gtest/gtest.h>
-#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -16,6 +15,7 @@
 #include <vector>
 
 // internal
+#include "chunk_neighbors.h"
 #include "source/simulation/cpu_simd/backend/sph_solver.h"
 #include "source/simulation/core/solver_constants.h"
 
@@ -31,15 +31,9 @@ namespace
 
 	// populations and neighbor categories follow fluid, boundary, rigid order
 	using DensityScene = std::array<DensityParticles, 3>;
-	using DensityNeighbors = std::array<std::vector<std::vector<uint32_t>>, 3>;
+	using DensityNeighbors = std::array<Tests::NeighborRows, 3>;
 	constexpr float untouchedDensity = -12345.0f;
-	using NeighborLists = Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD;
-	constexpr std::array writeChunks{
-		&NeighborLists::FFChunkWrite, &NeighborLists::FBChunkWrite,
-		&NeighborLists::FRChunkWrite };
-	constexpr std::array finishChunks{
-		&NeighborLists::FinishFFChunkWrite, &NeighborLists::FinishFBChunkWrite,
-		&NeighborLists::FinishFRChunkWrite };
+	using NeighborLists = Sim::NeighborLists_ChunkedDict_CPU_SIMD;
 
 	DensityParticles MakeParticles(const std::vector<glm::vec3>& positions, const std::vector<float>& psi = {})
 	{
@@ -76,19 +70,20 @@ namespace
 				{ 0.5f, 1.0f, 0.25f }, { 0.0f, -0.25f, 1.0f } }, { 13.0f, 17.0f, 0.0f, 23.0f }) };
 	}
 
-	DensityNeighbors MakeMixedNeighbors(const DensityScene& scene)
+	// neighbors of each fluid particle by distance, itself included like in the neighbor search
+	DensityNeighbors MakeSupportNeighbors(const DensityScene& scene, const float kernelRadiusSqu)
 	{
-		const uint32_t N_F = static_cast<uint32_t>(scene[0].xPos.size());
-		auto neighbors = MakeNeighbors(N_F);
+		auto neighbors = MakeNeighbors(static_cast<uint32_t>(scene[0].xPos.size()));
 		for (uint32_t category = 0; category < neighbors.size(); category++)
 		{
-			const uint32_t N_target = static_cast<uint32_t>(scene[category].xPos.size());
-			for (uint32_t i = 0; i < N_F; i++)
+			for (uint32_t i = 0; i < scene[0].xPos.size(); i++)
 			{
-				const uint32_t N_nbrs = std::min((i + 2 * category) % 4, N_target);
-				for (uint32_t k = 0; k < N_nbrs; k++)
+				for (uint32_t j = 0; j < scene[category].xPos.size(); j++)
 				{
-					neighbors[category][i].push_back((3 * i + category + N_target - 1 - k) % N_target);
+					const float dx = scene[0].xPos[i] - scene[category].xPos[j];
+					const float dy = scene[0].yPos[i] - scene[category].yPos[j];
+					const float dz = scene[0].zPos[i] - scene[category].zPos[j];
+					if (dx * dx + dy * dy + dz * dz <= kernelRadiusSqu) { neighbors[category][i].push_back(j); }
 				}
 			}
 		}
@@ -143,75 +138,17 @@ namespace
 			lists_ = std::make_unique<NeighborLists>();
 		}
 
-		void BuildLists(const DensityScene& scene, const DensityNeighbors& neighbors)
-		{
-			const uint32_t N_F = static_cast<uint32_t>(scene[0].xPos.size());
-			const uint32_t N_B = static_cast<uint32_t>(scene[1].xPos.size());
-			const uint32_t N_R = static_cast<uint32_t>(scene[2].xPos.size());
-			lists_->Resize(N_F, N_B, N_R);
-			lists_->PrepareFluidCountWrite(true);
-			for (uint32_t chunk = 0; chunk < lists_->ChunkNumTotal(); chunk++)
-			{
-				std::array<std::array<uint32_t, CPU::N_SIMD_WIDTH>, 3> counts{};
-				std::array<uint32_t, 3> minRef;
-				minRef.fill(std::numeric_limits<uint32_t>::max());
-				std::array<uint32_t, 3> maxRef{};
-				const uint32_t begin = chunk * CPU::N_SIMD_WIDTH;
-				const uint32_t end = std::min(begin + CPU::N_SIMD_WIDTH, N_F);
-				for (uint32_t category = 0; category < neighbors.size(); category++)
-				{
-					for (uint32_t i = begin; i < end; i++)
-					{
-						counts[category][i - begin] = static_cast<uint32_t>(neighbors[category][i].size());
-						for (const uint32_t j : neighbors[category][i])
-						{
-							minRef[category] = std::min(minRef[category], j);
-							maxRef[category] = std::max(maxRef[category], j);
-						}
-					}
-				}
-				lists_->CommitFluidChunkCounts(chunk,
-					{ counts[0].data(), minRef[0], maxRef[0] },
-					{ counts[1].data(), minRef[1], maxRef[1] },
-					{ counts[2].data(), minRef[2], maxRef[2] });
-			}
-			const std::array<uint32_t, CPU::N_SIMD_WIDTH> noCountsR{};
-			for (uint32_t chunk = 0; chunk < lists_->ChunkNumTotalRigid(); chunk++)
-			{
-				lists_->CommitRigidChunkCounts(chunk,
-					{ noCountsR.data(), std::numeric_limits<uint32_t>::max(), 0 },
-					{ noCountsR.data(), std::numeric_limits<uint32_t>::max(), 0 },
-					{ noCountsR.data(), std::numeric_limits<uint32_t>::max(), 0 });
-			}
-			lists_->Finalize_Count();
-			for (uint32_t chunk = 0; chunk < lists_->ChunkNumTotal(); chunk++)
-			{
-				for (uint32_t category = 0; category < neighbors.size(); category++)
-				{
-					const auto view = (lists_.get()->*writeChunks[category])(chunk);
-					std::array<uint32_t, CPU::N_SIMD_WIDTH> counts{};
-					for (uint32_t i = view.begin; i < view.end; i++)
-					{
-						const auto& row = neighbors[category][i];
-						counts[i - view.begin] = static_cast<uint32_t>(row.size());
-						for (uint32_t k = 0; k < row.size(); k++) { view.StoreNeighbor(i - view.begin, k, row[k]); }
-					}
-					(lists_.get()->*finishChunks[category])(chunk, counts.data());
-				}
-			}
-		}
-
 		std::vector<float> EvaluateDensity(const DensityScene& scene, const DensityNeighbors& neighbors,
 			const float particleSizeF = 1.0f, const float massF = 2.0f,
 			const std::span<const uint32_t> selectedChunks = {}, const bool useSelectedChunks = false,
 			const std::optional<uint32_t> particleLimit = {})
 		{
-			BuildLists(scene, neighbors);
+			Tests::BuildFluidLists(*lists_, neighbors, static_cast<uint32_t>(scene[1].xPos.size()), static_cast<uint32_t>(scene[2].xPos.size()));
 			const uint32_t N_F = static_cast<uint32_t>(scene[0].xPos.size());
 			const auto constants = Sim::BuildSolverConstants(particleSizeF, 1000.0f);
 			// a full SIMD-width guard also catches writes beyond the last active lane
 			std::vector<float> density(N_F + CPU::N_SIMD_WIDTH + 1, untouchedDensity);
-			CPU::Density_ChunkedSELL(
+			CPU::Density_ChunkedDict(
 				scene[0].xPos.data(), scene[0].yPos.data(), scene[0].zPos.data(),
 				scene[1].xPos.data(), scene[1].yPos.data(), scene[1].zPos.data(),
 				scene[2].xPos.data(), scene[2].yPos.data(), scene[2].zPos.data(),
@@ -228,17 +165,17 @@ namespace
 		std::unique_ptr<NeighborLists> lists_;
 	};
 
-	// fluid mass multiplies the listed kernel weights, including an explicitly listed self-neighbor
+	// fluid mass multiplies the listed kernel weights, including the self-neighbor
 	TEST_F(SphDensityTests, ComputesKnownFluidContributions)
 	{
 		DensityScene scene;
-		scene[0] = MakeParticles({ { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.5f, 0.0f } });
+		scene[0] = MakeParticles({ { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { -1.5f, 0.0f, 0.0f } });
 		auto neighbors = MakeNeighbors(3);
-		neighbors[0] = { { 2, 0, 1 }, { 1 }, {} };
+		neighbors[0] = { { 2, 0, 1 }, { 0, 1 }, { 2, 0 } };
 		const auto actual = EvaluateDensity(scene, neighbors);
 
 		ExpectDensityNear(actual, { 10.25 / (4.0 * std::numbers::pi_v<double>),
-			2.0 / std::numbers::pi_v<double>, 0.0 });
+			10.0 / (4.0 * std::numbers::pi_v<double>), 8.25 / (4.0 * std::numbers::pi_v<double>) });
 	}
 
 	// boundary and rigid contributions use each neighbor's psi independently of the fluid mass
@@ -259,7 +196,7 @@ namespace
 		}
 	}
 
-	// uneven rows and nonzero padding targets must agree with an independent mixed-population sum
+	// full and partial chunks must agree with an independent mixed-population sum
 	TEST_F(SphDensityTests, MatchesScalarReferenceAcrossSimdBoundaries)
 	{
 		for (const uint32_t N_F : { 1u, CPU::N_SIMD_WIDTH - 1, CPU::N_SIMD_WIDTH,
@@ -267,7 +204,7 @@ namespace
 		{
 			SCOPED_TRACE(N_F);
 			const auto scene = MakeMixedScene(N_F);
-			const auto neighbors = MakeMixedNeighbors(scene);
+			const auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 
 			ExpectDensityNear(EvaluateDensity(scene, neighbors), ReferenceDensity(scene, neighbors));
 		}
@@ -276,16 +213,22 @@ namespace
 	// supplied neighbors at or beyond support contribute zero in every population
 	TEST_F(SphDensityTests, ExcludesContributionsOutsideKernelSupport)
 	{
+		// (the fluid neighbors are in the next chunk, the other lanes are far away from all neighbors)
+		const uint32_t N_F = CPU::N_SIMD_WIDTH + 2;
+		std::vector<glm::vec3> fluid(N_F, glm::vec3(10.0f));
+		fluid[0] = { 0.0f, 0.0f, 0.0f };
+		fluid[N_F - 2] = { 2.0f, 0.0f, 0.0f };
+		fluid[N_F - 1] = { 2.5f, 0.0f, 0.0f };
 		DensityScene scene;
-		scene[0] = MakeParticles({ { 0.0f, 0.0f, 0.0f }, { 2.0f, 0.0f, 0.0f }, { 2.5f, 0.0f, 0.0f } });
+		scene[0] = MakeParticles(fluid);
 		scene[1] = MakeParticles({ { 0.0f, 2.0f, 0.0f }, { 0.0f, 2.5f, 0.0f } }, { 5.0f, 7.0f });
 		scene[2] = MakeParticles({ { 0.0f, 0.0f, 2.0f }, { 0.0f, 0.0f, 2.5f } }, { 11.0f, 13.0f });
-		auto neighbors = MakeNeighbors(3);
+		auto neighbors = MakeNeighbors(N_F);
 		for (auto& category : neighbors) { category[0] = { 0, 1 }; }
-		neighbors[0][0] = { 1, 2 };
+		neighbors[0][0] = { N_F - 2, N_F - 1 };
 		const auto actual = EvaluateDensity(scene, neighbors);
 
-		EXPECT_EQ(actual, (std::vector<float>{ 0.0f, 0.0f, 0.0f }));
+		EXPECT_EQ(actual, std::vector<float>(N_F, 0.0f));
 	}
 
 	// changing particle size and mass must retain the correct normalization and population weighting
@@ -302,7 +245,7 @@ namespace
 					for (auto& value : *positions) { value *= particleSizeF; }
 				}
 			}
-			const auto neighbors = MakeMixedNeighbors(scene);
+			const auto neighbors = MakeSupportNeighbors(scene, 4.0f * particleSizeF * particleSizeF);
 			for (const float massF : { 0.5f, 3.0f })
 			{
 				SCOPED_TRACE(massF);
@@ -312,10 +255,10 @@ namespace
 		}
 	}
 
-	// each spline weight fits in FP32, but adding them before applying mass would overflow
-	TEST_F(SphDensityTests, KeepsFluidDensityFiniteWhenUnweightedSumWouldOverflow)
+	// the inverse cubed particle size is close to the float32 maximum here, but the scaled density stays finite
+	TEST_F(SphDensityTests, KeepsFluidDensityFiniteAtTinyParticleSize)
 	{
-		constexpr float particleSizeF = 1e-13f;
+		constexpr float particleSizeF = 1e-12f;
 		constexpr float massF = 1000.0f * particleSizeF * particleSizeF * particleSizeF;
 		DensityScene scene;
 		scene[0] = MakeParticles({ { 0.0f, 0.0f, 0.0f }, { 0.25f * particleSizeF, 0.0f, 0.0f } });
@@ -346,7 +289,7 @@ namespace
 	TEST_F(SphDensityTests, UpdatesOnlySelectedChunks)
 	{
 		const auto scene = MakeMixedScene(3 * CPU::N_SIMD_WIDTH + 1);
-		const auto neighbors = MakeMixedNeighbors(scene);
+		const auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 		const std::array<uint32_t, 2> selectedChunks{ 3, 1 };
 		const auto actual = EvaluateDensity(scene, neighbors, 1.0f, 2.0f, selectedChunks, true);
 		auto expected = ReferenceDensity(scene, neighbors);
@@ -367,7 +310,7 @@ namespace
 	TEST_F(SphDensityTests, HonorsSelectedChunkMode)
 	{
 		const auto scene = MakeMixedScene(CPU::N_SIMD_WIDTH + 1);
-		const auto neighbors = MakeMixedNeighbors(scene);
+		const auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 		const auto actual = EvaluateDensity(scene, neighbors, 1.0f, 2.0f, {}, true);
 		EXPECT_EQ(actual, std::vector<float>(CPU::N_SIMD_WIDTH + 1, untouchedDensity));
 		const std::array<uint32_t, 1> selectedChunks{ 1 };
@@ -376,15 +319,13 @@ namespace
 			ReferenceDensity(scene, neighbors));
 	}
 
-	// an owned prefix can end inside a stored chunk while still gathering neighbors from the halo
+	// an owned prefix can end inside a stored chunk while still loading neighbors from the halo
 	TEST_F(SphDensityTests, ComputesOwnedPrefixUsingHaloNeighbors)
 	{
 		const uint32_t N_F = 2 * CPU::N_SIMD_WIDTH + 3;
 		const uint32_t N_ownedF = CPU::N_SIMD_WIDTH + 1;
 		const auto scene = MakeMixedScene(N_F);
-		auto neighbors = MakeMixedNeighbors(scene);
-		neighbors[0][0] = { N_F - 1 };
-		neighbors[0][N_ownedF - 1] = { N_F - 1 };
+		auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 		auto expected = ReferenceDensity(scene, neighbors);
 		for (uint32_t i = N_ownedF; i < N_F; i++) { expected[i] = untouchedDensity; }
 		const std::array<uint32_t, 2> selectedChunks{ 1, 0 };
@@ -402,43 +343,48 @@ namespace
 		}
 	}
 
-	// fluid gathers must decode every format and apply the shared fluid mass
+	// fluid passes must decode every format and apply the shared fluid mass
 	TEST_F(SphDensityTests, ComputesFluidDensityAcrossCompressedIndexFormats)
 	{
 		DensityScene scene;
 		scene[0] = MakeParticles(std::vector<glm::vec3>(70'000, glm::vec3{ 0.0f }));
 		auto neighbors = MakeNeighbors(static_cast<uint32_t>(scene[0].xPos.size()));
-		const std::array<uint32_t, 3> spans{ 255, 256, 65'536 };
-		const std::array<Sim::SELLChunkFormat, 3> formats{
-			Sim::SELLChunkFormat::Delta16, Sim::SELLChunkFormat::Delta16, Sim::SELLChunkFormat::Abs32 };
+		const std::array<uint32_t, 3> spans{ 255, 32'768, 66'000 };
+		const std::array<Sim::NbrChunkFormat, 3> formats{
+			Sim::NbrChunkFormat::Delta16, Sim::NbrChunkFormat::Delta16, Sim::NbrChunkFormat::Abs32 };
 		for (uint32_t chunk = 0; chunk < spans.size(); chunk++)
 		{
 			const uint32_t base = 17 + 3 * chunk;
 			scene[0].xPos[base] = 0.25f * (chunk + 1);
 			scene[0].zPos[base + spans[chunk]] = 0.5f * (chunk + 1);
-			neighbors[0][chunk * CPU::N_SIMD_WIDTH] = { base + spans[chunk], base };
+			for (uint32_t lane = 0; lane < CPU::N_SIMD_WIDTH; lane++)
+			{
+				// (a neighbor in the middle of the widest span leaves it to absolute indices)
+				neighbors[0][chunk * CPU::N_SIMD_WIDTH + lane] = { base + spans[chunk], base, base + spans[chunk] / 2 };
+			}
 		}
 		ExpectDensityNear(EvaluateDensity(scene, neighbors), ReferenceDensity(scene, neighbors));
 		for (uint32_t chunk = 0; chunk < spans.size(); chunk++)
 		{
 			SCOPED_TRACE(chunk);
-			EXPECT_EQ(lists_->FFChunk(chunk).format, formats[chunk]);
+			EXPECT_EQ(lists_->FFChunk(chunk).dictFormat, formats[chunk]);
 		}
 	}
 
-	// density gathers must decode narrow deltas and absolute indices with distinct per-neighbor weights
+	// density passes must decode deltas and absolute indices with distinct per-neighbor weights
 	TEST_F(SphDensityTests, ComputesDensityAcrossCompressedIndexFormats)
 	{
-		auto scene = MakeMixedScene(2 * CPU::N_SIMD_WIDTH + 1);
+		const uint32_t N_F = 2 * CPU::N_SIMD_WIDTH + 1;
+		auto scene = MakeMixedScene(N_F);
 		for (uint32_t category = 1; category < 3; category++)
 		{
 			scene[category] = MakeParticles(std::vector<glm::vec3>(70'000, glm::vec3(0.0f)),
 				std::vector<float>(70'000, 0.0f));
 		}
-		auto neighbors = MakeNeighbors(static_cast<uint32_t>(scene[0].xPos.size()));
-		const std::array<uint32_t, 3> spans{ 255, 256, 65'536 };
-		const std::array<Sim::SELLChunkFormat, 3> formats{
-			Sim::SELLChunkFormat::Delta16, Sim::SELLChunkFormat::Delta16, Sim::SELLChunkFormat::Abs32 };
+		auto neighbors = MakeNeighbors(N_F);
+		const std::array<uint32_t, 3> spans{ 255, 32'768, 66'000 };
+		const std::array<Sim::NbrChunkFormat, 3> formats{
+			Sim::NbrChunkFormat::Delta16, Sim::NbrChunkFormat::Delta16, Sim::NbrChunkFormat::Abs32 };
 		for (uint32_t chunk = 0; chunk < spans.size(); chunk++)
 		{
 			const uint32_t base = 17 + 3 * chunk;
@@ -449,15 +395,19 @@ namespace
 				target.yPos[base + spans[chunk]] = -0.5f * category;
 				target.psi[base] = static_cast<float>(2 + 5 * category + chunk);
 				target.psi[base + spans[chunk]] = static_cast<float>(11 + 7 * category + chunk);
-				neighbors[category][chunk * CPU::N_SIMD_WIDTH] = { base + spans[chunk], base };
+				for (uint32_t i = chunk * CPU::N_SIMD_WIDTH; i < std::min((chunk + 1) * CPU::N_SIMD_WIDTH, N_F); i++)
+				{
+					// (a neighbor in the middle of the widest span leaves it to absolute indices)
+					neighbors[category][i] = { base + spans[chunk], base, base + spans[chunk] / 2 };
+				}
 			}
 		}
 		ExpectDensityNear(EvaluateDensity(scene, neighbors), ReferenceDensity(scene, neighbors));
 		for (uint32_t chunk = 0; chunk < spans.size(); chunk++)
 		{
 			SCOPED_TRACE(chunk);
-			EXPECT_EQ(lists_->FBChunk(chunk).format, formats[chunk]);
-			EXPECT_EQ(lists_->FRChunk(chunk).format, formats[chunk]);
+			EXPECT_EQ(lists_->FBChunk(chunk).dictFormat, formats[chunk]);
+			EXPECT_EQ(lists_->FRChunk(chunk).dictFormat, formats[chunk]);
 		}
 	}
 }

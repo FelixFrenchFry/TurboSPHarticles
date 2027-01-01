@@ -79,14 +79,6 @@ namespace CPU
 		return xsimd::load_unaligned<SimdArch>(p);
 	}
 
-	// gather scattered float values by particle index
-	inline Float32xSIMD GatherFloat32xSIMD(
-		const float* p,
-		const UInt32xSIMD idx) noexcept
-	{
-		return Float32xSIMD::gather(p, idx);
-	}
-
 	// load a full SIMD chunk or only the valid lanes of the final partial chunk
 	inline Float32xSIMD LoadFloat32xSIMDPartial(
 		const float* p,
@@ -145,22 +137,6 @@ namespace CPU
 		const UIntMask32xSIMD mask) noexcept
 	{
 		return xsimd::batch_bool_cast<float>(mask);
-	}
-
-	// return the valid lanes for neighbor-column k in a SELL chunk
-	inline Mask32xSIMD MaskKLessThanCounts32xSIMD(
-		const uint32_t k,
-		const UInt32xSIMD countV) noexcept
-	{
-		return SelectMask32xSIMD(countV > SetUInt32xSIMD(k));
-	}
-
-	// return the valid lanes for neighbor-column k in a SELL chunk
-	inline Mask32xSIMD MaskKLessThanCounts32xSIMD(
-		const uint32_t k,
-		const uint32_t* counts) noexcept
-	{
-		return MaskKLessThanCounts32xSIMD(k, LoadUInt32xSIMD(counts));
 	}
 
 	// return the lanes a partial chunk covers, so its padding lanes can be masked in registers

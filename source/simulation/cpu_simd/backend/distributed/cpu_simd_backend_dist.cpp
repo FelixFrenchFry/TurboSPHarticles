@@ -100,7 +100,7 @@ namespace
 	}
 
 	// sums the neighbor counts of the first N source particles of one neighbor list
-	uint64_t SumNeighborCounts_Parallel(const SELLNeighborCount* counts, const uint32_t N)
+	uint64_t SumNeighborCounts_Parallel(const NeighborCount* counts, const uint32_t N)
 	{
 		return tbb::parallel_reduce(
 			tbb::blocked_range<uint32_t>(0, N),
@@ -1442,7 +1442,7 @@ void SimBackend_CPU_SIMD::BuildDistributedSolverChunkIdxs(
 
 	#if defined(_DEBUG)
 	// exhaustively validate that the chunk indices are strictly ascending and in range,
-	// so the count query can treat a full-length list as covering every chunk
+	// so the query can treat a full-length list as covering every chunk
 	const uint32_t N_pressureAccChunks = static_cast<uint32_t>(pressureAccChunkIdxs_.size());
 	for (uint32_t i = 0; i != N_pressureAccChunks; i++)
 	{

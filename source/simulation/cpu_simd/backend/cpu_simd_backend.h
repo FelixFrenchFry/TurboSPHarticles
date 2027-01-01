@@ -296,7 +296,7 @@ namespace Sim
 
 		// neighbor search
 		std::unique_ptr<NeighborSearch_CellLinkedList_Compact_CPU_SIMD> neighborSearch_;
-		std::unique_ptr<NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD> neighborList_;
+		std::unique_ptr<NeighborLists_ChunkedDict_CPU_SIMD> neighborList_;
 		friend class NeighborSearch_CellLinkedList_Compact_CPU_SIMD;
 		friend class NeighborSearchTestAccess;
 

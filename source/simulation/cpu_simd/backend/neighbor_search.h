@@ -11,6 +11,7 @@
 // internal
 #include "source/simulation/core/backend_sim.h"
 #include "source/simulation/core/cell_frame.h"
+#include "source/simulation/cpu_simd/simd.h"
 
 
 
@@ -18,6 +19,7 @@ namespace Sim
 {
 	// forward declarations
 	class SimBackend_CPU_SIMD;
+	struct ChunkedDictNeighborResult;
 
 	class NeighborSearch_CellLinkedList_Compact_CPU_SIMD
 	{
@@ -31,9 +33,7 @@ namespace Sim
 		// requires fluid, boundary, rigid particles in cell order from a preceding DataReOrder()
 		void Construct(const SimParams& params);
 
-		void Query_Count(const SimParams& params);
-
-		void Query_Fill(const SimParams& params);
+		void Query(const SimParams& params);
 
 		void DataReOrder(const SimParams& params);
 
@@ -99,12 +99,23 @@ namespace Sim
 			uint32_t slotBase = 0;
 		};
 
+		// per-thread scratch for the neighbors of one chunk, listing each distinct one with its lanes
+		struct ChunkNeighborScratch
+		{
+			std::vector<uint32_t> distinct;
+			std::vector<uint32_t> distinctLaneMasks;
+			uint32_t counts[CPU::N_SIMD_WIDTH]{}; // neighbors of each lane
+		};
+
 		// per-thread query scratch, reused by every query work a thread runs
 		struct QueryMetaScratch
 		{
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE> rangesF;
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE> rangesB;
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE> rangesR;
+			ChunkNeighborScratch nbrsF;
+			ChunkNeighborScratch nbrsB;
+			ChunkNeighborScratch nbrsR;
 		};
 		mutable tbb::enumerable_thread_specific<QueryMetaScratch> queryMetaScratch_;
 
@@ -178,6 +189,16 @@ namespace Sim
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesF,
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesB,
 			boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& rangesR) const;
+
+		// lists the distinct neighbors of a chunk in the query cell ranges with their lanes
+		// (the body IDs are only read to exclude neighbors of the own body)
+		template <bool EXCLUDE_OWN_BODY>
+		static ChunkedDictNeighborResult ListChunkNeighbors(
+			CPU::Float32xSIMD xi, CPU::Float32xSIMD yi, CPU::Float32xSIMD zi, CPU::UInt32xSIMD bodyIdi,
+			const float* xPosJ, const float* yPosJ, const float* zPosJ, const uint32_t* bodyIdJ,
+			float kernelRadiusSqu,
+			const boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& ranges,
+			ChunkNeighborScratch& scratch);
 
 		inline bool IsInsideSimDomain(float x, float y, float z) const noexcept;
 		inline bool IsInsideCellFrame(int cx, int cy, int cz) const noexcept;

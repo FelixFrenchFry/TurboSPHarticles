@@ -5,9 +5,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <gtest/gtest.h>
-#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -16,6 +16,7 @@
 #include <vector>
 
 // internal
+#include "chunk_neighbors.h"
 #include "source/simulation/cpu_simd/backend/sph_solver.h"
 #include "source/simulation/core/solver_constants.h"
 
@@ -33,15 +34,9 @@ namespace
 
 	// populations and neighbor categories follow fluid, boundary, rigid order
 	using NonPressureScene = std::array<std::vector<NonPressureParticle>, 3>;
-	using NonPressureNeighbors = std::array<std::vector<std::vector<uint32_t>>, 3>;
+	using NonPressureNeighbors = std::array<Tests::NeighborRows, 3>;
 	constexpr float untouchedVelocity = -12345.0f;
-	using NeighborLists = Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD;
-	constexpr std::array writeChunks{
-		&NeighborLists::FFChunkWrite, &NeighborLists::FBChunkWrite,
-		&NeighborLists::FRChunkWrite };
-	constexpr std::array finishChunks{
-		&NeighborLists::FinishFFChunkWrite, &NeighborLists::FinishFBChunkWrite,
-		&NeighborLists::FinishFRChunkWrite };
+	using NeighborLists = Sim::NeighborLists_ChunkedDict_CPU_SIMD;
 
 	Sim::SimParams MakeParams(const float particleSizeF = 1.0f)
 	{
@@ -85,18 +80,18 @@ namespace
 		return scene;
 	}
 
-	NonPressureNeighbors MakeMixedNeighbors(const NonPressureScene& scene)
+	// neighbors of each fluid particle by distance, itself included like in the neighbor search
+	NonPressureNeighbors MakeSupportNeighbors(const NonPressureScene& scene, const float kernelRadiusSqu)
 	{
 		auto neighbors = MakeNeighbors(static_cast<uint32_t>(scene[0].size()));
 		for (uint32_t category = 0; category < neighbors.size(); category++)
 		{
-			const uint32_t N_target = static_cast<uint32_t>(scene[category].size());
 			for (uint32_t i = 0; i < scene[0].size(); i++)
 			{
-				const uint32_t N_nbrs = std::min((i + 2 * category) % 4, N_target);
-				for (uint32_t k = 0; k < N_nbrs; k++)
+				for (uint32_t j = 0; j < scene[category].size(); j++)
 				{
-					neighbors[category][i].push_back((3 * i + category + N_target - 1 - k) % N_target);
+					const glm::vec3 displacement = scene[0][i].position - scene[category][j].position;
+					if (glm::dot(displacement, displacement) <= kernelRadiusSqu) { neighbors[category][i].push_back(j); }
 				}
 			}
 		}
@@ -166,70 +161,12 @@ namespace
 			lists_ = std::make_unique<NeighborLists>();
 		}
 
-		void BuildLists(const NonPressureScene& scene, const NonPressureNeighbors& neighbors)
-		{
-			const uint32_t N_F = static_cast<uint32_t>(scene[0].size());
-			const uint32_t N_B = static_cast<uint32_t>(scene[1].size());
-			const uint32_t N_R = static_cast<uint32_t>(scene[2].size());
-			lists_->Resize(N_F, N_B, N_R);
-			lists_->PrepareFluidCountWrite(true);
-			for (uint32_t chunk = 0; chunk < lists_->ChunkNumTotal(); chunk++)
-			{
-				std::array<std::array<uint32_t, CPU::N_SIMD_WIDTH>, 3> counts{};
-				std::array<uint32_t, 3> minRef;
-				minRef.fill(std::numeric_limits<uint32_t>::max());
-				std::array<uint32_t, 3> maxRef{};
-				const uint32_t begin = chunk * CPU::N_SIMD_WIDTH;
-				const uint32_t end = std::min(begin + CPU::N_SIMD_WIDTH, N_F);
-				for (uint32_t category = 0; category < neighbors.size(); category++)
-				{
-					for (uint32_t i = begin; i < end; i++)
-					{
-						counts[category][i - begin] = static_cast<uint32_t>(neighbors[category][i].size());
-						for (const uint32_t j : neighbors[category][i])
-						{
-							minRef[category] = std::min(minRef[category], j);
-							maxRef[category] = std::max(maxRef[category], j);
-						}
-					}
-				}
-				lists_->CommitFluidChunkCounts(chunk,
-					{ counts[0].data(), minRef[0], maxRef[0] },
-					{ counts[1].data(), minRef[1], maxRef[1] },
-					{ counts[2].data(), minRef[2], maxRef[2] });
-			}
-			const std::array<uint32_t, CPU::N_SIMD_WIDTH> noCountsR{};
-			for (uint32_t chunk = 0; chunk < lists_->ChunkNumTotalRigid(); chunk++)
-			{
-				lists_->CommitRigidChunkCounts(chunk,
-					{ noCountsR.data(), std::numeric_limits<uint32_t>::max(), 0 },
-					{ noCountsR.data(), std::numeric_limits<uint32_t>::max(), 0 },
-					{ noCountsR.data(), std::numeric_limits<uint32_t>::max(), 0 });
-			}
-			lists_->Finalize_Count();
-			for (uint32_t chunk = 0; chunk < lists_->ChunkNumTotal(); chunk++)
-			{
-				for (uint32_t category = 0; category < neighbors.size(); category++)
-				{
-					const auto view = (lists_.get()->*writeChunks[category])(chunk);
-					std::array<uint32_t, CPU::N_SIMD_WIDTH> counts{};
-					for (uint32_t i = view.begin; i < view.end; i++)
-					{
-						const auto& row = neighbors[category][i];
-						counts[i - view.begin] = static_cast<uint32_t>(row.size());
-						for (uint32_t k = 0; k < row.size(); k++) { view.StoreNeighbor(i - view.begin, k, row[k]); }
-					}
-					(lists_.get()->*finishChunks[category])(chunk, counts.data());
-				}
-			}
-		}
-
 		std::vector<glm::vec3> EvaluateNonPressure(const NonPressureScene& scene,
 			const NonPressureNeighbors& neighbors, const Sim::SimParams& params = MakeParams(),
 			const std::span<const uint32_t> selectedChunks = {}, const bool useSelectedChunks = false,
 			const std::optional<uint32_t> particleLimit = {})
 		{
-			BuildLists(scene, neighbors);
+			Tests::BuildFluidLists(*lists_, neighbors, static_cast<uint32_t>(scene[1].size()), static_cast<uint32_t>(scene[2].size()));
 			std::array<std::array<std::vector<float>, 3>, 3> positions, velocities;
 			std::array<std::vector<float>, 3> volumes;
 			std::vector<float> density;
@@ -254,7 +191,7 @@ namespace
 			std::array<std::vector<float>, 3> predicted;
 			for (auto& axis : predicted) { axis.assign(N_F + CPU::N_SIMD_WIDTH + 1, untouchedVelocity); }
 			const auto constants = Sim::BuildSolverConstants(params.particleSizeF, params.restDensity);
-			CPU::NonPressureAcceleration_ChunkedSELL(
+			CPU::NonPressureAcceleration_ChunkedDict(
 				positions[0][0].data(), positions[0][1].data(), positions[0][2].data(),
 				positions[1][0].data(), positions[1][1].data(), positions[1][2].data(),
 				positions[2][0].data(), positions[2][1].data(), positions[2][2].data(),
@@ -377,7 +314,7 @@ namespace
 		}
 	}
 
-	// mixed populations and uneven rows must agree across full and partial SIMD chunks
+	// mixed populations must agree across full and partial SIMD chunks
 	TEST_F(SphNonPressureTests, MatchesScalarReferenceAcrossSimdBoundaries)
 	{
 		auto params = MakeParams();
@@ -387,7 +324,7 @@ namespace
 		{
 			SCOPED_TRACE(N_F);
 			const auto scene = MakeMixedScene(N_F);
-			const auto neighbors = MakeMixedNeighbors(scene);
+			const auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 
 			ExpectVelocitiesNear(EvaluateNonPressure(scene, neighbors, params), ReferenceVelocities(scene, neighbors, params));
 		}
@@ -404,7 +341,7 @@ namespace
 			{
 				for (auto& particle : population) { particle.position *= h; }
 			}
-			const auto neighbors = MakeMixedNeighbors(scene);
+			const auto neighbors = MakeSupportNeighbors(scene, 4.0f * h * h);
 			for (const bool fluidViscosity : { false, true })
 			{
 				auto params = MakeParams(h);
@@ -425,7 +362,7 @@ namespace
 		{
 			for (auto& particle : population) { particle.velocity = { 1.0f, -2.0f, 3.0f }; }
 		}
-		auto neighbors = MakeMixedNeighbors(scene);
+		auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 		for (auto& row : neighbors[1]) { row.clear(); }
 
 		ExpectVelocitiesNear(EvaluateNonPressure(scene, neighbors),
@@ -461,7 +398,7 @@ namespace
 	TEST_F(SphNonPressureTests, AppliesOnlyGravityWhenViscositiesAreZero)
 	{
 		const auto scene = MakeMixedScene(CPU::N_SIMD_WIDTH + 1);
-		const auto neighbors = MakeMixedNeighbors(scene);
+		const auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 		auto params = MakeParams();
 		params.viscosityF = 0.0f;
 		params.viscosityB = 0.0f;
@@ -479,7 +416,7 @@ namespace
 	TEST_F(SphNonPressureTests, CopiesCurrentVelocitiesAtZeroTimeStep)
 	{
 		const auto scene = MakeMixedScene(CPU::N_SIMD_WIDTH + 1);
-		const auto neighbors = MakeMixedNeighbors(scene);
+		const auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 		auto params = MakeParams();
 		params.timeStep = 0.0f;
 		params.gravity = { 2.0f, -4.0f, 6.0f };
@@ -520,7 +457,7 @@ namespace
 	TEST_F(SphNonPressureTests, UpdatesOnlySelectedChunks)
 	{
 		const auto scene = MakeMixedScene(3 * CPU::N_SIMD_WIDTH + 1);
-		const auto neighbors = MakeMixedNeighbors(scene);
+		const auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 		const auto params = MakeParams();
 		const std::array<uint32_t, 2> selectedChunks{ 3, 1 };
 		const auto actual = EvaluateNonPressure(scene, neighbors, params, selectedChunks, true);
@@ -539,7 +476,7 @@ namespace
 	TEST_F(SphNonPressureTests, HonorsSelectedChunkMode)
 	{
 		const auto scene = MakeMixedScene(CPU::N_SIMD_WIDTH + 1);
-		const auto neighbors = MakeMixedNeighbors(scene);
+		const auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 		const auto params = MakeParams();
 		const auto actual = EvaluateNonPressure(scene, neighbors, params, {}, true);
 		for (const auto& velocity : actual)
@@ -552,15 +489,13 @@ namespace
 			ReferenceVelocities(scene, neighbors, params));
 	}
 
-	// an owned prefix can gather halo velocities and densities without updating halo destinations
+	// an owned prefix can load halo velocities and densities without updating halo destinations
 	TEST_F(SphNonPressureTests, ComputesOwnedPrefixUsingHaloNeighbors)
 	{
 		const uint32_t N_F = 2 * CPU::N_SIMD_WIDTH + 3;
 		const uint32_t N_ownedF = CPU::N_SIMD_WIDTH + 1;
 		const auto scene = MakeMixedScene(N_F);
-		auto neighbors = MakeMixedNeighbors(scene);
-		neighbors[0][0] = { N_F - 1 };
-		neighbors[0][N_ownedF - 1] = { N_F - 1 };
+		auto neighbors = MakeSupportNeighbors(scene, 4.0f);
 		const auto params = MakeParams();
 		auto expected = ReferenceVelocities(scene, neighbors, params);
 		for (uint32_t i = N_ownedF; i < N_F; i++) { expected[i] = glm::dvec3(untouchedVelocity); }
@@ -576,7 +511,7 @@ namespace
 		}
 	}
 
-	// wide index spans exercise velocity, density, and volume gathers in every neighbor category
+	// wide index spans exercise velocity, density, and volume loads in every neighbor category
 	TEST_F(SphNonPressureTests, ComputesViscosityAcrossCompressedIndexFormats)
 	{
 		NonPressureScene scene;
@@ -585,9 +520,9 @@ namespace
 			population.assign(70'000, { glm::vec3(0.0f), glm::vec3(0.0f), 2.0f, 0.25f });
 		}
 		auto neighbors = MakeNeighbors(static_cast<uint32_t>(scene[0].size()));
-		const std::array<uint32_t, 3> spans{ 255, 256, 65'536 };
-		const std::array<Sim::SELLChunkFormat, 3> formats{
-			Sim::SELLChunkFormat::Delta16, Sim::SELLChunkFormat::Delta16, Sim::SELLChunkFormat::Abs32 };
+		const std::array<uint32_t, 3> spans{ 255, 32'768, 66'000 };
+		const std::array<Sim::NbrChunkFormat, 3> formats{
+			Sim::NbrChunkFormat::Delta16, Sim::NbrChunkFormat::Delta16, Sim::NbrChunkFormat::Abs32 };
 		for (uint32_t chunk = 0; chunk < spans.size(); chunk++)
 		{
 			const uint32_t source = chunk * CPU::N_SIMD_WIDTH;
@@ -605,7 +540,11 @@ namespace
 				high.density = static_cast<float>(5 + 2 * chunk);
 				low.volume = 0.125f * (1 + category + chunk);
 				high.volume = 0.25f * (1 + category + chunk);
-				neighbors[category][source] = { base + spans[chunk], base };
+				for (uint32_t lane = 0; lane < CPU::N_SIMD_WIDTH; lane++)
+				{
+					// (a neighbor in the middle of the widest span leaves it to absolute indices)
+					neighbors[category][source + lane] = { base + spans[chunk], base, base + spans[chunk] / 2 };
+				}
 			}
 		}
 		const auto params = MakeParams();
@@ -614,9 +553,9 @@ namespace
 		{
 			SCOPED_TRACE(chunk);
 			const auto expected = formats[chunk];
-			EXPECT_EQ(lists_->FFChunk(chunk).format, expected);
-			EXPECT_EQ(lists_->FBChunk(chunk).format, expected);
-			EXPECT_EQ(lists_->FRChunk(chunk).format, expected);
+			EXPECT_EQ(lists_->FFChunk(chunk).dictFormat, expected);
+			EXPECT_EQ(lists_->FBChunk(chunk).dictFormat, expected);
+			EXPECT_EQ(lists_->FRChunk(chunk).dictFormat, expected);
 		}
 	}
 }

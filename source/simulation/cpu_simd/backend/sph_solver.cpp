@@ -103,7 +103,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	float* RESTRICT volR = volR_.data();
 	float* RESTRICT psiB = psiB_.data();
 	float* RESTRICT psiR = psiR_.data();
-	NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList = *neighborList_;
+	NeighborLists_ChunkedDict_CPU_SIMD& neighborList = *neighborList_;
 
 	// --- [ neighbor search ] -----------------------------------------------------------------------
 
@@ -112,21 +112,13 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Construction);
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Query);
-	neighborSearch_->Query_Count(params);
-	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
-
-	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Construction);
-	neighborList.Finalize_Count();
-	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Construction);
-
-	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Query);
-	neighborSearch_->Query_Fill(params);
+	neighborSearch_->Query(params);
 	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
 
 	// --- [ density computations ] ------------------------------------------------------------------
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Density_Computation);
-	CPU::Density_ChunkedSELL(
+	CPU::Density_ChunkedDict(
 		xPosF, yPosF, zPosF,
 		xPosB, yPosB, zPosB,
 		xPosR, yPosR, zPosR,
@@ -146,7 +138,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	}
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::NonPressure_Acceleration);
-	CPU::NonPressureAcceleration_ChunkedSELL(
+	CPU::NonPressureAcceleration_ChunkedDict(
 		xPosF, yPosF, zPosF,
 		xPosB, yPosB, zPosB,
 		xPosR, yPosR, zPosR,
@@ -166,7 +158,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	{
 		// accumulate rigid particle forces and torques
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
-		CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
+		CPU::AccumulateRigidParticleNonPressureForces_ChunkedDict(
 			xPosF, yPosF, zPosF,
 			xPosR, yPosR, zPosR,
 			xVelF, yVelF, zVelF,
@@ -187,7 +179,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	// --- [ source-term (density invariance) and diagonal elements ] --------------------------------
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
-	CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
+	CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedDict(
 		xPosF, yPosF, zPosF,
 		xPosB, yPosB, zPosB,
 		xPosR, yPosR, zPosR,
@@ -229,7 +221,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 		PressureSolveErrorSums errorSums{};
 
 		// compute pressure acceleration from current pressure field
-		CPU::PressureAcceleration_ChunkedSELL(
+		CPU::PressureAcceleration_ChunkedDict(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
@@ -260,7 +252,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 		}
 
 		// update system vector and pressure
-		CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
+		CPU::PressureRelaxedJacobiSolver_ChunkedDict(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
@@ -294,7 +286,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	// --- [ finalize pressure acceleration ] --------------------------------------------------------
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_Acceleration);
-	CPU::PressureAcceleration_ChunkedSELL(
+	CPU::PressureAcceleration_ChunkedDict(
 		xPosF, yPosF, zPosF,
 		xPosB, yPosB, zPosB,
 		xPosR, yPosR, zPosR,
@@ -309,7 +301,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	if (N_RB_ > 0)
 	{
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
-		CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
+		CPU::AccumulateRigidParticlePressureForces_ChunkedDict(
 			xPosF, yPosF, zPosF,
 			xPosR, yPosR, zPosR,
 			pressureF,
@@ -408,7 +400,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	float* RESTRICT volR = volR_.data();
 	float* RESTRICT psiB = psiB_.data();
 	float* RESTRICT psiR = psiR_.data();
-	NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList = *neighborList_;
+	NeighborLists_ChunkedDict_CPU_SIMD& neighborList = *neighborList_;
 
 	// --- [ neighbor search ] -----------------------------------------------------------------------
 
@@ -417,15 +409,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Construction);
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Query);
-	neighborSearch_->Query_Count(params);
-	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
-
-	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Construction);
-	neighborList.Finalize_Count();
-	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Construction);
-
-	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Query);
-	neighborSearch_->Query_Fill(params);
+	neighborSearch_->Query(params);
 	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
 
 	// --- [ density computations ] ------------------------------------------------------------------
@@ -435,7 +419,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	benchmarksTracker_.StartBench(Bench::BenchOp::Density_Computation);
 	const auto computeDensity = [&](const std::span<const uint32_t> chunkIdxs)
 	{
-		CPU::Density_ChunkedSELL(
+		CPU::Density_ChunkedDict(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
@@ -471,7 +455,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	const auto computeNonPressureAcceleration =
 		[&](const std::span<const uint32_t> chunkIdxs)
 	{
-		CPU::NonPressureAcceleration_ChunkedSELL(
+		CPU::NonPressureAcceleration_ChunkedDict(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
@@ -507,7 +491,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	if (N_RB_ > 0)
 	{
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
-		CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
+		CPU::AccumulateRigidParticleNonPressureForces_ChunkedDict(
 			xPosF, yPosF, zPosF,
 			xPosR, yPosR, zPosR,
 			xVelF, yVelF, zVelF,
@@ -525,7 +509,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
 	const auto computeSourceAndDiagonal = [&](const std::span<const uint32_t> chunkIdxs)
 	{
-		CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
+		CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedDict(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
@@ -573,7 +557,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 			const uint8_t* particleFlags,
 			tbb::affinity_partitioner& affPart)
 		{
-			CPU::PressureAcceleration_ChunkedSELL(
+			CPU::PressureAcceleration_ChunkedDict(
 				xPosF, yPosF, zPosF,
 				xPosB, yPosB, zPosB,
 				xPosR, yPosR, zPosR,
@@ -629,7 +613,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 			tbb::affinity_partitioner& affPart)
 		{
 			PressureSolveErrorSums errorSums{};
-			CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
+			CPU::PressureRelaxedJacobiSolver_ChunkedDict(
 				xPosF, yPosF, zPosF,
 				xPosB, yPosB, zPosB,
 				xPosR, yPosR, zPosR,
@@ -691,7 +675,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	// --- [ finalize pressure acceleration ] --------------------------------------------------------
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_Acceleration);
-	CPU::PressureAcceleration_ChunkedSELL(
+	CPU::PressureAcceleration_ChunkedDict(
 		xPosF, yPosF, zPosF,
 		xPosB, yPosB, zPosB,
 		xPosR, yPosR, zPosR,
@@ -706,7 +690,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	if (N_RB_ > 0)
 	{
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
-		CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
+		CPU::AccumulateRigidParticlePressureForces_ChunkedDict(
 			xPosF, yPosF, zPosF,
 			xPosR, yPosR, zPosR,
 			pressureF,
@@ -791,7 +775,7 @@ bool SimBackend_CPU_SIMD::TerminationConditionSatisfied(const SimParams& params)
 	return satisfied;
 }
 
-void CPU::Density_ChunkedSELL(
+void CPU::Density_ChunkedDict(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -803,7 +787,7 @@ void CPU::Density_ChunkedSELL(
 	const float* RESTRICT zPosR,
 	const float* RESTRICT psiB,
 	const float* RESTRICT psiR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+	const NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 	const float particleSizeInvF, const float kernelRadiusSqu,
 	const float cubicSplineAlpha, const float massF,
 	const uint32_t N_F,
@@ -815,7 +799,6 @@ void CPU::Density_ChunkedSELL(
 	const uint32_t N_chunks = useSelectedChunks
 		? static_cast<uint32_t>(selectedChunkIdxs.size())
 		: neighborList.ChunkNumTotal();
-	const CPU::Float32xSIMD massFV = CPU::SetFloat32xSIMD(massF);
 	const CPU::KernelConstants_CubicSpline_SIMD kernelConstants =
 		CPU::BuildKernelConstants_CubicSpline_SIMD(particleSizeInvF, cubicSplineAlpha);
 	const CPU::Float32xSIMD weightScaleFV = CPU::SetFloat32xSIMD(
@@ -829,14 +812,14 @@ void CPU::Density_ChunkedSELL(
 			{
 				const uint32_t chunk = useSelectedChunks
 					? selectedChunkIdxs[workIdx] : workIdx;
-				const ChunkedSELLNeighborSpan_Read nbrFF = neighborList.FFChunk(chunk);
-				const ChunkedSELLNeighborSpan_Read nbrFB = neighborList.FBChunk(chunk);
-				const ChunkedSELLNeighborSpan_Read nbrFR = neighborList.FRChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFF = neighborList.FFChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFB = neighborList.FBChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFR = neighborList.FRChunk(chunk);
 				const uint32_t begin = nbrFF.begin;
 				const uint32_t end = std::min(nbrFF.end, N_F);
 				if (begin >= end) { continue; }
 
-				// one SELL chunk, covering up to CPU::N_SIMD_WIDTH consecutive fluid particles
+				// one chunk, covering up to CPU::N_SIMD_WIDTH consecutive fluid particles
 				const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosF, begin, end);
 				const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosF, begin, end);
 				const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosF, begin, end);
@@ -846,7 +829,6 @@ void CPU::Density_ChunkedSELL(
 				CPU::Float32xSIMD tmp_densityR = CPU::ZeroFloat32xSIMD();
 
 				// FF density contribution
-				if (nbrFF.dict)
 				{
 					// each dict pass broadcasts its neighbors into disjoint SIMD lanes
 					// (the kernel is zero for lanes without a neighbor in this pass)
@@ -856,7 +838,7 @@ void CPU::Density_ChunkedSELL(
 					CPU::Float32xSIMD weightSumFF = CPU::ZeroFloat32xSIMD();
 					for (uint32_t pass = 0; pass < nbrFF.DictPassNum(); pass++)
 					{
-						const SELLDictPass nbrsJ = nbrFF.ReadDictPass(pass);
+						const DictPass nbrsJ = nbrFF.ReadDictPass(pass);
 
 						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosNbrF);
 						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosNbrF);
@@ -869,73 +851,39 @@ void CPU::Density_ChunkedSELL(
 					// mass, alpha and 1 / size^3 scale the whole FF sum
 					tmp_densityF = weightSumFF * weightScaleFV;
 				}
-				else
-				{
-					const CPU::UInt32xSIMD countFF = CPU::LoadUInt16AsUInt32xSIMD(nbrFF.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFF.pitch; k++)
-					{
-						// one SELL column, storing neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFF);
-						const CPU::UInt32xSIMD idxJ = nbrFF.LoadNeighborIdx32xSIMD(k);
-
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosF, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosF, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosF, idxJ);
-
-						const CPU::Float32xSIMD kw = CPU::ZeroMaskedFloat32xSIMD(
-							CPU::KernelWeight_CubicSpline_SIMD(
-								dx, dy, dz, particleSizeInvF,
-								kernelRadiusSqu, cubicSplineAlpha), mask);
-						// padded lanes gathered valid indices but contribute zero
-						tmp_densityF = xsimd::fma(massFV, kw, tmp_densityF);
-					}
-				}
 
 				// FB density contribution
 				{
-					const CPU::UInt32xSIMD countFB = CPU::LoadUInt16AsUInt32xSIMD(nbrFB.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFB.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrFB.DictPassNum(); pass++)
 					{
-						// one SELL column, storing neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFB);
-						const CPU::UInt32xSIMD idxJ = nbrFB.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrFB.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosB, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosB, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosB, idxJ);
+						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosB);
+						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosB);
+						const CPU::Float32xSIMD dz = zi - nbrsJ.LoadFloat32xSIMD(zPosB);
 
-						const CPU::Float32xSIMD kw = CPU::ZeroMaskedFloat32xSIMD(
-							CPU::KernelWeight_CubicSpline_SIMD(
-								dx, dy, dz, particleSizeInvF,
-								kernelRadiusSqu, cubicSplineAlpha), mask);
-						const CPU::Float32xSIMD psiBj = CPU::GatherFloat32xSIMD(psiB, idxJ);
-						// padded lanes gathered valid indices but contribute zero
+						const CPU::Float32xSIMD kw = CPU::KernelWeight_CubicSpline_SIMD(
+							dx, dy, dz, particleSizeInvF,
+							kernelRadiusSqu, cubicSplineAlpha);
+						const CPU::Float32xSIMD psiBj = nbrsJ.LoadFloat32xSIMD(psiB);
 						tmp_densityB = xsimd::fma(psiBj, kw, tmp_densityB);
 					}
 				}
 
 				// FR density contribution
 				{
-					const CPU::UInt32xSIMD countFR = CPU::LoadUInt16AsUInt32xSIMD(nbrFR.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFR.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrFR.DictPassNum(); pass++)
 					{
-						// one SELL column, storing neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFR);
-						const CPU::UInt32xSIMD idxJ = nbrFR.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrFR.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosR, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosR, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosR, idxJ);
+						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosR);
+						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosR);
+						const CPU::Float32xSIMD dz = zi - nbrsJ.LoadFloat32xSIMD(zPosR);
 
-						const CPU::Float32xSIMD kw = CPU::ZeroMaskedFloat32xSIMD(
-							CPU::KernelWeight_CubicSpline_SIMD(
-								dx, dy, dz, particleSizeInvF,
-								kernelRadiusSqu, cubicSplineAlpha), mask);
-						const CPU::Float32xSIMD psiRj = CPU::GatherFloat32xSIMD(psiR, idxJ);
-						// padded lanes gathered valid indices but contribute zero
+						const CPU::Float32xSIMD kw = CPU::KernelWeight_CubicSpline_SIMD(
+							dx, dy, dz, particleSizeInvF,
+							kernelRadiusSqu, cubicSplineAlpha);
+						const CPU::Float32xSIMD psiRj = nbrsJ.LoadFloat32xSIMD(psiR);
 						tmp_densityR = xsimd::fma(psiRj, kw, tmp_densityR);
 					}
 				}
@@ -949,7 +897,7 @@ void CPU::Density_ChunkedSELL(
 	);
 }
 
-void CPU::NonPressureAcceleration_ChunkedSELL(
+void CPU::NonPressureAcceleration_ChunkedDict(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -968,7 +916,7 @@ void CPU::NonPressureAcceleration_ChunkedSELL(
 	const float* RESTRICT densityF,
 	const float* RESTRICT volB,
 	const float* RESTRICT volR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+	const NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 	const float timeStep, const float particleSizeInvF,
 	const float particleSizeSquF,
 	const float cubicSplineAlpha,
@@ -1005,14 +953,14 @@ void CPU::NonPressureAcceleration_ChunkedSELL(
 			{
 				const uint32_t chunk = useSelectedChunks
 					? selectedChunkIdxs[workIdx] : workIdx;
-				const ChunkedSELLNeighborSpan_Read nbrFF = neighborList.FFChunk(chunk);
-				const ChunkedSELLNeighborSpan_Read nbrFB = neighborList.FBChunk(chunk);
-				const ChunkedSELLNeighborSpan_Read nbrFR = neighborList.FRChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFF = neighborList.FFChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFB = neighborList.FBChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFR = neighborList.FRChunk(chunk);
 				const uint32_t begin = nbrFF.begin;
 				const uint32_t end = std::min(nbrFF.end, N_F);
 				if (begin >= end) { continue; }
 
-				// one SELL chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
+				// one chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
 				const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosF, begin, end);
 				const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosF, begin, end);
 				const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosF, begin, end);
@@ -1031,7 +979,6 @@ void CPU::NonPressureAcceleration_ChunkedSELL(
 				CPU::Float32xSIMD tmp_zAccViscR = CPU::ZeroFloat32xSIMD();
 
 				// FF viscosity acceleration
-				if (nbrFF.dict)
 				{
 					// each dict pass broadcasts its neighbors into disjoint SIMD lanes
 					// (the kernel is zero for lanes without a neighbor in this pass)
@@ -1044,7 +991,7 @@ void CPU::NonPressureAcceleration_ChunkedSELL(
 					const float* const RESTRICT zVelNbrF = zVelF;
 					for (uint32_t pass = 0; pass < nbrFF.DictPassNum(); pass++)
 					{
-						const SELLDictPass nbrsJ = nbrFF.ReadDictPass(pass);
+						const DictPass nbrsJ = nbrFF.ReadDictPass(pass);
 
 						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosNbrF);
 						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosNbrF);
@@ -1074,56 +1021,16 @@ void CPU::NonPressureAcceleration_ChunkedSELL(
 					tmp_yAccViscF *= massFV;
 					tmp_zAccViscF *= massFV;
 				}
-				else
-				{
-					const CPU::UInt32xSIMD countFF = CPU::LoadUInt16AsUInt32xSIMD(nbrFF.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFF.pitch; k++)
-					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFF);
-						const CPU::UInt32xSIMD idxJ = nbrFF.LoadNeighborIdx32xSIMD(k);
-
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosF, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosF, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosF, idxJ);
-						const CPU::Float32xSIMD dvx = vxi - CPU::GatherFloat32xSIMD(xVelF, idxJ);
-						const CPU::Float32xSIMD dvy = vyi - CPU::GatherFloat32xSIMD(yVelF, idxJ);
-						const CPU::Float32xSIMD dvz = vzi - CPU::GatherFloat32xSIMD(zVelF, idxJ);
-
-						const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-							xsimd::fma(dy, dy, dz * dz));
-						const CPU::Float32xSIMD kgFac =
-							CPU::KernelGradientFactorNoMinDist_CubicSpline_SIMD(distSqu, kernelConstants);
-
-						const CPU::Float32xSIMD dot = xsimd::fma(dvx, dx,
-							xsimd::fma(dvy, dy, dvz * dz));
-						const CPU::Float32xSIMD densityJ =
-							xsimd::max(CPU::GatherFloat32xSIMD(densityF, idxJ), eps);
-						const CPU::Float32xSIMD accCoeff =
-							(massFV * dot) / (densityJ * (distSqu + particleSizeSquEps)) * kgFac;
-						const CPU::Float32xSIMD accCoeffMasked =
-							CPU::ZeroMaskedFloat32xSIMD(accCoeff, mask);
-
-						// padded lanes gathered valid indices but contribute zero
-						tmp_xAccViscF = xsimd::fma(accCoeffMasked, dx, tmp_xAccViscF);
-						tmp_yAccViscF = xsimd::fma(accCoeffMasked, dy, tmp_yAccViscF);
-						tmp_zAccViscF = xsimd::fma(accCoeffMasked, dz, tmp_zAccViscF);
-					}
-				}
 
 				// FB viscosity acceleration
 				{
-					const CPU::UInt32xSIMD countFB = CPU::LoadUInt16AsUInt32xSIMD(nbrFB.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFB.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrFB.DictPassNum(); pass++)
 					{
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFB);
-						const CPU::UInt32xSIMD idxJ = nbrFB.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrFB.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosB, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosB, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosB, idxJ);
+						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosB);
+						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosB);
+						const CPU::Float32xSIMD dz = zi - nbrsJ.LoadFloat32xSIMD(zPosB);
 
 						CPU::Float32xSIMD xkg;
 						CPU::Float32xSIMD ykg;
@@ -1138,30 +1045,25 @@ void CPU::NonPressureAcceleration_ChunkedSELL(
 							xsimd::fma(dvy, dy, dvz * dz));
 						const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
 							xsimd::fma(dy, dy, dz * dz));
-						const CPU::Float32xSIMD volBj = CPU::GatherFloat32xSIMD(volB, idxJ);
+						const CPU::Float32xSIMD volBj = nbrsJ.LoadFloat32xSIMD(volB);
 						const CPU::Float32xSIMD accCoeff =
 							(volBj * dot) / (distSqu + particleSizeSquEps);
-						const CPU::Float32xSIMD accCoeffMasked =
-							CPU::ZeroMaskedFloat32xSIMD(accCoeff, mask);
 
-						tmp_xAccViscB = xsimd::fma(accCoeffMasked, xkg, tmp_xAccViscB);
-						tmp_yAccViscB = xsimd::fma(accCoeffMasked, ykg, tmp_yAccViscB);
-						tmp_zAccViscB = xsimd::fma(accCoeffMasked, zkg, tmp_zAccViscB);
+						tmp_xAccViscB = xsimd::fma(accCoeff, xkg, tmp_xAccViscB);
+						tmp_yAccViscB = xsimd::fma(accCoeff, ykg, tmp_yAccViscB);
+						tmp_zAccViscB = xsimd::fma(accCoeff, zkg, tmp_zAccViscB);
 					}
 				}
 
 				// FR viscosity acceleration
 				{
-					const CPU::UInt32xSIMD countFR = CPU::LoadUInt16AsUInt32xSIMD(nbrFR.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFR.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrFR.DictPassNum(); pass++)
 					{
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFR);
-						const CPU::UInt32xSIMD idxJ = nbrFR.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrFR.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosR, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosR, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosR, idxJ);
+						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosR);
+						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosR);
+						const CPU::Float32xSIMD dz = zi - nbrsJ.LoadFloat32xSIMD(zPosR);
 
 						CPU::Float32xSIMD xkg;
 						CPU::Float32xSIMD ykg;
@@ -1169,22 +1071,20 @@ void CPU::NonPressureAcceleration_ChunkedSELL(
 						CPU::KernelGradient_CubicSpline_SIMD(
 							dx, dy, dz, kernelConstants, xkg, ykg, zkg);
 
-						const CPU::Float32xSIMD dvx = vxi - CPU::GatherFloat32xSIMD(xVelR, idxJ);
-						const CPU::Float32xSIMD dvy = vyi - CPU::GatherFloat32xSIMD(yVelR, idxJ);
-						const CPU::Float32xSIMD dvz = vzi - CPU::GatherFloat32xSIMD(zVelR, idxJ);
+						const CPU::Float32xSIMD dvx = vxi - nbrsJ.LoadFloat32xSIMD(xVelR);
+						const CPU::Float32xSIMD dvy = vyi - nbrsJ.LoadFloat32xSIMD(yVelR);
+						const CPU::Float32xSIMD dvz = vzi - nbrsJ.LoadFloat32xSIMD(zVelR);
 						const CPU::Float32xSIMD dot = xsimd::fma(dvx, dx,
 							xsimd::fma(dvy, dy, dvz * dz));
 						const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
 							xsimd::fma(dy, dy, dz * dz));
-						const CPU::Float32xSIMD volRj = CPU::GatherFloat32xSIMD(volR, idxJ);
+						const CPU::Float32xSIMD volRj = nbrsJ.LoadFloat32xSIMD(volR);
 						const CPU::Float32xSIMD accCoeff =
 							(volRj * dot) / (distSqu + particleSizeSquEps);
-						const CPU::Float32xSIMD accCoeffMasked =
-							CPU::ZeroMaskedFloat32xSIMD(accCoeff, mask);
 
-						tmp_xAccViscR = xsimd::fma(accCoeffMasked, xkg, tmp_xAccViscR);
-						tmp_yAccViscR = xsimd::fma(accCoeffMasked, ykg, tmp_yAccViscR);
-						tmp_zAccViscR = xsimd::fma(accCoeffMasked, zkg, tmp_zAccViscR);
+						tmp_xAccViscR = xsimd::fma(accCoeff, xkg, tmp_xAccViscR);
+						tmp_yAccViscR = xsimd::fma(accCoeff, ykg, tmp_yAccViscR);
+						tmp_zAccViscR = xsimd::fma(accCoeff, zkg, tmp_zAccViscR);
 					}
 				}
 
@@ -1208,7 +1108,7 @@ void CPU::NonPressureAcceleration_ChunkedSELL(
 	);
 }
 
-void CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
+void CPU::AccumulateRigidParticleNonPressureForces_ChunkedDict(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -1222,7 +1122,7 @@ void CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
 	const float* RESTRICT yVelR,
 	const float* RESTRICT zVelR,
 	const float* RESTRICT volR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+	const NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 	const float particleSizeInvF, const float particleSizeSquF,
 	const float cubicSplineAlpha,
 	const float massF, const float viscosityB,
@@ -1244,12 +1144,12 @@ void CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
 		{
 			for (uint32_t chunk = r.begin(); chunk != r.end(); chunk++)
 			{
-				const ChunkedSELLNeighborSpan_Read nbrRF = neighborList.RFChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrRF = neighborList.RFChunk(chunk);
 				const uint32_t begin = nbrRF.begin;
 				const uint32_t end = std::min(nbrRF.end, N_R);
 				if (begin >= end) { continue; }
 
-				// one SELL chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
+				// one chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
 				const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosR, begin, end);
 				const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosR, begin, end);
 				const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosR, begin, end);
@@ -1264,20 +1164,16 @@ void CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
 
 				// RF viscosity reaction force
 				{
-					const CPU::UInt32xSIMD countRF = CPU::LoadUInt16AsUInt32xSIMD(nbrRF.counts + begin);
-
-					for (uint32_t k = 0; k < nbrRF.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrRF.DictPassNum(); pass++)
 					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countRF);
-						const CPU::UInt32xSIMD idxJ = nbrRF.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrRF.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = CPU::GatherFloat32xSIMD(xPosF, idxJ) - xi;
-						const CPU::Float32xSIMD dy = CPU::GatherFloat32xSIMD(yPosF, idxJ) - yi;
-						const CPU::Float32xSIMD dz = CPU::GatherFloat32xSIMD(zPosF, idxJ) - zi;
-						const CPU::Float32xSIMD dvx = CPU::GatherFloat32xSIMD(xVelF, idxJ) - vxi;
-						const CPU::Float32xSIMD dvy = CPU::GatherFloat32xSIMD(yVelF, idxJ) - vyi;
-						const CPU::Float32xSIMD dvz = CPU::GatherFloat32xSIMD(zVelF, idxJ) - vzi;
+						const CPU::Float32xSIMD dx = nbrsJ.LoadFloat32xSIMD(xPosF) - xi;
+						const CPU::Float32xSIMD dy = nbrsJ.LoadFloat32xSIMD(yPosF) - yi;
+						const CPU::Float32xSIMD dz = nbrsJ.LoadFloat32xSIMD(zPosF) - zi;
+						const CPU::Float32xSIMD dvx = nbrsJ.LoadFloat32xSIMD(xVelF) - vxi;
+						const CPU::Float32xSIMD dvy = nbrsJ.LoadFloat32xSIMD(yVelF) - vyi;
+						const CPU::Float32xSIMD dvz = nbrsJ.LoadFloat32xSIMD(zVelF) - vzi;
 
 						CPU::Float32xSIMD xkg;
 						CPU::Float32xSIMD ykg;
@@ -1291,13 +1187,11 @@ void CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
 							xsimd::fma(dy, dy, dz * dz));
 						const CPU::Float32xSIMD accCoeff =
 							(volRi * dot) / (distSqu + particleSizeSquEps);
-						const CPU::Float32xSIMD forceCoeffMasked =
-							CPU::ZeroMaskedFloat32xSIMD(forceFacB * accCoeff, mask);
+						const CPU::Float32xSIMD forceCoeff = forceFacB * accCoeff;
 
-						// padded lanes gathered valid indices but contribute zero
-						xForce = xsimd::fma(forceCoeffMasked, xkg, xForce);
-						yForce = xsimd::fma(forceCoeffMasked, ykg, yForce);
-						zForce = xsimd::fma(forceCoeffMasked, zkg, zForce);
+						xForce = xsimd::fma(forceCoeff, xkg, xForce);
+						yForce = xsimd::fma(forceCoeff, ykg, yForce);
+						zForce = xsimd::fma(forceCoeff, zkg, zForce);
 					}
 				}
 
@@ -1311,7 +1205,7 @@ void CPU::AccumulateRigidParticleNonPressureForces_ChunkedSELL(
 	);
 }
 
-void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
+void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedDict(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -1330,7 +1224,7 @@ void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
 	const float* RESTRICT densityF,
 	const float* RESTRICT psiB,
 	const float* RESTRICT psiR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+	const NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 	const float timeStep, const float particleSizeInvF,
 	const float cubicSplineAlpha,
 	const float restDensity, const float restDensitySquInv,
@@ -1370,14 +1264,14 @@ void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
 			{
 				const uint32_t chunk = useSelectedChunks
 					? selectedChunkIdxs[workIdx] : workIdx;
-				const ChunkedSELLNeighborSpan_Read nbrFF = neighborList.FFChunk(chunk);
-				const ChunkedSELLNeighborSpan_Read nbrFB = neighborList.FBChunk(chunk);
-				const ChunkedSELLNeighborSpan_Read nbrFR = neighborList.FRChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFF = neighborList.FFChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFB = neighborList.FBChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFR = neighborList.FRChunk(chunk);
 				const uint32_t begin = nbrFF.begin;
 				const uint32_t end = std::min(nbrFF.end, N_F);
 				if (begin >= end) { continue; }
 
-				// one SELL chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
+				// one chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
 				const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosF, begin, end);
 				const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosF, begin, end);
 				const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosF, begin, end);
@@ -1400,7 +1294,6 @@ void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
 				CPU::Float32xSIMD zCTermR = CPU::ZeroFloat32xSIMD();
 
 				// FF pressure source term and diagonal
-				if (nbrFF.dict)
 				{
 					// each dict pass broadcasts its neighbors into disjoint SIMD lanes
 					// (the kernel is zero for lanes without a neighbor in this pass)
@@ -1412,7 +1305,7 @@ void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
 					const float* const RESTRICT zVelPredNbrF = zVelPredF;
 					for (uint32_t pass = 0; pass < nbrFF.DictPassNum(); pass++)
 					{
-						const SELLDictPass nbrsJ = nbrFF.ReadDictPass(pass);
+						const DictPass nbrsJ = nbrFF.ReadDictPass(pass);
 
 						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosNbrF);
 						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosNbrF);
@@ -1438,56 +1331,16 @@ void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
 						gradSquSumF = xsimd::fma(kgFac, kgFac * distSqu, gradSquSumF);
 					}
 				}
-				else
-				{
-					const CPU::UInt32xSIMD countFF = CPU::LoadUInt16AsUInt32xSIMD(nbrFF.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFF.pitch; k++)
-					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFF);
-						const CPU::UInt32xSIMD idxJ = nbrFF.LoadNeighborIdx32xSIMD(k);
-
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosF, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosF, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosF, idxJ);
-						const CPU::Float32xSIMD dvpx = vpxi - CPU::GatherFloat32xSIMD(xVelPredF, idxJ);
-						const CPU::Float32xSIMD dvpy = vpyi - CPU::GatherFloat32xSIMD(yVelPredF, idxJ);
-						const CPU::Float32xSIMD dvpz = vpzi - CPU::GatherFloat32xSIMD(zVelPredF, idxJ);
-
-						const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-							xsimd::fma(dy, dy, dz * dz));
-						const CPU::Float32xSIMD kgFac =
-							CPU::KernelGradientFactorNoMinDist_CubicSpline_SIMD(distSqu, kernelConstants);
-
-						const CPU::Float32xSIMD sourceTerm =
-							xsimd::fma(dvpx, dx, xsimd::fma(dvpy, dy, dvpz * dz));
-
-						// padded lanes gathered valid indices but contribute zero
-						const CPU::Float32xSIMD kgFacMasked = CPU::ZeroMaskedFloat32xSIMD(kgFac, mask);
-						tmp_SourceTermF = xsimd::fma(kgFacMasked, sourceTerm, tmp_SourceTermF);
-						xCTermF = xsimd::fma(kgFacMasked, dx, xCTermF);
-						yCTermF = xsimd::fma(kgFacMasked, dy, yCTermF);
-						zCTermF = xsimd::fma(kgFacMasked, dz, zCTermF);
-
-						// (kgFac * distSqu first keeps the self pair exactly zero)
-						gradSquSumF = xsimd::fma(kgFacMasked, kgFac * distSqu, gradSquSumF);
-					}
-				}
 
 				// FB pressure source term and diagonal
 				{
-					const CPU::UInt32xSIMD countFB = CPU::LoadUInt16AsUInt32xSIMD(nbrFB.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFB.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrFB.DictPassNum(); pass++)
 					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFB);
-						const CPU::UInt32xSIMD idxJ = nbrFB.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrFB.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosB, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosB, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosB, idxJ);
+						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosB);
+						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosB);
+						const CPU::Float32xSIMD dz = zi - nbrsJ.LoadFloat32xSIMD(zPosB);
 
 						CPU::Float32xSIMD xkg;
 						CPU::Float32xSIMD ykg;
@@ -1500,30 +1353,24 @@ void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
 						const CPU::Float32xSIMD dvpz = vpzi - CPU::ZeroFloat32xSIMD();
 						const CPU::Float32xSIMD sourceTerm =
 							xsimd::fma(dvpx, xkg, xsimd::fma(dvpy, ykg, dvpz * zkg));
-						const CPU::Float32xSIMD psiBj = CPU::GatherFloat32xSIMD(psiB, idxJ);
-						const CPU::Float32xSIMD psiBjMasked = CPU::ZeroMaskedFloat32xSIMD(psiBj, mask);
+						const CPU::Float32xSIMD psiBj = nbrsJ.LoadFloat32xSIMD(psiB);
 
-						// padded lanes gathered valid indices but contribute zero
-						tmp_SourceTermB = xsimd::fma(psiBjMasked, sourceTerm, tmp_SourceTermB);
-						xCTermB = xsimd::fma(psiBjMasked, xkg, xCTermB);
-						yCTermB = xsimd::fma(psiBjMasked, ykg, yCTermB);
-						zCTermB = xsimd::fma(psiBjMasked, zkg, zCTermB);
+						tmp_SourceTermB = xsimd::fma(psiBj, sourceTerm, tmp_SourceTermB);
+						xCTermB = xsimd::fma(psiBj, xkg, xCTermB);
+						yCTermB = xsimd::fma(psiBj, ykg, yCTermB);
+						zCTermB = xsimd::fma(psiBj, zkg, zCTermB);
 					}
 				}
 
 				// FR pressure source term and diagonal
 				{
-					const CPU::UInt32xSIMD countFR = CPU::LoadUInt16AsUInt32xSIMD(nbrFR.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFR.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrFR.DictPassNum(); pass++)
 					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFR);
-						const CPU::UInt32xSIMD idxJ = nbrFR.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrFR.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosR, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosR, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosR, idxJ);
+						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosR);
+						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosR);
+						const CPU::Float32xSIMD dz = zi - nbrsJ.LoadFloat32xSIMD(zPosR);
 
 						CPU::Float32xSIMD xkg;
 						CPU::Float32xSIMD ykg;
@@ -1531,19 +1378,17 @@ void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
 						CPU::KernelGradient_CubicSpline_SIMD(
 							dx, dy, dz, kernelConstants, xkg, ykg, zkg);
 
-						const CPU::Float32xSIMD dvpx = vpxi - CPU::GatherFloat32xSIMD(xVelR, idxJ);
-						const CPU::Float32xSIMD dvpy = vpyi - CPU::GatherFloat32xSIMD(yVelR, idxJ);
-						const CPU::Float32xSIMD dvpz = vpzi - CPU::GatherFloat32xSIMD(zVelR, idxJ);
+						const CPU::Float32xSIMD dvpx = vpxi - nbrsJ.LoadFloat32xSIMD(xVelR);
+						const CPU::Float32xSIMD dvpy = vpyi - nbrsJ.LoadFloat32xSIMD(yVelR);
+						const CPU::Float32xSIMD dvpz = vpzi - nbrsJ.LoadFloat32xSIMD(zVelR);
 						const CPU::Float32xSIMD sourceTerm =
 							xsimd::fma(dvpx, xkg, xsimd::fma(dvpy, ykg, dvpz * zkg));
-						const CPU::Float32xSIMD psiRj = CPU::GatherFloat32xSIMD(psiR, idxJ);
-						const CPU::Float32xSIMD psiRjMasked = CPU::ZeroMaskedFloat32xSIMD(psiRj, mask);
+						const CPU::Float32xSIMD psiRj = nbrsJ.LoadFloat32xSIMD(psiR);
 
-						// padded lanes gathered valid indices but contribute zero
-						tmp_SourceTermR = xsimd::fma(psiRjMasked, sourceTerm, tmp_SourceTermR);
-						xCTermR = xsimd::fma(psiRjMasked, xkg, xCTermR);
-						yCTermR = xsimd::fma(psiRjMasked, ykg, yCTermR);
-						zCTermR = xsimd::fma(psiRjMasked, zkg, zCTermR);
+						tmp_SourceTermR = xsimd::fma(psiRj, sourceTerm, tmp_SourceTermR);
+						xCTermR = xsimd::fma(psiRj, xkg, xCTermR);
+						yCTermR = xsimd::fma(psiRj, ykg, yCTermR);
+						zCTermR = xsimd::fma(psiRj, zkg, zCTermR);
 					}
 				}
 
@@ -1593,7 +1438,7 @@ void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
 }
 
 // TODO: create separate optimized versions of this kernel, instead of having flags affect behavior?
-void CPU::PressureAcceleration_ChunkedSELL(
+void CPU::PressureAcceleration_ChunkedDict(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -1606,7 +1451,7 @@ void CPU::PressureAcceleration_ChunkedSELL(
 	const float* RESTRICT pressureF,
 	const float* RESTRICT psiB,
 	const float* RESTRICT psiR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+	const NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 	const float particleSizeInvF,
 	const float cubicSplineAlpha, const float restDensity,
 	const float massF, const float pressGamma,
@@ -1640,26 +1485,24 @@ void CPU::PressureAcceleration_ChunkedSELL(
 				const uint32_t chunk = useSelectedChunks
 					? selectedChunkIdxs[workIdx]
 					: workIdx;
-				const ChunkedSELLNeighborSpan_Read nbrFF = neighborList.FFChunk(chunk);
-				const ChunkedSELLNeighborSpan_Read nbrFB = neighborList.FBChunk(chunk);
-				const ChunkedSELLNeighborSpan_Read nbrFR = neighborList.FRChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFF = neighborList.FFChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFB = neighborList.FBChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFR = neighborList.FRChunk(chunk);
 				const uint32_t begin = nbrFF.begin;
 				const uint32_t end = std::min(nbrFF.end, N_F);
 				if (begin >= end) { continue; }
 
-				// one SELL chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
+				// one chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
 				const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosF, begin, end);
 				const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosF, begin, end);
 				const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosF, begin, end);
 				const CPU::Float32xSIMD presi = CPU::LoadFloat32xSIMDPartial(pressureF, begin, end);
-				const CPU::Float32xSIMD accCoeffF_outer = massFV * presi * densiInvSquV;
 
 				CPU::Float32xSIMD tmp_xAccPressF = CPU::ZeroFloat32xSIMD();
 				CPU::Float32xSIMD tmp_yAccPressF = CPU::ZeroFloat32xSIMD();
 				CPU::Float32xSIMD tmp_zAccPressF = CPU::ZeroFloat32xSIMD();
 
 				// FF pressure acceleration
-				if (nbrFF.dict)
 				{
 					// each dict pass broadcasts its neighbors into disjoint SIMD lanes
 					// (the kernel is zero for lanes without a neighbor in this pass)
@@ -1672,7 +1515,7 @@ void CPU::PressureAcceleration_ChunkedSELL(
 					const float* const RESTRICT zPosNbrF = zPosF;
 					for (uint32_t pass = 0; pass < nbrFF.DictPassNum(); pass++)
 					{
-						const SELLDictPass nbrsJ = nbrFF.ReadDictPass(pass);
+						const DictPass nbrsJ = nbrFF.ReadDictPass(pass);
 
 						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosNbrF);
 						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosNbrF);
@@ -1697,50 +1540,16 @@ void CPU::PressureAcceleration_ChunkedSELL(
 					tmp_yAccPressF = yAccPressFF * accCoeffFF_outer;
 					tmp_zAccPressF = zAccPressFF * accCoeffFF_outer;
 				}
-				else
-				{
-					const CPU::UInt32xSIMD countFF = CPU::LoadUInt16AsUInt32xSIMD(nbrFF.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFF.pitch; k++)
-					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFF);
-						const CPU::UInt32xSIMD idxJ = nbrFF.LoadNeighborIdx32xSIMD(k);
-
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosF, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosF, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosF, idxJ);
-
-						const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-							xsimd::fma(dy, dy, dz * dz));
-						const CPU::Float32xSIMD kgFac =
-							CPU::KernelGradientFactorNoMinDist_CubicSpline_SIMD(distSqu, kernelConstants);
-
-						const CPU::Float32xSIMD presj = CPU::GatherFloat32xSIMD(pressureF, idxJ);
-						const CPU::Float32xSIMD accCoeffF =
-							(accCoeffF_outer + massFV * presj * densiInvSquV) * kgFac;
-						const CPU::Float32xSIMD accCoeffFMasked = CPU::ZeroMaskedFloat32xSIMD(accCoeffF, mask);
-
-						// padded lanes gathered valid indices but contribute zero
-						tmp_xAccPressF = xsimd::fma(accCoeffFMasked, dx, tmp_xAccPressF);
-						tmp_yAccPressF = xsimd::fma(accCoeffFMasked, dy, tmp_yAccPressF);
-						tmp_zAccPressF = xsimd::fma(accCoeffFMasked, dz, tmp_zAccPressF);
-					}
-				}
 
 				// FB pressure acceleration
 				{
-					const CPU::UInt32xSIMD countFB = CPU::LoadUInt16AsUInt32xSIMD(nbrFB.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFB.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrFB.DictPassNum(); pass++)
 					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFB);
-						const CPU::UInt32xSIMD idxJ = nbrFB.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrFB.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosB, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosB, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosB, idxJ);
+						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosB);
+						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosB);
+						const CPU::Float32xSIMD dz = zi - nbrsJ.LoadFloat32xSIMD(zPosB);
 
 						CPU::Float32xSIMD xkg;
 						CPU::Float32xSIMD ykg;
@@ -1748,30 +1557,24 @@ void CPU::PressureAcceleration_ChunkedSELL(
 						CPU::KernelGradient_CubicSpline_SIMD(
 							dx, dy, dz, kernelConstants, xkg, ykg, zkg);
 
-						const CPU::Float32xSIMD psiBj = CPU::GatherFloat32xSIMD(psiB, idxJ);
+						const CPU::Float32xSIMD psiBj = nbrsJ.LoadFloat32xSIMD(psiB);
 						const CPU::Float32xSIMD accCoeffB = accCoeffB_outer * psiBj * presi;
-						const CPU::Float32xSIMD accCoeffBMasked = CPU::ZeroMaskedFloat32xSIMD(accCoeffB, mask);
 
-						// padded lanes gathered valid indices but contribute zero
-						tmp_xAccPressF = xsimd::fma(accCoeffBMasked, xkg, tmp_xAccPressF);
-						tmp_yAccPressF = xsimd::fma(accCoeffBMasked, ykg, tmp_yAccPressF);
-						tmp_zAccPressF = xsimd::fma(accCoeffBMasked, zkg, tmp_zAccPressF);
+						tmp_xAccPressF = xsimd::fma(accCoeffB, xkg, tmp_xAccPressF);
+						tmp_yAccPressF = xsimd::fma(accCoeffB, ykg, tmp_yAccPressF);
+						tmp_zAccPressF = xsimd::fma(accCoeffB, zkg, tmp_zAccPressF);
 					}
 				}
 
 				// FR pressure acceleration
 				{
-					const CPU::UInt32xSIMD countFR = CPU::LoadUInt16AsUInt32xSIMD(nbrFR.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFR.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrFR.DictPassNum(); pass++)
 					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFR);
-						const CPU::UInt32xSIMD idxJ = nbrFR.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrFR.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosR, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosR, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosR, idxJ);
+						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosR);
+						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosR);
+						const CPU::Float32xSIMD dz = zi - nbrsJ.LoadFloat32xSIMD(zPosR);
 
 						CPU::Float32xSIMD xkg;
 						CPU::Float32xSIMD ykg;
@@ -1779,14 +1582,12 @@ void CPU::PressureAcceleration_ChunkedSELL(
 						CPU::KernelGradient_CubicSpline_SIMD(
 							dx, dy, dz, kernelConstants, xkg, ykg, zkg);
 
-						const CPU::Float32xSIMD psiRj = CPU::GatherFloat32xSIMD(psiR, idxJ);
+						const CPU::Float32xSIMD psiRj = nbrsJ.LoadFloat32xSIMD(psiR);
 						const CPU::Float32xSIMD accCoeffB = accCoeffB_outer * psiRj * presi;
-						const CPU::Float32xSIMD accCoeffBMasked = CPU::ZeroMaskedFloat32xSIMD(accCoeffB, mask);
 
-						// padded lanes gathered valid indices but contribute zero
-						tmp_xAccPressF = xsimd::fma(accCoeffBMasked, xkg, tmp_xAccPressF);
-						tmp_yAccPressF = xsimd::fma(accCoeffBMasked, ykg, tmp_yAccPressF);
-						tmp_zAccPressF = xsimd::fma(accCoeffBMasked, zkg, tmp_zAccPressF);
+						tmp_xAccPressF = xsimd::fma(accCoeffB, xkg, tmp_xAccPressF);
+						tmp_yAccPressF = xsimd::fma(accCoeffB, ykg, tmp_yAccPressF);
+						tmp_zAccPressF = xsimd::fma(accCoeffB, zkg, tmp_zAccPressF);
 					}
 				}
 
@@ -1803,7 +1604,7 @@ void CPU::PressureAcceleration_ChunkedSELL(
 	);
 }
 
-void CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
+void CPU::AccumulateRigidParticlePressureForces_ChunkedDict(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -1812,7 +1613,7 @@ void CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
 	const float* RESTRICT zPosR,
 	const float* RESTRICT pressureF,
 	const float* RESTRICT psiR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+	const NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 	const float particleSizeInvF,
 	const float cubicSplineAlpha, const float restDensity,
 	const float massF, const float pressGamma,
@@ -1835,12 +1636,12 @@ void CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
 		{
 			for (uint32_t chunk = r.begin(); chunk != r.end(); chunk++)
 			{
-				const ChunkedSELLNeighborSpan_Read nbrRF = neighborList.RFChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrRF = neighborList.RFChunk(chunk);
 				const uint32_t begin = nbrRF.begin;
 				const uint32_t end = std::min(nbrRF.end, N_R);
 				if (begin >= end) { continue; }
 
-				// one SELL chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
+				// one chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
 				const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosR, begin, end);
 				const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosR, begin, end);
 				const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosR, begin, end);
@@ -1852,17 +1653,13 @@ void CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
 
 				// RF pressure reaction force
 				{
-					const CPU::UInt32xSIMD countRF = CPU::LoadUInt16AsUInt32xSIMD(nbrRF.counts + begin);
-
-					for (uint32_t k = 0; k < nbrRF.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrRF.DictPassNum(); pass++)
 					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countRF);
-						const CPU::UInt32xSIMD idxJ = nbrRF.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrRF.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = CPU::GatherFloat32xSIMD(xPosF, idxJ) - xi;
-						const CPU::Float32xSIMD dy = CPU::GatherFloat32xSIMD(yPosF, idxJ) - yi;
-						const CPU::Float32xSIMD dz = CPU::GatherFloat32xSIMD(zPosF, idxJ) - zi;
+						const CPU::Float32xSIMD dx = nbrsJ.LoadFloat32xSIMD(xPosF) - xi;
+						const CPU::Float32xSIMD dy = nbrsJ.LoadFloat32xSIMD(yPosF) - yi;
+						const CPU::Float32xSIMD dz = nbrsJ.LoadFloat32xSIMD(zPosF) - zi;
 
 						CPU::Float32xSIMD xkg;
 						CPU::Float32xSIMD ykg;
@@ -1870,13 +1667,11 @@ void CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
 						CPU::KernelGradient_CubicSpline_SIMD(
 							dx, dy, dz, kernelConstants, xkg, ykg, zkg);
 
-						const CPU::Float32xSIMD forceCoeffMasked = CPU::ZeroMaskedFloat32xSIMD(
-							forceFacBi * CPU::GatherFloat32xSIMD(pressureF, idxJ), mask);
+						const CPU::Float32xSIMD forceCoeff = forceFacBi * nbrsJ.LoadFloat32xSIMD(pressureF);
 
-						// padded lanes gathered valid indices but contribute zero
-						xForce = xsimd::fma(forceCoeffMasked, xkg, xForce);
-						yForce = xsimd::fma(forceCoeffMasked, ykg, yForce);
-						zForce = xsimd::fma(forceCoeffMasked, zkg, zForce);
+						xForce = xsimd::fma(forceCoeff, xkg, xForce);
+						yForce = xsimd::fma(forceCoeff, ykg, yForce);
+						zForce = xsimd::fma(forceCoeff, zkg, zForce);
 					}
 				}
 
@@ -1894,7 +1689,7 @@ void CPU::AccumulateRigidParticlePressureForces_ChunkedSELL(
 }
 
 // TODO: create separate optimized versions of this kernel, instead of having flags affect behavior?
-void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
+void CPU::PressureRelaxedJacobiSolver_ChunkedDict(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -1914,7 +1709,7 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 	const float* RESTRICT diagElemF,
 	const float* RESTRICT psiB,
 	const float* RESTRICT psiR,
-	const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+	const NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 	const float timeStep, const float particleSizeInvF,
 	const float cubicSplineAlpha,
 	const float restDensity, const float massF,
@@ -1969,14 +1764,14 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 				const uint32_t chunk = useSelectedChunks
 					? selectedChunkIdxs[workIdx]
 					: workIdx;
-				const ChunkedSELLNeighborSpan_Read nbrFF = neighborList.FFChunk(chunk);
-				const ChunkedSELLNeighborSpan_Read nbrFB = neighborList.FBChunk(chunk);
-				const ChunkedSELLNeighborSpan_Read nbrFR = neighborList.FRChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFF = neighborList.FFChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFB = neighborList.FBChunk(chunk);
+				const ChunkedDictNeighborSpan_Read nbrFR = neighborList.FRChunk(chunk);
 				const uint32_t begin = nbrFF.begin;
 				const uint32_t end = std::min(nbrFF.end, N_F);
 				if (begin >= end) { continue; }
 
-				// one SELL chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
+				// one chunk covers up to CPU::N_SIMD_WIDTH consecutive i-particles
 				const CPU::Float32xSIMD xi = CPU::LoadFloat32xSIMDPartial(xPosF, begin, end);
 				const CPU::Float32xSIMD yi = CPU::LoadFloat32xSIMDPartial(yPosF, begin, end);
 				const CPU::Float32xSIMD zi = CPU::LoadFloat32xSIMDPartial(zPosF, begin, end);
@@ -1988,7 +1783,6 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 				CPU::Float32xSIMD tmp_SysVecElemB = CPU::ZeroFloat32xSIMD();
 
 				// FF pressure system vector element
-				if (nbrFF.dict)
 				{
 					// each dict pass broadcasts its neighbors into disjoint SIMD lanes
 					// (the kernel is zero for lanes without a neighbor in this pass)
@@ -2000,7 +1794,7 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 					const float* const RESTRICT zPosNbrF = zPosF;
 					for (uint32_t pass = 0; pass < nbrFF.DictPassNum(); pass++)
 					{
-						const SELLDictPass nbrsJ = nbrFF.ReadDictPass(pass);
+						const DictPass nbrsJ = nbrFF.ReadDictPass(pass);
 
 						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosNbrF);
 						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosNbrF);
@@ -2021,52 +1815,17 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 						tmp_SysVecElemF = xsimd::fma(kgFac, sysVecElem, tmp_SysVecElemF);
 					}
 				}
-				else
-				{
-					const CPU::UInt32xSIMD countFF = CPU::LoadUInt16AsUInt32xSIMD(nbrFF.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFF.pitch; k++)
-					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFF);
-						const CPU::UInt32xSIMD idxJ = nbrFF.LoadNeighborIdx32xSIMD(k);
-
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosF, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosF, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosF, idxJ);
-
-						const CPU::Float32xSIMD distSqu = xsimd::fma(dx, dx,
-							xsimd::fma(dy, dy, dz * dz));
-						const CPU::Float32xSIMD kgFac =
-							CPU::KernelGradientFactorNoMinDist_CubicSpline_SIMD(distSqu, kernelConstants);
-
-						const CPU::Float32xSIMD dapx = axi - CPU::GatherFloat32xSIMD(xAccPressF, idxJ);
-						const CPU::Float32xSIMD dapy = ayi - CPU::GatherFloat32xSIMD(yAccPressF, idxJ);
-						const CPU::Float32xSIMD dapz = azi - CPU::GatherFloat32xSIMD(zAccPressF, idxJ);
-
-						const CPU::Float32xSIMD sysVecElem = CPU::FmaFloat32xSIMD(
-							dapx, dx, CPU::FmaFloat32xSIMD(dapy, dy, dapz * dz));
-
-						// padded lanes gathered valid indices but contribute zero
-						tmp_SysVecElemF = xsimd::fma(
-							CPU::AndMaskedFloat32xSIMD(kgFac, mask), sysVecElem, tmp_SysVecElemF);
-					}
-				}
 				tmp_SysVecElemF *= massFV;
 
 				// FB pressure system vector element
 				{
-					const CPU::UInt32xSIMD countFB = CPU::LoadUInt16AsUInt32xSIMD(nbrFB.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFB.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrFB.DictPassNum(); pass++)
 					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFB);
-						const CPU::UInt32xSIMD idxJ = nbrFB.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrFB.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosB, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosB, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosB, idxJ);
+						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosB);
+						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosB);
+						const CPU::Float32xSIMD dz = zi - nbrsJ.LoadFloat32xSIMD(zPosB);
 
 						CPU::Float32xSIMD xkg;
 						CPU::Float32xSIMD ykg;
@@ -2077,27 +1836,22 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 						// TODO: subtract actual boundary pressure acc when adding non-static boundaries?
 						const CPU::Float32xSIMD sysVecElem = CPU::FmaFloat32xSIMD(
 							axi, xkg, CPU::FmaFloat32xSIMD(ayi, ykg, azi * zkg));
-						const CPU::Float32xSIMD psiBj = CPU::GatherFloat32xSIMD(psiB, idxJ);
+						const CPU::Float32xSIMD psiBj = nbrsJ.LoadFloat32xSIMD(psiB);
 						const CPU::Float32xSIMD sysVecElemWeighted = psiBj * sysVecElem;
 
-						// padded lanes gathered valid indices but contribute zero
-						tmp_SysVecElemB += CPU::AndMaskedFloat32xSIMD(sysVecElemWeighted, mask);
+						tmp_SysVecElemB += sysVecElemWeighted;
 					}
 				}
 
 				// FR pressure system vector element
 				{
-					const CPU::UInt32xSIMD countFR = CPU::LoadUInt16AsUInt32xSIMD(nbrFR.counts + begin);
-
-					for (uint32_t k = 0; k < nbrFR.pitch; k++)
+					for (uint32_t pass = 0; pass < nbrFR.DictPassNum(); pass++)
 					{
-						// one SELL column stores neighbor k for all SIMD lanes
-						const CPU::Mask32xSIMD mask = CPU::MaskKLessThanCounts32xSIMD(k, countFR);
-						const CPU::UInt32xSIMD idxJ = nbrFR.LoadNeighborIdx32xSIMD(k);
+						const DictPass nbrsJ = nbrFR.ReadDictPass(pass);
 
-						const CPU::Float32xSIMD dx = xi - CPU::GatherFloat32xSIMD(xPosR, idxJ);
-						const CPU::Float32xSIMD dy = yi - CPU::GatherFloat32xSIMD(yPosR, idxJ);
-						const CPU::Float32xSIMD dz = zi - CPU::GatherFloat32xSIMD(zPosR, idxJ);
+						const CPU::Float32xSIMD dx = xi - nbrsJ.LoadFloat32xSIMD(xPosR);
+						const CPU::Float32xSIMD dy = yi - nbrsJ.LoadFloat32xSIMD(yPosR);
+						const CPU::Float32xSIMD dz = zi - nbrsJ.LoadFloat32xSIMD(zPosR);
 
 						CPU::Float32xSIMD xkg;
 						CPU::Float32xSIMD ykg;
@@ -2110,17 +1864,16 @@ void CPU::PressureRelaxedJacobiSolver_ChunkedSELL(
 						CPU::Float32xSIMD dapz = azi;
 						if (hasAccPressR)
 						{
-							dapx -= CPU::GatherFloat32xSIMD(xAccPressR, idxJ);
-							dapy -= CPU::GatherFloat32xSIMD(yAccPressR, idxJ);
-							dapz -= CPU::GatherFloat32xSIMD(zAccPressR, idxJ);
+							dapx -= nbrsJ.LoadFloat32xSIMD(xAccPressR);
+							dapy -= nbrsJ.LoadFloat32xSIMD(yAccPressR);
+							dapz -= nbrsJ.LoadFloat32xSIMD(zAccPressR);
 						}
 						const CPU::Float32xSIMD sysVecElem = CPU::FmaFloat32xSIMD(
 							dapx, xkg, CPU::FmaFloat32xSIMD(dapy, ykg, dapz * zkg));
-						const CPU::Float32xSIMD psiRj = CPU::GatherFloat32xSIMD(psiR, idxJ);
+						const CPU::Float32xSIMD psiRj = nbrsJ.LoadFloat32xSIMD(psiR);
 						const CPU::Float32xSIMD sysVecElemWeighted = psiRj * sysVecElem;
 
-						// padded lanes gathered valid indices but contribute zero
-						tmp_SysVecElemB += CPU::AndMaskedFloat32xSIMD(sysVecElemWeighted, mask);
+						tmp_SysVecElemB += sysVecElemWeighted;
 					}
 				}
 

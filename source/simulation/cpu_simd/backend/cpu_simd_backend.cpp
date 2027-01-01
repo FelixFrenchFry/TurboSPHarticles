@@ -88,7 +88,7 @@ SimBackend_CPU_SIMD::SimBackend_CPU_SIMD(
 	neighborSearch_ = std::make_unique<NeighborSearch_CellLinkedList_Compact_CPU_SIMD>(*this);
 	neighborSearch_->Init();
 
-	neighborList_ = std::make_unique<NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD>();
+	neighborList_ = std::make_unique<NeighborLists_ChunkedDict_CPU_SIMD>();
 }
 
 SimBackend_CPU_SIMD::~SimBackend_CPU_SIMD() = default;
@@ -909,6 +909,8 @@ void SimBackend_CPU_SIMD::FillMemoryRecord(Mem::MemRecordStep& record) const
 		Add(usage, MemUsageOf_Vector(xTorqueContactRB_));
 		Add(usage, MemUsageOf_Vector(yTorqueContactRB_));
 		Add(usage, MemUsageOf_Vector(zTorqueContactRB_));
+		Add(usage, MemUsageOf_Vector(rigidBoundaryContactNeighbors_.offsetsRR));
+		Add(usage, MemUsageOf_Vector(rigidBoundaryContactNeighbors_.indicesRR));
 		Add(usage, MemUsageOf_Vector(rigidBoundaryContactNeighbors_.localIdxsB));
 		Add(usage, MemUsageOf_Vector(rigidBoundaryContactNeighbors_.offsetsRB));
 		Add(usage, MemUsageOf_Vector(rigidBoundaryContactNeighbors_.indicesRB));
@@ -1239,15 +1241,7 @@ void SimBackend_CPU_SIMD::ExecuteNeighborSearch(const SimParams& params, const b
 	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Construction);
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Query);
-	neighborSearch_->Query_Count(params);
-	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
-
-	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Construction);
-	neighborList_->Finalize_Count();
-	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Construction);
-
-	benchmarksTracker_.StartBench(Bench::BenchOp::Neighbors_Query);
-	neighborSearch_->Query_Fill(params);
+	neighborSearch_->Query(params);
 	benchmarksTracker_.StopBench(Bench::BenchOp::Neighbors_Query);
 }
 

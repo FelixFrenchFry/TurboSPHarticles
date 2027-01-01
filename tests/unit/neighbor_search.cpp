@@ -32,9 +32,15 @@ namespace Sim
 	class NeighborSearchTestAccess
 	{
 	public:
-		static const NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& NeighborLists(const SimBackend_CPU_SIMD& backend)
+		static const NeighborLists_ChunkedDict_CPU_SIMD& NeighborLists(const SimBackend_CPU_SIMD& backend)
 		{
 			return *backend.neighborList_;
+		}
+
+		// world positions, which the rigid particle view does not hold
+		static std::array<const float*, 3> RigidPositions(const SimBackend_CPU_SIMD& backend)
+		{
+			return { backend.xPosR_.data(), backend.yPosR_.data(), backend.zPosR_.data() };
 		}
 
 #ifdef TURBOSPHARTICLES_WITH_CUDA
@@ -267,15 +273,20 @@ namespace
 		const std::array<std::span<const uint64_t>, 3> ids{
 			backend.GetFluidParticleView().id, backend.GetBoundaryParticleView().id, backend.GetRigidParticleView().id };
 		const auto viewF = backend.GetFluidParticleView();
-		constexpr std::array readLists{
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FB, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::FR };
-		// rigid source lists are read straight from their chunks
-		constexpr std::array readCountsR{
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRF, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRB,
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::CountRR };
-		constexpr std::array readChunksR{
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RFChunk, &Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RBChunk,
-			&Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD::RRChunk };
+		const auto viewB = backend.GetBoundaryParticleView();
+		const auto viewR = backend.GetRigidParticleView();
+		const std::array<std::array<const float*, 3>, 3> positions{{
+			{ viewF.xPos.data(), viewF.yPos.data(), viewF.zPos.data() },
+			{ viewB.xPos.data(), viewB.yPos.data(), viewB.zPos.data() },
+			Sim::NeighborSearchTestAccess::RigidPositions(backend) }};
+		constexpr std::array readCounts{
+			&Sim::NeighborLists_ChunkedDict_CPU_SIMD::CountFF, &Sim::NeighborLists_ChunkedDict_CPU_SIMD::CountFB,
+			&Sim::NeighborLists_ChunkedDict_CPU_SIMD::CountFR, &Sim::NeighborLists_ChunkedDict_CPU_SIMD::CountRF,
+			&Sim::NeighborLists_ChunkedDict_CPU_SIMD::CountRB, &Sim::NeighborLists_ChunkedDict_CPU_SIMD::CountRR };
+		constexpr std::array readChunks{
+			&Sim::NeighborLists_ChunkedDict_CPU_SIMD::FFChunk, &Sim::NeighborLists_ChunkedDict_CPU_SIMD::FBChunk,
+			&Sim::NeighborLists_ChunkedDict_CPU_SIMD::FRChunk, &Sim::NeighborLists_ChunkedDict_CPU_SIMD::RFChunk,
+			&Sim::NeighborLists_ChunkedDict_CPU_SIMD::RBChunk, &Sim::NeighborLists_ChunkedDict_CPU_SIMD::RRChunk };
 		constexpr std::array<uint32_t, 6> sources{ 0, 0, 0, 2, 2, 2 };
 		constexpr std::array<uint32_t, 6> targets{ 0, 1, 2, 0, 1, 2 };
 		for (uint32_t population = 0; population < particles.size(); population++)
@@ -293,29 +304,38 @@ namespace
 				SCOPED_TRACE(ids[source][i]);
 				const auto [entry, inserted] = actual.emplace(ids[source][i], std::vector<uint64_t>{});
 				ASSERT_TRUE(inserted);
+				// dictionary entries of the chunk within the cutoff, without the own rigid body
 				std::vector<uint32_t> neighbors;
-				if (category < 3)
+				const auto view = (lists.*readChunks[category])(i / CPU::N_SIMD_WIDTH);
+				for (uint32_t dictIdx = 0; dictIdx < view.N_dict; dictIdx++)
 				{
-					// consume each span before the next retrieval can overwrite its scratch buffer
-					const auto span = category == 0
-						? lists.FF(i, viewF.xPos.data(), viewF.yPos.data(), viewF.zPos.data(), radiusSqu)
-						: (lists.*readLists[category - 1])(i);
-					// (unmoved particles find exactly the neighbors counted by the search)
-					if (category == 0) { EXPECT_EQ(span.N, lists.CountFF(i)); }
-					if (span.N > 0) { ASSERT_NE(span.data, nullptr); }
-					neighbors.assign(span.data, span.data + span.N);
+					if (!view.IsDictEntryUsed(dictIdx)) { continue; }
+					const uint32_t j = view.ReadDictNeighborIdx(dictIdx);
+					ASSERT_LT(j, ids[target].size());
+					if (category == 5 && viewR.bodyId[i] == viewR.bodyId[j]) { continue; }
+					const glm::vec3 displacement{
+						positions[source][0][i] - positions[target][0][j],
+						positions[source][1][i] - positions[target][1][j],
+						positions[source][2][i] - positions[target][2][j] };
+					const float distSqu = std::fmaf(displacement.x, displacement.x,
+						std::fmaf(displacement.y, displacement.y, displacement.z * displacement.z));
+					if (distSqu <= radiusSqu) { neighbors.push_back(j); }
 				}
-				else
+				EXPECT_EQ(neighbors.size(), (lists.*readCounts[category])(i));
+
+				// the per-particle lists hold the same neighbors
+				if (category == 0 || category >= 4)
 				{
-					const auto view = (lists.*readChunksR[category - 3])(i / CPU::N_SIMD_WIDTH);
-					for (uint32_t k = 0; k < (lists.*readCountsR[category - 3])(i); k++)
-					{
-						neighbors.push_back(view.ReadNeighborIdx(i % CPU::N_SIMD_WIDTH, k));
-					}
+					const auto& [xF, yF, zF] = positions[0];
+					const auto& [xB, yB, zB] = positions[1];
+					const auto& [xR, yR, zR] = positions[2];
+					const auto span = category == 0 ? lists.FF(i, xF, yF, zF, radiusSqu)
+						: category == 4 ? lists.RB(i, xR, yR, zR, xB, yB, zB, radiusSqu)
+						: lists.RR(i, xR, yR, zR, viewR.bodyId.data(), radiusSqu);
+					EXPECT_EQ(std::vector<uint32_t>(span.data, span.data + span.N), neighbors);
 				}
 				for (const uint32_t j : neighbors)
 				{
-					ASSERT_LT(j, ids[target].size());
 					entry->second.push_back(ids[target][j]);
 				}
 				// preserve duplicates so repeated neighbors cannot disappear during comparison
@@ -690,22 +710,24 @@ namespace
 		}
 	}
 
-	// chunks with as many distinct fluid neighbors as a dictionary holds stay dict chunks, more fall back to normal chunks
-	TEST_F(NeighborSearchTests, HandlesDistinctNeighborsAroundDictionarySize)
+	// crowded chunks list all of their distinct neighbors in every population
+	TEST_F(NeighborSearchTests, FindsNeighborsInCrowdedChunks)
 	{
-		for (const uint32_t N_F : { Sim::N_SELL_DICT_SIZE_MAX, Sim::N_SELL_DICT_SIZE_MAX + CPU::N_SIMD_WIDTH })
+		// every pair of these shifted lattices lies within the cutoff
+		const auto MakeLattice = [](const float offset)
 		{
-			SCOPED_TRACE(N_F);
-			// every pair of this lattice lies within the cutoff
-			std::vector<glm::vec3> fluid;
-			for (uint32_t i = 0; i < N_F; i++)
+			std::vector<glm::vec3> positions;
+			for (uint32_t i = 0; i < 600; i++)
 			{
-				fluid.push_back({ 0.08f * static_cast<float>(i % 7),
-					0.08f * static_cast<float>((i / 7) % 7), 0.08f * static_cast<float>(i / 49) });
+				positions.push_back({ 0.05f * static_cast<float>(i % 7) + offset,
+					0.05f * static_cast<float>((i / 7) % 7), 0.05f * static_cast<float>(i / 49) });
 			}
+			return positions;
+		};
+		std::vector<uint32_t> bodyIds;
+		for (uint32_t i = 0; i < 600; i++) { bodyIds.push_back(i % 3); }
 
-			LoadAndSearch(MakeParticles(fluid, { { 0.25f, 0.25f, -0.25f } }, { { 0.25f, -0.25f, 0.25f } }));
-		}
+		LoadAndSearch(MakeParticles(MakeLattice(0.0f), MakeLattice(0.01f), MakeLattice(0.02f), bodyIds));
 	}
 
 	// importing moved particles reuses the search object while retiring old cell ranges and neighbors

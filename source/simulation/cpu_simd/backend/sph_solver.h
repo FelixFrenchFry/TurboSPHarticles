@@ -20,7 +20,7 @@
 
 namespace CPU
 {
-	void Density_ChunkedSELL(
+	void Density_ChunkedDict(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -32,7 +32,7 @@ namespace CPU
 		const float* RESTRICT zPosR,
 		const float* RESTRICT psiB,
 		const float* RESTRICT psiR,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+		const Sim::NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 		float particleSizeInvF, float kernelRadiusSqu,
 		float cubicSplineAlpha, float massF,
 		uint32_t N_F,
@@ -41,7 +41,7 @@ namespace CPU
 		std::span<const uint32_t> selectedChunkIdxs = {},
 		bool useSelectedChunks = false);
 
-	void NonPressureAcceleration_ChunkedSELL(
+	void NonPressureAcceleration_ChunkedDict(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -60,7 +60,7 @@ namespace CPU
 		const float* RESTRICT densityF,
 		const float* RESTRICT volB,
 		const float* RESTRICT volR,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+		const Sim::NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 		float timeStep, float particleSizeInvF,
 		float particleSizeSquF,
 		float cubicSplineAlpha,
@@ -74,7 +74,7 @@ namespace CPU
 		std::span<const uint32_t> selectedChunkIdxs = {},
 		bool useSelectedChunks = false);
 
-	void SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedSELL(
+	void SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedDict(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -93,7 +93,7 @@ namespace CPU
 		const float* RESTRICT densityF,
 		const float* RESTRICT psiB,
 		const float* RESTRICT psiR,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+		const Sim::NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 		float timeStep, float particleSizeInvF,
 		float cubicSplineAlpha,
 		float restDensity, float restDensitySquInv,
@@ -107,7 +107,7 @@ namespace CPU
 		std::span<const uint32_t> selectedChunkIdxs = {},
 		bool useSelectedChunks = false);
 
-	void PressureAcceleration_ChunkedSELL(
+	void PressureAcceleration_ChunkedDict(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -120,7 +120,7 @@ namespace CPU
 		const float* RESTRICT pressureF,
 		const float* RESTRICT psiB,
 		const float* RESTRICT psiR,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+		const Sim::NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 		float particleSizeInvF,
 		float cubicSplineAlpha, float restDensity,
 		float massF, float pressGamma,
@@ -134,7 +134,7 @@ namespace CPU
 		bool useSelectedChunks = false,
 		const uint8_t* RESTRICT activeParticleFlags = nullptr);
 
-	void PressureRelaxedJacobiSolver_ChunkedSELL(
+	void PressureRelaxedJacobiSolver_ChunkedDict(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -154,7 +154,7 @@ namespace CPU
 		const float* RESTRICT diagElemF,
 		const float* RESTRICT psiB,
 		const float* RESTRICT psiR,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+		const Sim::NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 		float timeStep, float particleSizeInvF,
 		float cubicSplineAlpha,
 		float restDensity, float massF,
@@ -169,7 +169,7 @@ namespace CPU
 		bool useSelectedChunks = false,
 		bool computeErrors = true);
 
-	void AccumulateRigidParticleNonPressureForces_ChunkedSELL(
+	void AccumulateRigidParticleNonPressureForces_ChunkedDict(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -183,7 +183,7 @@ namespace CPU
 		const float* RESTRICT yVelR,
 		const float* RESTRICT zVelR,
 		const float* RESTRICT volR,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+		const Sim::NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 		float particleSizeInvF, float particleSizeSquF,
 		float cubicSplineAlpha,
 		float massF, float viscosityB,
@@ -193,7 +193,7 @@ namespace CPU
 		float* RESTRICT yForceR,
 		float* RESTRICT zForceR);
 
-	void AccumulateRigidParticlePressureForces_ChunkedSELL(
+	void AccumulateRigidParticlePressureForces_ChunkedDict(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -202,7 +202,7 @@ namespace CPU
 		const float* RESTRICT zPosR,
 		const float* RESTRICT pressureF,
 		const float* RESTRICT psiR,
-		const Sim::NeighborLists_ChunkedSELL_AdaptCompress_CPU_SIMD& neighborList,
+		const Sim::NeighborLists_ChunkedDict_CPU_SIMD& neighborList,
 		float particleSizeInvF,
 		float cubicSplineAlpha, float restDensity,
 		float massF, float pressGamma,
