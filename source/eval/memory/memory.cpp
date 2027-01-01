@@ -441,6 +441,27 @@ void MemoryTracker::EndStep(uint64_t simStep, double simTime)
 		}
 	}
 
+	// the species share the memory of the neighbor lists, so their sum has its own all-time max
+	for (uint8_t s = 0; s < GetIdx(MemSpace::Count); s++)
+	{
+		const MemUsage nbrListsF = recLatest_.mem[s][GetIdx(MemBucket::Neighbors_ListStorageF)];
+		MemUsage nbrLists = nbrListsF;
+		Add(nbrLists, recLatest_.mem[s][GetIdx(MemBucket::Neighbors_ListStorageB)]);
+		Add(nbrLists, recLatest_.mem[s][GetIdx(MemBucket::Neighbors_ListStorageR)]);
+
+		NeighborListMemMax& nbrListMax = nbrListMemMax_allTime_[s];
+		if (nbrLists.N_usedBytes > nbrListMax.total.N_usedBytes)
+		{
+			nbrListMax.total.N_usedBytes = nbrLists.N_usedBytes;
+			nbrListMax.fluid.N_usedBytes = nbrListsF.N_usedBytes;
+		}
+		if (nbrLists.N_allocBytes > nbrListMax.total.N_allocBytes)
+		{
+			nbrListMax.total.N_allocBytes = nbrLists.N_allocBytes;
+			nbrListMax.fluid.N_allocBytes = nbrListsF.N_allocBytes;
+		}
+	}
+
 	N_records_ += 1;
 }
 
@@ -462,6 +483,7 @@ void MemoryTracker::PackMemSnapshot(Sync::MemSnapshot& snap) const
 			snap.max[s][i] = memMax_allTime_[s][i];
 		}
 	}
+	snap.maxNeighborLists = nbrListMemMax_allTime_;
 }
 
 uint64_t MemoryTracker::GetMem_Latest_Used(
@@ -520,9 +542,15 @@ uint64_t MemoryTracker::GetMem_Max_Alloc(MemBucket bucket) const
 	return GetMem_Max_Alloc(MemSpace::RAM, bucket);
 }
 
+MemUsage MemoryTracker::GetMem_Max_NeighborLists(const MemSpace space) const
+{
+	return nbrListMemMax_allTime_[GetIdx(space)].total;
+}
+
 void MemoryTracker::ClearAllTime()
 {
 	Clear(memMax_allTime_);
+	nbrListMemMax_allTime_ = {};
 	processMax_allTime_ = {};
 	N_peakDeviceResidentBytes_allTime_ = 0;
 	N_peakDeviceAllocBytes_allTime_ = 0;

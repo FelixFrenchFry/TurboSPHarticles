@@ -635,10 +635,12 @@ namespace Sim
 			{
 				const uint8_t spaceIdx = Mem::GetIdx(space);
 
-				uint64_t N_totalMaxUsedBytes = 0;
-				uint64_t N_totalMaxAllocBytes = 0;
+				const Mem::NeighborListMemMax maxNeighborLists = snap.maxNeighborLists[spaceIdx];
+				uint64_t N_totalMaxUsedBytes = maxNeighborLists.total.N_usedBytes;
+				uint64_t N_totalMaxAllocBytes = maxNeighborLists.total.N_allocBytes;
 				for (uint8_t i = 0; i < BUCKET_COUNT; i++)
 				{
+					if (Mem::IsNeighborListStorage(static_cast<Mem::MemBucket>(i))) { continue; }
 					N_totalMaxUsedBytes += snap.max[spaceIdx][i].N_usedBytes;
 					N_totalMaxAllocBytes += snap.max[spaceIdx][i].N_allocBytes;
 				}
@@ -672,15 +674,22 @@ namespace Sim
 											 const Mem::MemBucket bucketB,
 											 const Mem::MemBucket bucketR)
 					{
-						const uint64_t N_maxUsedBytesF = GetMemBytes(bucketF, false);
+						const bool isNeighborLists = Mem::IsNeighborListStorage(bucketF);
+						const uint64_t N_maxUsedBytesF = isNeighborLists
+							? maxNeighborLists.fluid.N_usedBytes : GetMemBytes(bucketF, false);
 						const uint64_t N_maxUsedBytesB = GetMemBytes(bucketB, false);
 						const uint64_t N_maxUsedBytesR = GetMemBytes(bucketR, false);
-						const uint64_t N_maxAllocBytesF = GetMemBytes(bucketF, true);
+						const uint64_t N_maxAllocBytesF = isNeighborLists
+							? maxNeighborLists.fluid.N_allocBytes : GetMemBytes(bucketF, true);
 						const uint64_t N_maxAllocBytesB = GetMemBytes(bucketB, true);
 						const uint64_t N_maxAllocBytesR = GetMemBytes(bucketR, true);
 
-						const uint64_t N_maxUsedBytes = N_maxUsedBytesF + N_maxUsedBytesB + N_maxUsedBytesR;
-						const uint64_t N_maxAllocBytes = N_maxAllocBytesF + N_maxAllocBytesB + N_maxAllocBytesR;
+						const uint64_t N_maxUsedBytes = isNeighborLists
+							? maxNeighborLists.total.N_usedBytes
+							: N_maxUsedBytesF + N_maxUsedBytesB + N_maxUsedBytesR;
+						const uint64_t N_maxAllocBytes = isNeighborLists
+							? maxNeighborLists.total.N_allocBytes
+							: N_maxAllocBytesF + N_maxAllocBytesB + N_maxAllocBytesR;
 
 						char pctUsedLabel[16];
 						char pctAllocLabel[16];

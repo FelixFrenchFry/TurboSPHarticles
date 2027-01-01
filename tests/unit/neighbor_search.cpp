@@ -310,7 +310,7 @@ namespace
 				for (uint32_t dictIdx = 0; dictIdx < view.N_dict; dictIdx++)
 				{
 					if (!view.IsDictEntryUsed(dictIdx)) { continue; }
-					const uint32_t j = view.ReadDictNeighborIdx(dictIdx);
+					const uint32_t j = view.NbrIdx(dictIdx);
 					ASSERT_LT(j, ids[target].size());
 					if (category == 5 && viewR.bodyId[i] == viewR.bodyId[j]) { continue; }
 					const glm::vec3 displacement{

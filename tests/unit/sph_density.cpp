@@ -148,7 +148,7 @@ namespace
 			const auto constants = Sim::BuildSolverConstants(particleSizeF, 1000.0f);
 			// a full SIMD-width guard also catches writes beyond the last active lane
 			std::vector<float> density(N_F + CPU::N_SIMD_WIDTH + 1, untouchedDensity);
-			CPU::Density_ChunkedDict(
+			CPU::Density(
 				scene[0].xPos.data(), scene[0].yPos.data(), scene[0].zPos.data(),
 				scene[1].xPos.data(), scene[1].yPos.data(), scene[1].zPos.data(),
 				scene[2].xPos.data(), scene[2].yPos.data(), scene[2].zPos.data(),
@@ -367,7 +367,7 @@ namespace
 		for (uint32_t chunk = 0; chunk < spans.size(); chunk++)
 		{
 			SCOPED_TRACE(chunk);
-			EXPECT_EQ(lists_->FFChunk(chunk).dictFormat, formats[chunk]);
+			EXPECT_EQ(lists_->FFChunk(chunk).format, formats[chunk]);
 		}
 	}
 
@@ -406,8 +406,8 @@ namespace
 		for (uint32_t chunk = 0; chunk < spans.size(); chunk++)
 		{
 			SCOPED_TRACE(chunk);
-			EXPECT_EQ(lists_->FBChunk(chunk).dictFormat, formats[chunk]);
-			EXPECT_EQ(lists_->FRChunk(chunk).dictFormat, formats[chunk]);
+			EXPECT_EQ(lists_->FBChunk(chunk).format, formats[chunk]);
+			EXPECT_EQ(lists_->FRChunk(chunk).format, formats[chunk]);
 		}
 	}
 }

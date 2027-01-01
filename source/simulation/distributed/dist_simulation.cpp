@@ -190,11 +190,12 @@ namespace
 		const Mem::MemoryTracker& memoryTracker,
 		const Mem::MemSpace space)
 	{
-		Mem::MemUsage total{};
+		Mem::MemUsage total = memoryTracker.GetMem_Max_NeighborLists(space);
 
 		for (uint8_t i = 0; i < Mem::GetIdx(Mem::MemBucket::Count); i++)
 		{
 			const auto bucket = static_cast<Mem::MemBucket>(i);
+			if (Mem::IsNeighborListStorage(bucket)) { continue; }
 			total.N_usedBytes += memoryTracker.GetMem_Max_Used(space, bucket);
 			total.N_allocBytes += memoryTracker.GetMem_Max_Alloc(space, bucket);
 		}
@@ -220,10 +221,11 @@ namespace
 		const Mem::MemoryTracker& memoryTracker,
 		const Mem::MemSpace space)
 	{
-		Mem::MemUsage total{};
+		Mem::MemUsage total = memoryTracker.GetMem_Max_NeighborLists(space);
 
 		for (const Mem::MemBucket bucket : BACKEND_MEM_BUCKETS)
 		{
+			if (Mem::IsNeighborListStorage(bucket)) { continue; }
 			total.N_usedBytes += memoryTracker.GetMem_Max_Used(space, bucket);
 			total.N_allocBytes += memoryTracker.GetMem_Max_Alloc(space, bucket);
 		}

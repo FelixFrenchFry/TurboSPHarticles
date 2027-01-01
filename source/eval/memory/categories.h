@@ -55,6 +55,13 @@ namespace Mem
 		MemUsage rigid{};
 	};
 
+	// all-time max of the neighbor list storage of all species together
+	struct NeighborListMemMax
+	{
+		MemUsage total{};
+		MemUsage fluid{}; // fluid share of the total, at the step of its max (used and allocated separately)
+	};
+
 	// "buckets" of data structures used by the sim that allocate memory
 	enum class MemBucket : uint8_t
 	{
@@ -255,6 +262,14 @@ namespace Mem
 
 	constexpr inline uint8_t GetIdx(MemSpace space) { return static_cast<uint8_t>(space); }
 	constexpr inline uint8_t GetIdx(MemBucket bucket) { return static_cast<uint8_t>(bucket); }
+
+	// the neighbor lists of all species share their memory, so the maxima of these buckets must not be summed
+	constexpr inline bool IsNeighborListStorage(MemBucket bucket)
+	{
+		return bucket == MemBucket::Neighbors_ListStorageF ||
+			bucket == MemBucket::Neighbors_ListStorageB ||
+			bucket == MemBucket::Neighbors_ListStorageR;
+	}
 
 	using MemBucketRecord =
 		std::array<MemUsage, GetIdx(MemBucket::Count)>;

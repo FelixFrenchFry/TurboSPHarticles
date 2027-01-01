@@ -43,19 +43,19 @@ namespace Sim
 		"DictPass holds the members of one or four neighbors.");
 
 	// byte size of one dict entry
-	inline uint32_t DictEntryBytes(NbrChunkFormat dictFormat) noexcept
+	inline uint32_t DictEntryBytes(NbrChunkFormat format) noexcept
 	{
-		return (dictFormat == NbrChunkFormat::Abs32)
+		return (format == NbrChunkFormat::Abs32)
 			? static_cast<uint32_t>(sizeof(uint32_t))
 			: static_cast<uint32_t>(sizeof(uint16_t));
 	}
 
 	// byte size of a chunk's dictionary and lane masks, rounded up to whole uint32 for alignment
 	// (two lane masks per shared pass, the low and high bits of the neighbor position 0 to 3 that each lane uses)
-	inline uint32_t DictBytes(NbrChunkFormat dictFormat, uint32_t N_entries) noexcept
+	inline uint32_t DictBytes(NbrChunkFormat format, uint32_t N_entries) noexcept
 	{
 		const uint32_t N_laneMasks = (N_DICT_PASS_NEIGHBORS > 1) ? 2u * N_entries / N_DICT_PASS_NEIGHBORS : 0u;
-		return (N_entries * DictEntryBytes(dictFormat)
+		return (N_entries * DictEntryBytes(format)
 			+ N_laneMasks * static_cast<uint32_t>(sizeof(uint16_t)) + 3u) & ~3u;
 	}
 
@@ -94,7 +94,7 @@ namespace Sim
 		uint32_t baseIdx = 0; // base index of a Delta16 dictionary
 		uint32_t baseIdx2 = 0; // second base index of a Delta16 dictionary
 		uint16_t N_dict = 0; // dictionary entries, including the unused ones of its passes
-		NbrChunkFormat dictFormat = NbrChunkFormat::Abs32;
+		NbrChunkFormat format = NbrChunkFormat::Abs32;
 	};
 
 	// read-view used in the neighbor retrieval (e.g. solver kernels)
@@ -106,14 +106,14 @@ namespace Sim
 		uint32_t begin = 0;
 		uint32_t end = 0;
 		const uint8_t* dict = nullptr; // distinct neighbors of the chunk, nullptr without neighbors
-		NbrChunkFormat dictFormat = NbrChunkFormat::Abs32;
+		NbrChunkFormat format = NbrChunkFormat::Abs32;
 		uint32_t N_dict = 0; // dictionary entries, including the unused ones of its passes
 		const uint8_t* dictLaneMasks = nullptr; // uint16 lane masks of its passes, after the dictionary
 
 		// neighbor at a position in the dictionary
-		uint32_t ReadDictNeighborIdx(uint32_t dictIdx) const noexcept
+		uint32_t NbrIdx(uint32_t dictIdx) const noexcept
 		{
-			if (dictFormat == NbrChunkFormat::Delta16)
+			if (format == NbrChunkFormat::Delta16)
 			{
 				uint16_t delta = 0;
 				std::memcpy(&delta, dict + sizeof(delta) * dictIdx, sizeof(delta));
@@ -134,19 +134,19 @@ namespace Sim
 		bool IsDictEntryUsed(uint32_t dictIdx) const noexcept
 		{
 			const uint32_t n = dictIdx % N_DICT_PASS_NEIGHBORS;
-			return n == 0u || ReadDictNeighborIdx(dictIdx) != ReadDictNeighborIdx(dictIdx - n);
+			return n == 0u || NbrIdx(dictIdx) != NbrIdx(dictIdx - n);
 		}
 
 		XSIMD_INLINE DictPass ReadDictPass(uint32_t pass) const noexcept
 		{
 			const uint32_t dictIdx = pass * N_DICT_PASS_NEIGHBORS;
 			DictPass dictPass;
-			dictPass.j0 = ReadDictNeighborIdx(dictIdx);
+			dictPass.j0 = NbrIdx(dictIdx);
 			if constexpr (N_DICT_PASS_NEIGHBORS > 1)
 			{
-				dictPass.j1 = ReadDictNeighborIdx(dictIdx + 1u);
-				dictPass.j2 = ReadDictNeighborIdx(dictIdx + 2u);
-				dictPass.j3 = ReadDictNeighborIdx(dictIdx + 3u);
+				dictPass.j1 = NbrIdx(dictIdx + 1u);
+				dictPass.j2 = NbrIdx(dictIdx + 2u);
+				dictPass.j3 = NbrIdx(dictIdx + 3u);
 
 				uint16_t positionBits[2];
 				std::memcpy(positionBits, dictLaneMasks + sizeof(positionBits) * pass, sizeof(positionBits));
@@ -272,6 +272,9 @@ namespace Sim
 		{
 			uint8_t* cursor = nullptr;
 			uint8_t* end = nullptr;
+			uint64_t N_dictBytesF = 0; // FF dictionaries the thread has written
+			uint64_t N_dictBytesB = 0; // FB dictionaries the thread has written
+			uint64_t N_dictBytesR = 0; // FR, RF, RB, RR dictionaries the thread has written
 		};
 		std::vector<std::unique_ptr<uint8_t[]>> dictPages_; // dictionaries of all lists, in write blocks of the query
 		tbb::enumerable_thread_specific<DictWriteBlock> dictWriteBlocks_;
@@ -300,7 +303,9 @@ namespace Sim
 		static uint32_t ChunkBegin(uint32_t chunk) noexcept;
 		static uint32_t ChunkEnd(uint32_t chunk, uint32_t N_sources) noexcept;
 		static uint32_t ChunkNumTotal(uint32_t N_sources) noexcept;
-		static bool SplitDictDelta16x2(
+
+		// chooses the format of a chunk with its second base index
+		static NbrChunkFormat ChooseChunkFormat(
 			const ChunkedDictNeighborResult& nbrs, uint32_t& baseIdx2) noexcept;
 
 		uint8_t* AllocateDict(uint32_t N_bytes);
@@ -379,10 +384,10 @@ namespace Sim
 			.begin = ChunkBegin(chunk),
 			.end = ChunkEnd(chunk, N_sources),
 			.dict = nbrChunk.dict,
-			.dictFormat = nbrChunk.dictFormat,
+			.format = nbrChunk.format,
 			.N_dict = nbrChunk.N_dict,
 			.dictLaneMasks = nbrChunk.dict
-				? nbrChunk.dict + DictEntryBytes(nbrChunk.dictFormat) * nbrChunk.N_dict
+				? nbrChunk.dict + DictEntryBytes(nbrChunk.format) * nbrChunk.N_dict
 				: nullptr
 		};
 	}

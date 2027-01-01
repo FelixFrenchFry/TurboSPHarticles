@@ -74,7 +74,7 @@ namespace
 		uint32_t k = 0;
 		for (uint32_t dictIdx = 0; dictIdx < nbrChunk.N_dict; dictIdx++)
 		{
-			const uint32_t j = nbrChunk.ReadDictNeighborIdx(dictIdx);
+			const uint32_t j = nbrChunk.NbrIdx(dictIdx);
 			const float dx = xi - xPosJ[j];
 			const float dy = yi - yPosJ[j];
 			const float dz = zi - zPosJ[j];
@@ -160,6 +160,11 @@ void NeighborLists_ChunkedDict_CPU_SIMD::WriteFluidChunk(
 	nbrChunksFF_[chunk] = WriteDict(nbrsFF);
 	nbrChunksFB_[chunk] = WriteDict(nbrsFB);
 	nbrChunksFR_[chunk] = WriteDict(nbrsFR);
+
+	DictWriteBlock& block = dictWriteBlocks_.local();
+	block.N_dictBytesF += DictBytes(nbrChunksFF_[chunk].format, nbrChunksFF_[chunk].N_dict);
+	block.N_dictBytesB += DictBytes(nbrChunksFB_[chunk].format, nbrChunksFB_[chunk].N_dict);
+	block.N_dictBytesR += DictBytes(nbrChunksFR_[chunk].format, nbrChunksFR_[chunk].N_dict);
 }
 
 void NeighborLists_ChunkedDict_CPU_SIMD::WriteRigidChunk(
@@ -176,6 +181,11 @@ void NeighborLists_ChunkedDict_CPU_SIMD::WriteRigidChunk(
 	nbrChunksRF_[chunk] = WriteDict(nbrsRF);
 	nbrChunksRB_[chunk] = WriteDict(nbrsRB);
 	nbrChunksRR_[chunk] = WriteDict(nbrsRR);
+
+	DictWriteBlock& block = dictWriteBlocks_.local();
+	block.N_dictBytesR += DictBytes(nbrChunksRF_[chunk].format, nbrChunksRF_[chunk].N_dict);
+	block.N_dictBytesR += DictBytes(nbrChunksRB_[chunk].format, nbrChunksRB_[chunk].N_dict);
+	block.N_dictBytesR += DictBytes(nbrChunksRR_[chunk].format, nbrChunksRR_[chunk].N_dict);
 }
 
 uint8_t* NeighborLists_ChunkedDict_CPU_SIMD::AllocateDict(const uint32_t N_bytes)
@@ -198,7 +208,8 @@ uint8_t* NeighborLists_ChunkedDict_CPU_SIMD::AllocateDict(const uint32_t N_bytes
 			dictPages_.push_back(std::make_unique_for_overwrite<uint8_t[]>(N_DICT_PAGE_BYTES));
 		}
 		uint8_t* blockBegin = dictPages_[page].get() + N_dictBlockBytes_ % N_DICT_PAGE_BYTES;
-		block = { blockBegin, blockBegin + N_DICT_WRITE_BLOCK_BYTES };
+		block.cursor = blockBegin;
+		block.end = blockBegin + N_DICT_WRITE_BLOCK_BYTES;
 		N_dictBlockBytes_ += N_DICT_WRITE_BLOCK_BYTES;
 	}
 
@@ -318,10 +329,9 @@ NbrChunk NeighborLists_ChunkedDict_CPU_SIMD::WriteDict(
 
 	const uint32_t N_entries = N_passes * N_DICT_PASS_NEIGHBORS;
 	uint32_t baseIdx2 = 0;
-	const bool isDelta16 = SplitDictDelta16x2(nbrs, baseIdx2);
-	const NbrChunkFormat dictFormat = isDelta16 ? NbrChunkFormat::Delta16 : NbrChunkFormat::Abs32;
-	uint8_t* dict = AllocateDict(DictBytes(dictFormat, N_entries));
-	if (isDelta16)
+	const NbrChunkFormat format = ChooseChunkFormat(nbrs, baseIdx2);
+	uint8_t* dict = AllocateDict(DictBytes(format, N_entries));
+	if (format == NbrChunkFormat::Delta16)
 	{
 		uint16_t* deltas = reinterpret_cast<uint16_t*>(dict);
 		for (uint32_t dictIdx = 0; dictIdx < N_entries; dictIdx++)
@@ -340,7 +350,7 @@ NbrChunk NeighborLists_ChunkedDict_CPU_SIMD::WriteDict(
 	// write the low and high bits of the neighbor position that each lane uses in a shared pass
 	if constexpr (N_DICT_PASS_NEIGHBORS > 1)
 	{
-		uint16_t* positionBits = reinterpret_cast<uint16_t*>(dict + DictEntryBytes(dictFormat) * N_entries);
+		uint16_t* positionBits = reinterpret_cast<uint16_t*>(dict + DictEntryBytes(format) * N_entries);
 		for (uint32_t pass = 0; pass < N_passes; pass++)
 		{
 			const uint32_t* passLaneMasks = laneMasks + pass * N_DICT_PASS_NEIGHBORS;
@@ -355,7 +365,7 @@ NbrChunk NeighborLists_ChunkedDict_CPU_SIMD::WriteDict(
 		.baseIdx = nbrs.minRef,
 		.baseIdx2 = baseIdx2,
 		.N_dict = static_cast<uint16_t>(N_entries),
-		.dictFormat = dictFormat
+		.format = format
 	};
 }
 
@@ -518,11 +528,22 @@ NeighborLists_ChunkedDict_CPU_SIMD::GetMemUsage() const
 	Mem::Add(usageR, Mem::MemUsageOf_Vector(nbrCountRR_));
 	Mem::Add(usageR, Mem::MemUsageOf_Vector(nbrChunksRR_));
 
-	// dictionary memory usage of all lists, mostly FF
+	// dictionary memory usage
+	// (the unused rest of the shared dict pages only counts as allocated, in the fluid-side bucket)
+	uint64_t N_dictBytesF = 0;
+	uint64_t N_dictBytesB = 0;
+	uint64_t N_dictBytesR = 0;
+	for (const DictWriteBlock& block : dictWriteBlocks_)
+	{
+		N_dictBytesF += block.N_dictBytesF;
+		N_dictBytesB += block.N_dictBytesB;
+		N_dictBytesR += block.N_dictBytesR;
+	}
+	const uint64_t N_dictPageBytes = dictPages_.size() * N_DICT_PAGE_BYTES;
 	Mem::Add(usageF, Mem::MemUsageOf_Vector(dictPages_));
-	Mem::Add(usageF, Mem::MemUsage{
-		std::min<uint64_t>(N_dictBlockBytes_, dictPages_.size() * N_DICT_PAGE_BYTES),
-		dictPages_.size() * N_DICT_PAGE_BYTES });
+	Mem::Add(usageF, Mem::MemUsage{ N_dictBytesF, N_dictPageBytes - N_dictBytesB - N_dictBytesR });
+	Mem::Add(usageB, Mem::MemUsage{ N_dictBytesB, N_dictBytesB });
+	Mem::Add(usageR, Mem::MemUsage{ N_dictBytesR, N_dictBytesR });
 
 	return { usageF, usageB, usageR };
 }
@@ -549,12 +570,12 @@ uint32_t NeighborLists_ChunkedDict_CPU_SIMD::ChunkNumTotal(
 	return (N_sources == 0u) ? 0u : ((N_sources - 1u) / chunkWidth) + 1u;
 }
 
-bool NeighborLists_ChunkedDict_CPU_SIMD::SplitDictDelta16x2(
+NbrChunkFormat NeighborLists_ChunkedDict_CPU_SIMD::ChooseChunkFormat(
 	const ChunkedDictNeighborResult& nbrs, uint32_t& baseIdx2) noexcept
 {
 	// all neighbors within 15-bit reach of the lowest one form the first group
 	baseIdx2 = nbrs.minRef;
-	if (nbrs.maxRef - nbrs.minRef <= 0x7fffu) { return true; }
+	if (nbrs.maxRef - nbrs.minRef <= 0x7fffu) { return NbrChunkFormat::Delta16; }
 
 	// the rest form the second group, which needs to be within 15-bit reach of its own lowest one
 	baseIdx2 = std::numeric_limits<uint32_t>::max();
@@ -564,5 +585,6 @@ bool NeighborLists_ChunkedDict_CPU_SIMD::SplitDictDelta16x2(
 		if (j - nbrs.minRef > 0x7fffu) { baseIdx2 = std::min(baseIdx2, j); }
 	}
 
-	return nbrs.maxRef - baseIdx2 <= 0x7fffu;
+	const bool canUseDelta16 = nbrs.maxRef - baseIdx2 <= 0x7fffu;
+	return canUseDelta16 ? NbrChunkFormat::Delta16 : NbrChunkFormat::Abs32;
 }

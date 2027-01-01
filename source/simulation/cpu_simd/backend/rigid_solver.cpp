@@ -1106,7 +1106,7 @@ void Sim::SimBackend_CPU_SIMD::ComputeRigidContactLoads(const SimParams& params,
 	// interlinked coupling also loads the rigid bodies with the fluid pressure forces of the current fluid pressures
 	if (addFluidPressureForces)
 	{
-		CPU::AccumulateRigidParticlePressureForces_ChunkedDict(
+		CPU::AccumulateRigidParticlePressureForces(
 			xPosF_.data(), yPosF_.data(), zPosF_.data(),
 			xPosR_.data(), yPosR_.data(), zPosR_.data(),
 			pressureF_.data(),

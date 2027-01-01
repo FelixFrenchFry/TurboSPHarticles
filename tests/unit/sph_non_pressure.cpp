@@ -191,7 +191,7 @@ namespace
 			std::array<std::vector<float>, 3> predicted;
 			for (auto& axis : predicted) { axis.assign(N_F + CPU::N_SIMD_WIDTH + 1, untouchedVelocity); }
 			const auto constants = Sim::BuildSolverConstants(params.particleSizeF, params.restDensity);
-			CPU::NonPressureAcceleration_ChunkedDict(
+			CPU::NonPressureAcceleration(
 				positions[0][0].data(), positions[0][1].data(), positions[0][2].data(),
 				positions[1][0].data(), positions[1][1].data(), positions[1][2].data(),
 				positions[2][0].data(), positions[2][1].data(), positions[2][2].data(),
@@ -553,9 +553,9 @@ namespace
 		{
 			SCOPED_TRACE(chunk);
 			const auto expected = formats[chunk];
-			EXPECT_EQ(lists_->FFChunk(chunk).dictFormat, expected);
-			EXPECT_EQ(lists_->FBChunk(chunk).dictFormat, expected);
-			EXPECT_EQ(lists_->FRChunk(chunk).dictFormat, expected);
+			EXPECT_EQ(lists_->FFChunk(chunk).format, expected);
+			EXPECT_EQ(lists_->FBChunk(chunk).format, expected);
+			EXPECT_EQ(lists_->FRChunk(chunk).format, expected);
 		}
 	}
 }

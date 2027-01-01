@@ -20,7 +20,7 @@
 
 namespace CPU
 {
-	void Density_ChunkedDict(
+	void Density(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -41,7 +41,7 @@ namespace CPU
 		std::span<const uint32_t> selectedChunkIdxs = {},
 		bool useSelectedChunks = false);
 
-	void NonPressureAcceleration_ChunkedDict(
+	void NonPressureAcceleration(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -74,7 +74,7 @@ namespace CPU
 		std::span<const uint32_t> selectedChunkIdxs = {},
 		bool useSelectedChunks = false);
 
-	void SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedDict(
+	void SourceTermAndDiagonalElementAndPressureJacobiInit(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -107,7 +107,7 @@ namespace CPU
 		std::span<const uint32_t> selectedChunkIdxs = {},
 		bool useSelectedChunks = false);
 
-	void PressureAcceleration_ChunkedDict(
+	void PressureAcceleration(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -134,7 +134,7 @@ namespace CPU
 		bool useSelectedChunks = false,
 		const uint8_t* RESTRICT activeParticleFlags = nullptr);
 
-	void PressureRelaxedJacobiSolver_ChunkedDict(
+	void PressureRelaxedJacobiSolver(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -169,7 +169,7 @@ namespace CPU
 		bool useSelectedChunks = false,
 		bool computeErrors = true);
 
-	void AccumulateRigidParticleNonPressureForces_ChunkedDict(
+	void AccumulateRigidParticleNonPressureForces(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,
@@ -193,7 +193,7 @@ namespace CPU
 		float* RESTRICT yForceR,
 		float* RESTRICT zForceR);
 
-	void AccumulateRigidParticlePressureForces_ChunkedDict(
+	void AccumulateRigidParticlePressureForces(
 		const float* RESTRICT xPosF,
 		const float* RESTRICT yPosF,
 		const float* RESTRICT zPosF,

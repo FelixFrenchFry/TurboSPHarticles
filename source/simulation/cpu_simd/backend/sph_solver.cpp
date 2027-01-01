@@ -118,7 +118,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	// --- [ density computations ] ------------------------------------------------------------------
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Density_Computation);
-	CPU::Density_ChunkedDict(
+	CPU::Density(
 		xPosF, yPosF, zPosF,
 		xPosB, yPosB, zPosB,
 		xPosR, yPosR, zPosR,
@@ -138,7 +138,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	}
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::NonPressure_Acceleration);
-	CPU::NonPressureAcceleration_ChunkedDict(
+	CPU::NonPressureAcceleration(
 		xPosF, yPosF, zPosF,
 		xPosB, yPosB, zPosB,
 		xPosR, yPosR, zPosR,
@@ -158,7 +158,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	{
 		// accumulate rigid particle forces and torques
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
-		CPU::AccumulateRigidParticleNonPressureForces_ChunkedDict(
+		CPU::AccumulateRigidParticleNonPressureForces(
 			xPosF, yPosF, zPosF,
 			xPosR, yPosR, zPosR,
 			xVelF, yVelF, zVelF,
@@ -179,7 +179,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	// --- [ source-term (density invariance) and diagonal elements ] --------------------------------
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
-	CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedDict(
+	CPU::SourceTermAndDiagonalElementAndPressureJacobiInit(
 		xPosF, yPosF, zPosF,
 		xPosB, yPosB, zPosB,
 		xPosR, yPosR, zPosR,
@@ -221,7 +221,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 		PressureSolveErrorSums errorSums{};
 
 		// compute pressure acceleration from current pressure field
-		CPU::PressureAcceleration_ChunkedDict(
+		CPU::PressureAcceleration(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
@@ -252,7 +252,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 		}
 
 		// update system vector and pressure
-		CPU::PressureRelaxedJacobiSolver_ChunkedDict(
+		CPU::PressureRelaxedJacobiSolver(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
@@ -286,7 +286,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	// --- [ finalize pressure acceleration ] --------------------------------------------------------
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_Acceleration);
-	CPU::PressureAcceleration_ChunkedDict(
+	CPU::PressureAcceleration(
 		xPosF, yPosF, zPosF,
 		xPosB, yPosB, zPosB,
 		xPosR, yPosR, zPosR,
@@ -301,7 +301,7 @@ void SimBackend_CPU_SIMD::Step_IISPH(const SimParams& params)
 	if (N_RB_ > 0)
 	{
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
-		CPU::AccumulateRigidParticlePressureForces_ChunkedDict(
+		CPU::AccumulateRigidParticlePressureForces(
 			xPosF, yPosF, zPosF,
 			xPosR, yPosR, zPosR,
 			pressureF,
@@ -419,7 +419,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	benchmarksTracker_.StartBench(Bench::BenchOp::Density_Computation);
 	const auto computeDensity = [&](const std::span<const uint32_t> chunkIdxs)
 	{
-		CPU::Density_ChunkedDict(
+		CPU::Density(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
@@ -455,7 +455,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	const auto computeNonPressureAcceleration =
 		[&](const std::span<const uint32_t> chunkIdxs)
 	{
-		CPU::NonPressureAcceleration_ChunkedDict(
+		CPU::NonPressureAcceleration(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
@@ -491,7 +491,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	if (N_RB_ > 0)
 	{
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
-		CPU::AccumulateRigidParticleNonPressureForces_ChunkedDict(
+		CPU::AccumulateRigidParticleNonPressureForces(
 			xPosF, yPosF, zPosF,
 			xPosR, yPosR, zPosR,
 			xVelF, yVelF, zVelF,
@@ -509,7 +509,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_SourceAndDiagonal);
 	const auto computeSourceAndDiagonal = [&](const std::span<const uint32_t> chunkIdxs)
 	{
-		CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedDict(
+		CPU::SourceTermAndDiagonalElementAndPressureJacobiInit(
 			xPosF, yPosF, zPosF,
 			xPosB, yPosB, zPosB,
 			xPosR, yPosR, zPosR,
@@ -557,7 +557,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 			const uint8_t* particleFlags,
 			tbb::affinity_partitioner& affPart)
 		{
-			CPU::PressureAcceleration_ChunkedDict(
+			CPU::PressureAcceleration(
 				xPosF, yPosF, zPosF,
 				xPosB, yPosB, zPosB,
 				xPosR, yPosR, zPosR,
@@ -613,7 +613,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 			tbb::affinity_partitioner& affPart)
 		{
 			PressureSolveErrorSums errorSums{};
-			CPU::PressureRelaxedJacobiSolver_ChunkedDict(
+			CPU::PressureRelaxedJacobiSolver(
 				xPosF, yPosF, zPosF,
 				xPosB, yPosB, zPosB,
 				xPosR, yPosR, zPosR,
@@ -675,7 +675,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	// --- [ finalize pressure acceleration ] --------------------------------------------------------
 
 	benchmarksTracker_.StartBench(Bench::BenchOp::Pressure_Acceleration);
-	CPU::PressureAcceleration_ChunkedDict(
+	CPU::PressureAcceleration(
 		xPosF, yPosF, zPosF,
 		xPosB, yPosB, zPosB,
 		xPosR, yPosR, zPosR,
@@ -690,7 +690,7 @@ void SimBackend_CPU_SIMD::Step_IISPH_Distributed(const SimParams& params)
 	if (N_RB_ > 0)
 	{
 		benchmarksTracker_.StartBench(Bench::BenchOp::Rigid_ForceAccumulation);
-		CPU::AccumulateRigidParticlePressureForces_ChunkedDict(
+		CPU::AccumulateRigidParticlePressureForces(
 			xPosF, yPosF, zPosF,
 			xPosR, yPosR, zPosR,
 			pressureF,
@@ -775,7 +775,7 @@ bool SimBackend_CPU_SIMD::TerminationConditionSatisfied(const SimParams& params)
 	return satisfied;
 }
 
-void CPU::Density_ChunkedDict(
+void CPU::Density(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -897,7 +897,7 @@ void CPU::Density_ChunkedDict(
 	);
 }
 
-void CPU::NonPressureAcceleration_ChunkedDict(
+void CPU::NonPressureAcceleration(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -1108,7 +1108,7 @@ void CPU::NonPressureAcceleration_ChunkedDict(
 	);
 }
 
-void CPU::AccumulateRigidParticleNonPressureForces_ChunkedDict(
+void CPU::AccumulateRigidParticleNonPressureForces(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -1205,7 +1205,7 @@ void CPU::AccumulateRigidParticleNonPressureForces_ChunkedDict(
 	);
 }
 
-void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedDict(
+void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -1438,7 +1438,7 @@ void CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedDict(
 }
 
 // TODO: create separate optimized versions of this kernel, instead of having flags affect behavior?
-void CPU::PressureAcceleration_ChunkedDict(
+void CPU::PressureAcceleration(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -1604,7 +1604,7 @@ void CPU::PressureAcceleration_ChunkedDict(
 	);
 }
 
-void CPU::AccumulateRigidParticlePressureForces_ChunkedDict(
+void CPU::AccumulateRigidParticlePressureForces(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,
@@ -1689,7 +1689,7 @@ void CPU::AccumulateRigidParticlePressureForces_ChunkedDict(
 }
 
 // TODO: create separate optimized versions of this kernel, instead of having flags affect behavior?
-void CPU::PressureRelaxedJacobiSolver_ChunkedDict(
+void CPU::PressureRelaxedJacobiSolver(
 	const float* RESTRICT xPosF,
 	const float* RESTRICT yPosF,
 	const float* RESTRICT zPosF,

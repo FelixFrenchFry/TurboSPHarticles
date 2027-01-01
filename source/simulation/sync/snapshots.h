@@ -129,6 +129,7 @@ namespace Sync
 		// per-space / per-bucket memory usage
 		Mem::MemSpaceRecord latest{};
 		Mem::MemSpaceRecord max{};
+		std::array<Mem::NeighborListMemMax, Mem::GetIdx(Mem::MemSpace::Count)> maxNeighborLists{};
 	};
 
 	struct StatSnapshot

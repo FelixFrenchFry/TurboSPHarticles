@@ -1234,7 +1234,7 @@ void NeighborSearch_CellLinkedList_Compact_CPU_SIMD::GatherChunkQueryRanges(
 template <bool EXCLUDE_OWN_BODY>
 ChunkedDictNeighborResult NeighborSearch_CellLinkedList_Compact_CPU_SIMD::ListChunkNeighbors(
 	const CPU::Float32xSIMD xi, const CPU::Float32xSIMD yi, const CPU::Float32xSIMD zi, const CPU::UInt32xSIMD bodyIdi,
-	const float* RESTRICT xPosJ, const float* RESTRICT yPosJ, const float* RESTRICT zPosJ, const uint32_t* RESTRICT bodyIdJ,
+	const float* RESTRICT xPosJ, const float* RESTRICT yPosJ, const float* RESTRICT zPosJ, const uint32_t* RESTRICT bodyIdR,
 	const float kernelRadiusSqu,
 	const boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& ranges,
 	ChunkNeighborScratch& scratch)
@@ -1264,7 +1264,7 @@ ChunkedDictNeighborResult NeighborSearch_CellLinkedList_Compact_CPU_SIMD::ListCh
 			CPU::Mask32xSIMD hit = distSqu <= kernelRadiusSquV;
 			if constexpr (EXCLUDE_OWN_BODY)
 			{
-				hit = hit & CPU::SelectMask32xSIMD(CPU::SetUInt32xSIMD(bodyIdJ[l]) != bodyIdi);
+				hit = hit & CPU::SelectMask32xSIMD(CPU::SetUInt32xSIMD(bodyIdR[l]) != bodyIdi);
 			}
 
 			const uint32_t hitLanes = CPU::MaskBits32xSIMD(hit);

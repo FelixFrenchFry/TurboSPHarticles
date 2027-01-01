@@ -2,6 +2,7 @@
 #pragma once
 
 // external
+#include <array>
 #include <cstdint>
 #include <deque>
 
@@ -41,6 +42,9 @@ namespace Mem
 		uint64_t GetMem_Max_Used(MemBucket bucket) const;
 		uint64_t GetMem_Max_Alloc(MemBucket bucket) const;
 
+		// max of the neighbor list storage of all species together
+		MemUsage GetMem_Max_NeighborLists(MemSpace space) const;
+
 		// helpers
 		MemRecordStep& GetCurrentRecord() { return recLatest_; }
 		const MemRecordStep& GetCurrentRecord() const { return recLatest_; }
@@ -62,6 +66,7 @@ namespace Mem
 
 		// all-time tracked memory aggregates
 		MemSpaceRecord memMax_allTime_{};
+		std::array<NeighborListMemMax, GetIdx(MemSpace::Count)> nbrListMemMax_allTime_{};
 
 		// all-time process peak
 		ProcessMemUsage processMax_allTime_{};

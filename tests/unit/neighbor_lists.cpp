@@ -12,6 +12,7 @@
 
 // internal
 #include "chunk_neighbors.h"
+#include "source/eval/memory/memory.h"
 #include "source/simulation/cpu_simd/backend/neighbor_lists.h"
 
 
@@ -113,10 +114,10 @@ namespace
 				std::vector<uint32_t> actual;
 				for (uint32_t dictIdx = 0; dictIdx < view.N_dict; dictIdx++)
 				{
-					const uint32_t j = view.ReadDictNeighborIdx(dictIdx);
+					const uint32_t j = view.NbrIdx(dictIdx);
 					ASSERT_LT(j, targetCounts[category]);
 					if (view.IsDictEntryUsed(dictIdx)) { actual.push_back(j); }
-					else { EXPECT_EQ(j, view.ReadDictNeighborIdx(dictIdx - dictIdx % N_passNbrs)); }
+					else { EXPECT_EQ(j, view.NbrIdx(dictIdx - dictIdx % N_passNbrs)); }
 				}
 				std::sort(actual.begin(), actual.end());
 				std::sort(expected.begin(), expected.end());
@@ -134,7 +135,7 @@ namespace
 					{
 						const uint32_t dictIdx = pass * N_passNbrs + n;
 						if (!view.IsDictEntryUsed(dictIdx)) { continue; }
-						const uint32_t j = view.ReadDictNeighborIdx(dictIdx);
+						const uint32_t j = view.NbrIdx(dictIdx);
 						const uint32_t laneMask = Tests::ChunkLaneMask(data[category], chunk, j);
 						EXPECT_NE(laneMask, 0u);
 						EXPECT_EQ(usedLanes & laneMask, 0u);
@@ -260,7 +261,7 @@ namespace
 			{ 17 + 32'768, 17, 18, 17 + 32'768 + 32'767 },
 			{ 17 + 32'768, 17, 18, 17 + 32'768 + 32'768 },
 			{ 17 + 65'536, 17, 17 + 32'767, 17 + 65'536 + 32'767 } } };
-		const std::array<Sim::NbrChunkFormat, 4> dictFormats{
+		const std::array<Sim::NbrChunkFormat, 4> formats{
 			Sim::NbrChunkFormat::Delta16, Sim::NbrChunkFormat::Delta16,
 			Sim::NbrChunkFormat::Abs32, Sim::NbrChunkFormat::Delta16 };
 		for (uint32_t i = 0; i < neighbors.size(); i++)
@@ -272,7 +273,7 @@ namespace
 			BuildLists(*lists_, data, 140'000);
 
 			ExpectNeighbors(*lists_, data, 140'000);
-			EXPECT_EQ(lists_->FBChunk(0).dictFormat, dictFormats[i]);
+			EXPECT_EQ(lists_->FBChunk(0).format, formats[i]);
 		}
 	}
 
@@ -352,7 +353,7 @@ namespace
 				ASSERT_EQ(view.N_dict, distinct.size());
 				for (uint32_t dictIdx = 0; dictIdx < view.N_dict; dictIdx++)
 				{
-					EXPECT_EQ(view.ReadDictNeighborIdx(dictIdx), distinct[dictIdx]);
+					EXPECT_EQ(view.NbrIdx(dictIdx), distinct[dictIdx]);
 				}
 			}
 		}
@@ -424,6 +425,88 @@ namespace
 		for (uint32_t query = 0; query < 127; query++) { RebuildLists(1); }
 		EXPECT_LT(lists_->GetMemUsage().fluid.N_allocBytes, N_allocBytesLarge);
 		EXPECT_EQ(lists_->FFChunk(0).DictPassNum(), 1u);
+	}
+
+	// dictionaries count towards the species of their neighbor relation, the rest of the dict pages towards fluid
+	TEST_F(NeighborListStorageTests, CountsDictMemoryPerSpecies)
+	{
+		const uint32_t N_F = 2 * CPU::N_SIMD_WIDTH + 1;
+		auto data = MakeMixedNeighbors(N_F);
+		BuildLists(*lists_, data, 8);
+		const auto usage = lists_->GetMemUsage();
+
+		std::array<uint64_t, 6> dictBytes{};
+		for (uint32_t category = 0; category < data.size(); category++)
+		{
+			const uint32_t N_chunks = category < 3 ? lists_->ChunkNumTotal() : lists_->ChunkNumTotalRigid();
+			for (uint32_t chunk = 0; chunk < N_chunks; chunk++)
+			{
+				const auto view = (lists_.get()->*readChunks[category])(chunk);
+				dictBytes[category] += Sim::DictBytes(view.format, view.N_dict);
+			}
+			if (category > 0) { EXPECT_GT(dictBytes[category], 0u); }
+		}
+
+		// the same lists with neighbors in the FF list only
+		for (uint32_t category = 1; category < data.size(); category++)
+		{
+			for (auto& neighbors : data[category]) { neighbors.clear(); }
+		}
+		BuildLists(*lists_, data, 8);
+		const auto usageFF = lists_->GetMemUsage();
+
+		EXPECT_EQ(usage.boundary.N_usedBytes - usageFF.boundary.N_usedBytes, dictBytes[1]);
+		EXPECT_EQ(usage.rigid.N_usedBytes - usageFF.rigid.N_usedBytes,
+			dictBytes[2] + dictBytes[3] + dictBytes[4] + dictBytes[5]);
+		EXPECT_EQ(
+			usage.fluid.N_allocBytes + usage.boundary.N_allocBytes + usage.rigid.N_allocBytes,
+			usageFF.fluid.N_allocBytes + usageFF.boundary.N_allocBytes + usageFF.rigid.N_allocBytes);
+
+		// the unused rest of the write blocks does not count as used
+		for (auto& neighbors : data[0]) { neighbors.clear(); }
+		BuildLists(*lists_, data, 8);
+		const auto usageEmpty = lists_->GetMemUsage();
+		EXPECT_GT(dictBytes[0], 0u);
+		EXPECT_EQ(usage.fluid.N_usedBytes - usageEmpty.fluid.N_usedBytes, dictBytes[0]);
+		EXPECT_EQ(usageFF.fluid.N_usedBytes, usage.fluid.N_usedBytes);
+	}
+
+	// the species share the dict pages, so the max of their sum stays below the sum of their maxima
+	TEST(NeighborListMemoryTests, TracksMaxOfAllSpeciesTogether)
+	{
+		using enum Mem::MemBucket;
+		Mem::MemoryTracker tracker(Sim::SimParams{});
+		const auto RecordStep = [&](const uint64_t step,
+			const Mem::MemUsage& fluid, const Mem::MemUsage& boundary, const Mem::MemUsage& rigid)
+		{
+			tracker.BeginStep();
+			Mem::Set(tracker.GetCurrentRecord(), Neighbors_ListStorageF, fluid);
+			Mem::Set(tracker.GetCurrentRecord(), Neighbors_ListStorageB, boundary);
+			Mem::Set(tracker.GetCurrentRecord(), Neighbors_ListStorageR, rigid);
+			tracker.EndStep(step, 0.0);
+		};
+
+		// boundary and rigid dictionaries take over a part of the same 8 pages, then all lists shrink
+		RecordStep(1, { 5, 8 }, { 0, 0 }, { 0, 0 });
+		RecordStep(2, { 4, 5 }, { 2, 2 }, { 1, 1 });
+		RecordStep(3, { 1, 2 }, { 1, 1 }, { 1, 1 });
+
+		EXPECT_EQ(tracker.GetMem_Max_Alloc(Neighbors_ListStorageF), 8u);
+		EXPECT_EQ(tracker.GetMem_Max_Alloc(Neighbors_ListStorageB), 2u);
+		EXPECT_EQ(tracker.GetMem_Max_Alloc(Neighbors_ListStorageR), 1u);
+		const Mem::MemUsage max = tracker.GetMem_Max_NeighborLists(Mem::MemSpace::RAM);
+		EXPECT_EQ(max.N_usedBytes, 7u);
+		EXPECT_EQ(max.N_allocBytes, 8u);
+		EXPECT_EQ(tracker.GetMem_Max_NeighborLists(Mem::MemSpace::VRAM).N_allocBytes, 0u);
+
+		Sync::MemSnapshot snap{};
+		tracker.PackMemSnapshot(snap);
+		const Mem::NeighborListMemMax& snapMax = snap.maxNeighborLists[Mem::GetIdx(Mem::MemSpace::RAM)];
+		EXPECT_EQ(snapMax.total.N_usedBytes, 7u);
+		EXPECT_EQ(snapMax.total.N_allocBytes, 8u);
+		// the fluid share belongs to the step of each max, step 2 for used and step 1 for allocated memory
+		EXPECT_EQ(snapMax.fluid.N_usedBytes, 4u);
+		EXPECT_EQ(snapMax.fluid.N_allocBytes, 8u);
 	}
 
 	// crowded chunks are stored up to the maximum dictionary size, more distinct neighbors are rejected

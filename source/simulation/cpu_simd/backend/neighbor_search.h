@@ -195,7 +195,7 @@ namespace Sim
 		template <bool EXCLUDE_OWN_BODY>
 		static ChunkedDictNeighborResult ListChunkNeighbors(
 			CPU::Float32xSIMD xi, CPU::Float32xSIMD yi, CPU::Float32xSIMD zi, CPU::UInt32xSIMD bodyIdi,
-			const float* xPosJ, const float* yPosJ, const float* zPosJ, const uint32_t* bodyIdJ,
+			const float* xPosJ, const float* yPosJ, const float* zPosJ, const uint32_t* bodyIdR,
 			float kernelRadiusSqu,
 			const boost::container::small_vector<CellRange, N_QUERY_CELL_INLINE>& ranges,
 			ChunkNeighborScratch& scratch);

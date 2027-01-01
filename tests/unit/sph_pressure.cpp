@@ -214,7 +214,7 @@ namespace
 			result.diagElem.assign(N_F, untouchedOutput);
 			result.pressure.assign(N_F, untouchedOutput);
 			std::copy(previousPressure.begin(), previousPressure.end(), result.pressure.begin());
-			CPU::SourceTermAndDiagonalElementAndPressureJacobiInit_ChunkedDict(
+			CPU::SourceTermAndDiagonalElementAndPressureJacobiInit(
 				positions_[0][0].data(), positions_[0][1].data(), positions_[0][2].data(),
 				positions_[1][0].data(), positions_[1][1].data(), positions_[1][2].data(),
 				positions_[2][0].data(), positions_[2][1].data(), positions_[2][2].data(),
@@ -236,7 +236,7 @@ namespace
 			tbb::affinity_partitioner affinity;
 			std::array<std::vector<float>, 3> acceleration;
 			for (auto& axis : acceleration) { axis.assign(N_F, untouchedOutput); }
-			CPU::PressureAcceleration_ChunkedDict(
+			CPU::PressureAcceleration(
 				positions_[0][0].data(), positions_[0][1].data(), positions_[0][2].data(),
 				positions_[1][0].data(), positions_[1][1].data(), positions_[1][2].data(),
 				positions_[2][0].data(), positions_[2][1].data(), positions_[2][2].data(),
@@ -265,7 +265,7 @@ namespace
 			}
 			Sim::PressureSolveErrorSums errors{};
 			tbb::affinity_partitioner affinity;
-			CPU::PressureRelaxedJacobiSolver_ChunkedDict(
+			CPU::PressureRelaxedJacobiSolver(
 				positions_[0][0].data(), positions_[0][1].data(), positions_[0][2].data(),
 				positions_[1][0].data(), positions_[1][1].data(), positions_[1][2].data(),
 				positions_[2][0].data(), positions_[2][1].data(), positions_[2][2].data(),
